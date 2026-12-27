@@ -7,12 +7,12 @@ El detalle técnico de cada punto está en [docs/ESTADO.md](docs/ESTADO.md).
 1. **60 FPS sostenidos en Android** en una partida, también en combate, con el modo Ultra. En Windows ya va a 60 reales en partida.
 2. **Confirmar en el TECNO** la pantalla ancha, los efectos y el parpadeo, ya corregidos en Windows.
 3. **Z-fighting** y destellos en bordes finos.
-4. **Logo de «PULSA START»** al volver de la demo: hay un arreglo, falta confirmarlo.
+4. **Logo de «PULSA START»** al volver de la demo: confirmado en Windows, falta verlo en el TECNO.
 5. **HUD en pantalla ancha**: aprovechar los lados sin quedar debajo de los botones táctiles. Después, que el usuario pueda recolocarlo.
 
 ## Pruebas que faltan
 
-- Las arenas que no se han probado con los últimos cambios. En Windows se han visto Oil Field y Ski Resort.
+- Las arenas que no se han probado con los últimos cambios. En Windows se han visto Oil Field, Valley Farms y Ski Resort.
 - Una partida completa con un mando real.
 - Importar la ROM desde cero en Android.
 

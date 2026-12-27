@@ -28,14 +28,14 @@ Los escenarios y menús de Vigilante 8 son 13 módulos DLL comprimidos que el ju
 | Problema | Qué se sabe |
 | --- | --- |
 | 60 FPS sostenidos en Android | El juego dibujaba el doble de cuadros de los que se veían. Ya está corregido, pero falta medirlo en el TECNO. Ver [Rendimiento](#rendimiento) |
-| Pantalla ancha en Android y en el resto de arenas | Corregida y comprobada en Windows, en Oil Field y Ski Resort. Falta probarla en el TECNO |
+| Pantalla ancha en Android y en el resto de arenas | Corregida y comprobada en Windows, en Oil Field, Valley Farms y Ski Resort. Falta probarla en el TECNO |
 | Parpadeo de texturas y z-fighting | Una causa probable, ya corregida: el juego dibujaba sobre la imagen que se estaba mostrando. En 60 cuadros seguidos de Oil Field no hay parpadeo; en Ski Resort solo queda el de los bordes finos de árboles y huellas. Falta confirmarlo en el TECNO |
-| Logo al volver de la demo | Arreglo aplicado; falta confirmarlo con una captura del título |
+| Logo al volver de la demo | Confirmado en Windows con una captura del título. Falta verlo en el TECNO |
 | HUD agrupado en el centro | Conserva su posición 4:3. Falta llevarlo a los lados sin que lo tapen los botones |
 | Idioma | Cambiarlo con el juego abierto no restaura los textos ya traducidos en memoria |
 | Fidelidad 1:1 | Sin comparar con una consola real |
 
-**Arenas.** El juego tiene 11. Con los cambios actuales se han revisado Oil Field, Valley Farms y Wild West. Faltan Sand Factory, Canyonlands, Casino City, Hoover Dam, Aircraft Graveyard, Secret Base, Ski Resort y Dreamland. Canyonlands carga y corre en la demo, pero no se ha revisado su imagen. Ski Resort se vio en una versión anterior.
+**Arenas.** El juego tiene 11. Con los cambios actuales se han revisado en Windows Oil Field, Valley Farms y Ski Resort. Faltan Wild West, Sand Factory, Canyonlands, Casino City, Hoover Dam, Aircraft Graveyard, Secret Base y Dreamland. Canyonlands carga y corre en la demo, pero no se ha revisado su imagen.
 
 Tampoco se ha jugado una partida completa con un mando real ni se ha importado la ROM desde cero en Android.
 
@@ -113,7 +113,7 @@ En Windows, una prueba con la ventana oculta dio entre 59 y 60,5 presentaciones 
 | Colores incorrectos en texturas YUV de 16 bits | La N64 guarda color y brillo en mitades distintas de su memoria de texturas | Carga, hash y lectura específicos para ese formato | `rt64.patch` |
 | Pantalla negra al cambiar de modo de vídeo | `osViSetMode` conservaba el estado «negro» anterior | Limpiar ese estado | `N64ModernRuntime.patch` |
 | HUD y «DEMO MODE» intermitentes | El modo de presentación `SkipBuffering` mostraba el búfer equivocado | Usar el modo `Console` | `src/rt64_render_context.cpp` |
-| Título sin logo al volver de la demo (por confirmar) | La copia de texturas desde el búfer de la GPU devolvía contenido incorrecto | `copyWithGPU = false` | `src/rt64_render_context.cpp` |
+| Título sin logo al volver de la demo | La copia de texturas desde el búfer de la GPU devolvía contenido incorrecto | `copyWithGPU = false` | `src/rt64_render_context.cpp` |
 | Coche cortado y huecos en pantalla ancha | El juego no dibuja fuera de su cámara 4:3 y se recortaba la imagen para taparlo | Ampliar el descarte del juego y dejar de recortar | `src/v8_hooks.cpp`, `rt64.patch` |
 | Explosiones, humo y destello de impacto en 4:3 | Se recortaban al centro; al destello le faltaba un píxel para contar como pantalla completa | Recorte a todo el ancho y vista de tamaño completo | `rt64.patch`, configuración local |
 | Línea negra a la derecha y abajo | El recorte de la vista del juego era un píxel menor | Corregir las dos instrucciones | Configuración local |
