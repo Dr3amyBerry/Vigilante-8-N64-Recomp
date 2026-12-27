@@ -92,7 +92,33 @@ En Android ya no se hace la primera cuando la imagen solo va a la pantalla (`ski
 | Ligera | 24 a 25 FPS | 45 a 50 FPS |
 | Pesada | 14 a 18 FPS | 19 a 23 FPS |
 
-En la zona pesada el hilo gráfico sigue siendo el límite: necesita unos 35 a 40 ms por cuadro sin apenas esperar a la GPU. Lo que queda es trabajo de CPU: calcular la huella de las texturas, interpretar la lista de dibujo y comprobar si el juego cambió la memoria (`checkRDRAM`).
+Después se quitó trabajo repetido, sin cambiar la imagen:
+
+- **Presentaciones repetidas.** El 55 % enviaba la misma imagen otra vez (758 de 1384). Ahora solo se presenta si se dibujó en la imagen visible o si hay una retenida.
+- **Texturas que volvían a subirse.** Casi todas las subidas eran de texturas borradas poco antes. Las que vuelven se conservan 3600 escenas, mientras haya menos de 2048. La espera pasó de 150-420 ms a menos de 80 ms cada 60 escenas.
+- **Copias y huellas de la memoria del juego.** Se comparten en lugar de repetirse, y la carga y la huella de texturas son más rápidas. La huella da el mismo resultado en 200.000 casos comparados en el teléfono.
+- **Borrado de profundidad.** Iba en una pasada aparte, y en esta GPU cada pasada obliga a guardar y volver a leer la imagen. Ahora abre la pasada de la escena: de 23,2 a unos 20,5 ms de GPU.
+
+Con la misma partida automática, sin grabar y a 38-39 °C:
+
+| | Antes | Después |
+| --- | --- | --- |
+| Media | 24,2 FPS | 25,5 FPS |
+| Máximo, en zona ligera | 45 FPS | 52 FPS |
+| Zona pesada | 19 a 23 FPS | 20 a 24 FPS |
+
+Es una partida por versión, y otras con versiones intermedias dieron entre 28 y 30 de media. La mejora de la zona ligera es clara; **la zona pesada apenas cambia**.
+
+En la zona pesada el límite ya no es el hilo gráfico, que necesita unos 20 ms por cuadro. Es el hilo que dibuja, porque hace todo en fila. Sus 42 ms se reparten así:
+
+| Paso | Tiempo aproximado |
+| --- | --- |
+| La CPU prepara la escena | 10 ms |
+| Espera a que la GPU la dibuje | 22 ms |
+| Espera a la presentación anterior | 5,5 ms |
+| HUD | 4 ms |
+
+Lo siguiente sería preparar una escena mientras la GPU dibuja la anterior. Hace falta duplicar las listas de comandos y los búferes de cada escena. Es un cambio grande y no está empezado.
 
 Quitar la copia obligó a resolver tres cosas:
 
@@ -102,7 +128,7 @@ Quitar la copia obligó a resolver tres cosas:
 
 Para comparar con la variante antigua: `adb shell setprop debug.v8.copia 1` y volver a abrir el juego. Windows conserva la copia, porque ya va a 60.
 
-**Descartado con datos:** el emparejado de cuadros no llega al 1 %, y fijar el hilo gráfico a los núcleos grandes no dio una mejora clara. El sonido usa el 20 % de un núcleo, pero va en paralelo y no frena.
+**Descartado con datos:** el emparejado de cuadros no llega al 1 %, y fijar el hilo gráfico a los núcleos grandes no dio una mejora clara. Quitar el descarte por profundidad de cada píxel tampoco baja el tiempo de GPU. Con un sombreado mínimo la escena sigue costando unos 15,7 ms, así que la mayor parte no son las texturas. El sonido usa el 20 % de un núcleo, pero va en paralelo y no frena.
 
 Para repetirlo, el APK permite usar `simpleperf` por USB sin root.
 
@@ -161,6 +187,7 @@ En Windows, una prueba con la ventana oculta dio entre 59 y 60,5 presentaciones 
 | Línea negra a la derecha y abajo | El recorte de la vista del juego era un píxel menor | Corregir las dos instrucciones | Configuración local |
 | Escenas sin HUD o repetidas en Android | La cola de tareas gráficas no garantizaba el orden entre hilos, y un cambio de pantalla podía adelantarse a la lista de dibujo | Cola estricta por orden de llegada (`ActionQueue`) | `N64ModernRuntime.patch` |
 | Objetos o luces de otra escena en un cuadro suelto | El cálculo de vértices de la GPU a veces dejaba datos de la escena anterior | Hacerlo en la CPU en Android | `rt64.patch` |
+| Escritura fuera de la memoria de texturas (sin efecto visible conocido) | Al saltar filas en una carga, RT64 sumaba la dirección en lugar de asignarla y podía escribir hasta 4 KB fuera | Asignarla, y saltar filas solo cuando van seguidas | `rt64.patch` |
 | Cuadros dibujados dos veces en partida | El bucle no esperaba al refresco de pantalla | `v8_hook_wait_tick` | `src/v8_hooks.cpp` |
 | Franja de píxeles ajenos en el borde inferior | Se mostraban filas que el juego no había escrito | Limitar la imagen a la altura escrita | `rt64.patch` |
 | Ritmo irregular en Windows | `Sleep()` redondea y puede saltarse un cuadro entero | Temporizador de alta resolución | `N64ModernRuntime.patch` |
@@ -168,7 +195,7 @@ En Windows, una prueba con la ventana oculta dio entre 59 y 60,5 presentaciones 
 | Cierre por división entre cero | La N64 no se detiene al dividir entre cero; un PC sí | Reproducir el resultado de la consola | `N64Recomp.patch` |
 | Bloqueo en los menús por el Controller Pak | El juego consultaba directamente un hardware que no existe | Responder «sin memoria conectada» | Configuración local de N64Recomp |
 
-**Probado y descartado:** omitir presentaciones según el búfer visible bajó Windows a 30 FPS, porque el juego alterna búferes durante la demo.
+**Probado y descartado:** omitir presentaciones según el búfer visible bajó Windows a 30 FPS, porque el juego alterna búferes durante la demo. Lo que sí funciona es presentar solo si se dibujó en la imagen visible: Windows sigue en 60.
 
 ## Cambios en las librerías
 

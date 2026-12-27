@@ -60,8 +60,19 @@ Direcciones del primer juego, para saber qué se busca y cómo reconocerlo.
 - **Comparar dos versiones exige la misma escena.** La primera arena pasa de 25 a 15 FPS al cambiar de zona. Es mejor alternar las dos variantes dentro de una partida.
 - **Comprobar que la prueba prueba algo.** Dos veces una comparación dio «todo igual» porque se comparaba algo consigo mismo. Conviene meter un error a propósito y ver que lo detecta.
 - **La Mali-G52 no tiene `descriptor_indexing`** y D3D12 cuelga la AMD de pruebas: usar Vulkan en los dos equipos.
+- **RT64 podía escribir fuera de la memoria de texturas** al saltar filas en una carga. Ya está corregido en `rt64.patch`; si se parte de un RT64 limpio, hay que llevarse ese arreglo.
+- **Una prueba necesita una referencia fiable.** La de texturas daba diferencias porque el código original también fallaba. Se vio al compararlo con una versión sencilla, sin atajos.
 - **No todo es un fallo.** El coche aplastado con las ruedas torcidas es del juego original. Conviene mirar la consola o un vídeo antes de arreglar.
 
 ## Rendimiento
 
 Lo medido en el primer juego está en [Rendimiento](ESTADO.md#rendimiento). La regla que sirve para el segundo: primero mirar qué hilo está ocupado todo el tiempo y separar su trabajo de sus esperas. Optimizar cualquier otro hilo no sube los FPS.
+
+Después de cada mejora hay que volver a medir, porque el límite cambia de sitio. En el primer juego pasó de la copia a RAM al hilo gráfico, y de ahí a la GPU y a las esperas del hilo que dibuja.
+
+Lo que conviene comprobar pronto, por orden:
+
+1. **Presentaciones repetidas.** Contar cuántas muestran una imagen que no ha cambiado. Eran más de la mitad.
+2. **Texturas que se borran y vuelven.** Contar cuántas subidas son de texturas ya vistas. Eran casi todas.
+3. **Pasadas de dibujo separadas.** En la GPU de un móvil, un simple borrado en una pasada aparte cuesta casi 3 ms.
+4. **CPU y GPU en fila.** Si el hilo que dibuja espera a la GPU antes de preparar la escena siguiente, los dos tiempos se suman. Es el límite actual y sigue sin resolver.
