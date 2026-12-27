@@ -68,11 +68,12 @@ Direcciones del primer juego, para saber qué se busca y cómo reconocerlo.
 
 Lo medido en el primer juego está en [Rendimiento](ESTADO.md#rendimiento). La regla que sirve para el segundo: primero mirar qué hilo está ocupado todo el tiempo y separar su trabajo de sus esperas. Optimizar cualquier otro hilo no sube los FPS.
 
-Después de cada mejora hay que volver a medir, porque el límite cambia de sitio. En el primer juego pasó de la copia a RAM al hilo gráfico, y de ahí a la GPU y a las esperas del hilo que dibuja.
+Después de cada mejora hay que volver a medir, porque el límite cambia de sitio. En el primer juego pasó de la copia a RAM al hilo gráfico, y de ahí a las esperas del hilo que dibuja.
 
 Lo que conviene comprobar pronto, por orden:
 
 1. **Presentaciones repetidas.** Contar cuántas muestran una imagen que no ha cambiado. Eran más de la mitad.
 2. **Texturas que se borran y vuelven.** Contar cuántas subidas son de texturas ya vistas. Eran casi todas.
 3. **Pasadas de dibujo separadas.** En la GPU de un móvil, un simple borrado en una pasada aparte cuesta casi 3 ms.
-4. **CPU y GPU en fila.** Si el hilo que dibuja espera a la GPU antes de preparar la escena siguiente, los dos tiempos se suman. Es el límite actual y sigue sin resolver.
+4. **CPU y GPU en fila.** Si el hilo que dibuja espera a la GPU antes de preparar la escena siguiente, los dos tiempos se suman. Solaparlos fue la mayor mejora de todas: de 27 a 57 FPS. Lo hace RT64, así que debería servir tal cual si el segundo juego dibuja de forma parecida.
+5. **La GPU parada a ratos también va más lenta.** Al mantenerla ocupada, cada escena pasó a costar menos de la mitad. Un tiempo de GPU alto no siempre significa que la escena sea pesada.

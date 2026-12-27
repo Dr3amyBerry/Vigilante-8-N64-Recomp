@@ -109,7 +109,7 @@ Con la misma partida automática, sin grabar y a 38-39 °C:
 
 Es una partida por versión, y otras con versiones intermedias dieron entre 28 y 30 de media. La mejora de la zona ligera es clara; **la zona pesada apenas cambia**.
 
-En la zona pesada el límite ya no es el hilo gráfico, que necesita unos 20 ms por cuadro. Es el hilo que dibuja, porque hace todo en fila. Sus 42 ms se reparten así:
+En ese momento el límite de la zona pesada era el hilo que dibuja, porque hacía todo en fila. Sus 42 ms se repartían así:
 
 | Paso | Tiempo aproximado |
 | --- | --- |
@@ -118,7 +118,30 @@ En la zona pesada el límite ya no es el hilo gráfico, que necesita unos 20 ms 
 | Espera a la presentación anterior | 5,5 ms |
 | HUD | 4 ms |
 
-Lo siguiente sería preparar una escena mientras la GPU dibuja la anterior. Hace falta duplicar las listas de comandos y los búferes de cada escena. Es un cambio grande y no está empezado.
+#### Preparar una escena mientras la GPU dibuja la anterior
+
+En Android la CPU ya no espera a que la GPU termine para empezar con la escena siguiente. Mismo APK y misma partida en Ski Resort, sin grabar:
+
+| | Esperando a la GPU | Solapando |
+| --- | --- | --- |
+| Media | 26,8 FPS | 57,6 FPS |
+| Mínimo | 19,7 FPS | 54,7 FPS |
+| GPU por lista de dibujo | 12,5 ms | 4 a 5 ms |
+
+En una partida de unos 5 minutos la media fue de 54,7 FPS: 3 de 117 lecturas bajaron de 45, con un mínimo de 23. No hubo cierres, la memoria se mantuvo en unos 545 MB y la batería pasó de 39 a 41 °C.
+
+La mejora es mayor que la que daba quitar las esperas, porque la GPU también tarda menos de la mitad. Lo más probable es que Android le baje la velocidad cuando la ve parada a ratos; no se ha podido comprobar, porque el teléfono no deja leer esa frecuencia sin root.
+
+Cómo funciona (`rt64_workload_queue.cpp`):
+
+- Hay tres juegos de recursos (`RenderSlot`): la escena que se prepara, la que se dibuja y su HUD. `RT64 Completion` recoge lo que la GPU va terminando.
+- **Solo se solapan las escenas normales**, tras 30 seguidas sin nada raro. Menús, cuadros intermedios, copias, cambios de formato o de tamaño vacían antes la GPU, como siempre (`isRegularWorkload`, `targetsAreReady`).
+- Una escena no llega a la GPU mientras la pantalla tenga pendiente mostrar la imagen donde va a dibujar (`waitForFramebuffers`).
+- Las texturas retiradas se borran cuando terminan las escenas que podían usarlas. Con el solape siempre hay alguna en marcha, así que ya no se espera a que no quede ninguna.
+
+Comprobado: 20 de 20 capturas idénticas píxel a píxel en Windows con y sin solape, y cuatro arenas grabadas desde el arranque en el TECNO sin errores visibles.
+
+Para volver a esperar a la GPU: `adb shell setprop debug.v8.sinsolape 1` y abrir de nuevo el juego. En Windows está apagado, porque ya va a 60; se enciende con `V8_SOLAPE=1`.
 
 Quitar la copia obligó a resolver tres cosas:
 
@@ -188,6 +211,7 @@ En Windows, una prueba con la ventana oculta dio entre 59 y 60,5 presentaciones 
 | Escenas sin HUD o repetidas en Android | La cola de tareas gráficas no garantizaba el orden entre hilos, y un cambio de pantalla podía adelantarse a la lista de dibujo | Cola estricta por orden de llegada (`ActionQueue`) | `N64ModernRuntime.patch` |
 | Objetos o luces de otra escena en un cuadro suelto | El cálculo de vértices de la GPU a veces dejaba datos de la escena anterior | Hacerlo en la CPU en Android | `rt64.patch` |
 | Escritura fuera de la memoria de texturas (sin efecto visible conocido) | Al saltar filas en una carga, RT64 sumaba la dirección en lugar de asignarla y podía escribir hasta 4 KB fuera | Asignarla, y saltar filas solo cuando van seguidas | `rt64.patch` |
+| Cierre al salir del juego a la pantalla de inicio | Android retira la superficie, no se puede recrear la cadena de imágenes y se seguía dibujando en ella | No presentar mientras no sea válida. Falta recuperar la imagen al volver | `rt64.patch` |
 | Cuadros dibujados dos veces en partida | El bucle no esperaba al refresco de pantalla | `v8_hook_wait_tick` | `src/v8_hooks.cpp` |
 | Franja de píxeles ajenos en el borde inferior | Se mostraban filas que el juego no había escrito | Limitar la imagen a la altura escrita | `rt64.patch` |
 | Ritmo irregular en Windows | `Sleep()` redondea y puede saltarse un cuadro entero | Temporizador de alta resolución | `N64ModernRuntime.patch` |
