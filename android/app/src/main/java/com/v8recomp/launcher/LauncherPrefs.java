@@ -8,6 +8,7 @@ public final class LauncherPrefs {
     private static final String KEY_LANG = "lang_code";
     private static final String KEY_WIDESCREEN = "widescreen";
     private static final String KEY_HD2X = "hd2x";
+    private static final String KEY_CLASSIC = "classic_fps";
     private static final String KEY_TOUCH_MODE = "touch_mode";
 
     public static final int TOUCH_AUTO = 0;
@@ -38,6 +39,14 @@ public final class LauncherPrefs {
 
     public boolean isHd2x() {
         return prefs.getBoolean(KEY_HD2X, false);
+    }
+
+    public boolean isClassic() {
+        return prefs.getBoolean(KEY_CLASSIC, false);
+    }
+
+    public void setClassic(boolean enabled) {
+        prefs.edit().putBoolean(KEY_CLASSIC, enabled).apply();
     }
 
     public void setHd2x(boolean enabled) {

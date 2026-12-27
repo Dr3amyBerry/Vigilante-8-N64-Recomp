@@ -16,6 +16,8 @@ import android.view.Gravity;
 import android.view.InputDevice;
 import android.view.KeyEvent;
 import android.view.View;
+import android.view.WindowManager;
+import android.view.DisplayCutout;
 import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -43,8 +45,8 @@ public final class LauncherActivity extends Activity implements InputManager.Inp
     private File rom;
     private boolean busy;
     private boolean ready;
-    private TextView status, controls;
-    private Button play, select, language, aspect, quality, touch;
+    private TextView status, controls, sequel;
+    private Button play, select, language, aspect, quality, touch, frameRate;
 
     @Override
     protected void onCreate(Bundle state) {
@@ -113,7 +115,8 @@ public final class LauncherActivity extends Activity implements InputManager.Inp
         button.setTextColor(new ColorStateList(
                 new int[][]{{-android.R.attr.state_enabled}, {}}, new int[]{0xffcccccc, foreground}));
         button.setOnClickListener(action);
-        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         params.topMargin = dp(8);
         column.addView(button, params);
         return button;
@@ -128,12 +131,15 @@ public final class LauncherActivity extends Activity implements InputManager.Inp
     }
 
     private void buildUi() {
+        WindowManager.LayoutParams window = getWindow().getAttributes();
+        window.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+        getWindow().setAttributes(window);
+        applyImmersiveMode();
         getWindow().setStatusBarColor(INK);
         getWindow().setNavigationBarColor(INK);
         ScrollView scroll = new ScrollView(this);
         scroll.setBackgroundColor(INK);
         scroll.setFillViewport(true);
-        scroll.setFitsSystemWindows(true);
         LinearLayout row = new LinearLayout(this) {
             private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
             private final Path stripe = new Path();
@@ -158,6 +164,13 @@ public final class LauncherActivity extends Activity implements InputManager.Inp
         };
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setPadding(dp(14), dp(10), dp(14), dp(10));
+        scroll.setOnApplyWindowInsetsListener((view, insets) -> {
+            DisplayCutout cutout = insets.getDisplayCutout();
+            int left = cutout == null ? 0 : cutout.getSafeInsetLeft();
+            int right = cutout == null ? 0 : cutout.getSafeInsetRight();
+            row.setPadding(Math.max(dp(14), left), dp(10), Math.max(dp(14), right), dp(10));
+            return insets;
+        });
         scroll.addView(row);
         LinearLayout game = column(row, 1.15f);
         TextView title = text(42, WHITE);
@@ -173,6 +186,13 @@ public final class LauncherActivity extends Activity implements InputManager.Inp
         game.addView(status);
         play = button(game, true, v -> launch());
         select = button(game, false, v -> pickRom());
+        for (Button action : new Button[]{play, select}) {
+            action.getLayoutParams().width = LinearLayout.LayoutParams.WRAP_CONTENT;
+            action.setMinWidth(dp(190));
+        }
+        sequel = text(14, 0xffc1c7cf);
+        sequel.setPadding(0, dp(16), 0, 0);
+        game.addView(sequel);
         LinearLayout settings = column(row, 1);
         controls = text(14, AMBER);
         controls.setGravity(Gravity.CENTER);
@@ -187,6 +207,10 @@ public final class LauncherActivity extends Activity implements InputManager.Inp
             prefs.setWidescreen(!prefs.isWidescreen());
             refresh();
         });
+        frameRate = button(settings, false, v -> {
+            prefs.setClassic(!prefs.isClassic());
+            refresh();
+        });
         quality = button(settings, false, v -> {
             prefs.setHd2x(!prefs.isHd2x());
             refresh();
@@ -199,6 +223,19 @@ public final class LauncherActivity extends Activity implements InputManager.Inp
         play.requestFocus();
     }
 
+    private void applyImmersiveMode() {
+        getWindow().getDecorView().setSystemUiVisibility(
+                View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY | View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_FULLSCREEN);
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean focused) {
+        super.onWindowFocusChanged(focused);
+        if (focused) applyImmersiveMode();
+    }
+
     private void refresh() {
         status.setText(busy ? label("Verificando ROM…", "Checking ROM…")
                 : ready ? label("Vigilante 8 (USA) · ROM verificada", "Vigilante 8 (USA) · ROM verified")
@@ -209,9 +246,11 @@ public final class LauncherActivity extends Activity implements InputManager.Inp
         select.setVisibility(ready ? View.VISIBLE : View.GONE);
         select.setEnabled(!busy);
         select.setText(label("Cambiar ROM", "Change ROM"));
+        sequel.setText("Vigilante 8: 2nd Offense  ·  " + label("Próximamente", "Coming soon"));
         language.setText(label("Idioma · Español", "Language · English"));
-        aspect.setText(prefs.isWidescreen() ? label("Pantalla · 16:9", "Screen · 16:9")
+        aspect.setText(prefs.isWidescreen() ? label("Pantalla · Completa", "Screen · Full")
                 : label("Pantalla · 4:3", "Screen · 4:3"));
+        frameRate.setText(prefs.isClassic() ? label("FPS · Clásico", "FPS · Classic") : "FPS · 60");
         quality.setText(prefs.isHd2x() ? label("Resolución · HD 2×", "Resolution · HD 2×")
                 : label("Resolución · Nativa 1×", "Resolution · Native 1×"));
         String mode = label("Automático", "Auto");
@@ -315,6 +354,7 @@ public final class LauncherActivity extends Activity implements InputManager.Inp
         intent.putExtra(GameActivity.EXTRA_LANG, prefs.getLanguage());
         intent.putExtra(GameActivity.EXTRA_WIDESCREEN, prefs.isWidescreen());
         intent.putExtra(GameActivity.EXTRA_HD2X, prefs.isHd2x());
+        intent.putExtra(GameActivity.EXTRA_CLASSIC, prefs.isClassic());
         intent.putExtra(GameActivity.EXTRA_TOUCH_MODE, prefs.getTouchMode());
         startActivity(intent);
     }

@@ -324,7 +324,7 @@ namespace {
         }).detach();
     }
 
-    void run_v8_engine(std::string rom_str, std::string user_dir_str, int lang_code, bool widescreen, bool hd2x) {
+    void run_v8_engine(std::string rom_str, std::string user_dir_str, int lang_code, bool widescreen, bool hd2x, bool classic) {
         start_stdio_logcat_redirect();
         LOGI("Starting V8 engine: rom=%s dir=%s lang=%d widescreen=%d hd2x=%d",
              rom_str.c_str(), user_dir_str.c_str(), lang_code, widescreen ? 1 : 0, hd2x ? 1 : 0);
@@ -382,7 +382,8 @@ namespace {
         gfx_cfg.hr_option = ultramodern::renderer::HUDRatioMode::Original;
         gfx_cfg.api_option = ultramodern::renderer::GraphicsApi::Vulkan;
         gfx_cfg.msaa_option = ultramodern::renderer::Antialiasing::None;
-        gfx_cfg.rr_option = ultramodern::renderer::RefreshRate::Manual;
+        gfx_cfg.rr_option = classic ? ultramodern::renderer::RefreshRate::Original
+                                    : ultramodern::renderer::RefreshRate::Manual;
         gfx_cfg.rr_manual_value = 60;
         gfx_cfg.hpfb_option = ultramodern::renderer::HighPrecisionFramebuffer::Off;
         gfx_cfg.ds_option = 1;
@@ -450,7 +451,7 @@ Java_com_v8recomp_launcher_NativeBridge_nativeSetLanguage(
 JNIEXPORT jboolean JNICALL
 Java_com_v8recomp_launcher_NativeBridge_nativeStartGame(
     JNIEnv* env, jclass, jobject surface, jstring jRomPath, jstring jUserDir,
-    jint langCode, jboolean widescreen, jboolean hd2x) {
+    jint langCode, jboolean widescreen, jboolean hd2x, jboolean classic) {
     if (g_running.exchange(true)) {
         LOGI("V8 engine already running");
         return JNI_FALSE;
@@ -476,7 +477,8 @@ Java_com_v8recomp_launcher_NativeBridge_nativeStartGame(
     g_runtime_thread = std::thread(run_v8_engine, rom_str, dir_str,
                                    static_cast<int>(langCode),
                                    widescreen == JNI_TRUE,
-                                   hd2x == JNI_TRUE);
+                                   hd2x == JNI_TRUE,
+                                   classic == JNI_TRUE);
     return JNI_TRUE;
 }
 

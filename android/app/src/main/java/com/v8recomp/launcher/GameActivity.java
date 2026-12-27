@@ -28,6 +28,7 @@ public final class GameActivity extends Activity
     public static final String EXTRA_LANG = "lang_code";
     public static final String EXTRA_WIDESCREEN = "widescreen";
     public static final String EXTRA_HD2X = "hd2x";
+    public static final String EXTRA_CLASSIC = "classic_fps";
     public static final String EXTRA_TOUCH_MODE = "touch_mode";
 
     private SurfaceView surfaceView;
@@ -39,6 +40,7 @@ public final class GameActivity extends Activity
     private int langCode;
     private boolean widescreen;
     private boolean hd2x;
+    private boolean classic;
     private int touchMode;
     private boolean gameStarted;
 
@@ -70,18 +72,32 @@ public final class GameActivity extends Activity
         langCode = getIntent().getIntExtra(EXTRA_LANG, NativeBridge.LANG_ES);
         widescreen = getIntent().getBooleanExtra(EXTRA_WIDESCREEN, true);
         hd2x = getIntent().getBooleanExtra(EXTRA_HD2X, false);
+        classic = getIntent().getBooleanExtra(EXTRA_CLASSIC, false);
         touchMode = getIntent().getIntExtra(EXTRA_TOUCH_MODE, LauncherPrefs.TOUCH_AUTO);
 
         FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(Color.BLACK);
 
         surfaceView = new SurfaceView(this);
+        FrameLayout.LayoutParams video = new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT, Gravity.CENTER);
+        android.util.DisplayMetrics screen = new android.util.DisplayMetrics();
+        getWindowManager().getDefaultDisplay().getRealMetrics(screen);
+        int videoWidth = screen.widthPixels;
+        int videoHeight = screen.heightPixels;
+        if (!hd2x) {
+            // Keep the game at native internal resolution. Let the compositor scale
+            // the output separately from the full-resolution touch controls.
+            if (videoHeight > 480) {
+                int width = Math.round(480f * videoWidth / videoHeight);
+                surfaceView.getHolder().setFixedSize(width, 480);
+            }
+        }
         surfaceView.getHolder().addCallback(this);
-        root.addView(surfaceView, new FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.MATCH_PARENT));
+        root.addView(surfaceView, video);
 
         touchControls = new TouchControlsView(this);
+        touchControls.useSideMargins = !widescreen;
         touchControls.setSpanishLabels(langCode == NativeBridge.LANG_ES);
         touchControls.setInputListener(this);
         if (touchMode == LauncherPrefs.TOUCH_HIDDEN) {
@@ -141,7 +157,7 @@ public final class GameActivity extends Activity
     public void surfaceCreated(SurfaceHolder holder) {
         if (!gameStarted && romPath != null && userDir != null) {
             gameStarted = NativeBridge.nativeStartGame(
-                    holder.getSurface(), romPath, userDir, langCode, widescreen, hd2x);
+                    holder.getSurface(), romPath, userDir, langCode, widescreen, hd2x, classic);
         }
     }
 

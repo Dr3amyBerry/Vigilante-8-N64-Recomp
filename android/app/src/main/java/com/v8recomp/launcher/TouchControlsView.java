@@ -182,6 +182,8 @@ public final class TouchControlsView extends View {
         invalidate();
     }
 
+    boolean useSideMargins;
+
     @Override
     protected void onSizeChanged(int w, int h, int oldw, int oldh) {
         super.onSizeChanged(w, h, oldw, oldh);
@@ -257,6 +259,30 @@ public final class TouchControlsView extends View {
         btnX[BTN_C_RIGHT] = cCenterX + cDist;
         btnY[BTN_C_RIGHT] = cCenterY;
         btnR[BTN_C_RIGHT] = smallR;
+
+        // On wide phones, use the space outside the original 4:3 frame.
+        float gutter = (w - h * 4f / 3f) / 2f;
+        if (useSideMargins && gutter >= unit * 0.40f) {
+            float center = gutter / 2f;
+            stickBaseX = stickKnobX = center;
+            btnX[BTN_L] = center;
+            btnX[BTN_R] = w - center;
+            btnX[BTN_START] = center;
+            btnY[BTN_START] = h * 0.34f;
+            btnX[BTN_A] = w - center + bigR;
+            btnX[BTN_B] = w - center - bigR;
+            btnY[BTN_B] = btnY[BTN_A];
+            btnX[BTN_Z] = w - center;
+            btnY[BTN_Z] = h * 0.62f;
+            cCenterX = w - center;
+            cCenterY = h * 0.37f;
+            btnX[BTN_C_UP] = btnX[BTN_C_DOWN] = cCenterX;
+            btnX[BTN_C_LEFT] = cCenterX - cDist;
+            btnX[BTN_C_RIGHT] = cCenterX + cDist;
+            btnY[BTN_C_LEFT] = btnY[BTN_C_RIGHT] = cCenterY;
+            btnY[BTN_C_UP] = cCenterY - cDist;
+            btnY[BTN_C_DOWN] = cCenterY + cDist;
+        }
     }
 
     @Override

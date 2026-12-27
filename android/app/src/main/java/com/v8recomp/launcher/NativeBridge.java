@@ -34,7 +34,8 @@ public final class NativeBridge {
             String userDataDir,
             int langCode,
             boolean widescreen,
-            boolean hd2x);
+            boolean hd2x,
+            boolean classic);
 
     public static native void nativeStopGame();
 
