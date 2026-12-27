@@ -7,9 +7,23 @@ public final class LauncherPrefs {
     private static final String PREFS_NAME = "v8_recomp_prefs";
     private static final String KEY_LANG = "lang_code";
     private static final String KEY_WIDESCREEN = "widescreen";
-    private static final String KEY_HD2X = "hd2x";
+    private static final String KEY_HD2X = "hd2x"; // Only read, from versions without detail levels.
+    private static final String KEY_DETAIL = "detail";
     private static final String KEY_CLASSIC = "classic_fps";
     private static final String KEY_TOUCH_MODE = "touch_mode";
+
+    public static final int DETAIL_LOW = 0;    // 320 wide, like the console without Expansion Pak.
+    public static final int DETAIL_HIGH = 1;   // 640 wide.
+    public static final int DETAIL_HD = 2;     // 640 wide, drawn at twice the size.
+
+    public static final int PROFILE_CUSTOM = -1;
+    public static final int PROFILE_SMOOTH = 0;
+    public static final int PROFILE_BALANCED = 1;
+    public static final int PROFILE_QUALITY = 2;
+    public static final int PROFILE_CONSOLE = 3;
+    // Detail, widescreen (0/1) and original frame rate (0/1) of each profile.
+    private static final int[][] PROFILES = {
+            {DETAIL_LOW, 1, 0}, {DETAIL_HIGH, 1, 0}, {DETAIL_HD, 1, 0}, {DETAIL_LOW, 0, 1}};
 
     public static final int TOUCH_AUTO = 0;
     public static final int TOUCH_ALWAYS = 1;
@@ -37,8 +51,28 @@ public final class LauncherPrefs {
         prefs.edit().putBoolean(KEY_WIDESCREEN, enabled).apply();
     }
 
-    public boolean isHd2x() {
-        return prefs.getBoolean(KEY_HD2X, false);
+    public int getDetail() {
+        return prefs.getInt(KEY_DETAIL, prefs.getBoolean(KEY_HD2X, false) ? DETAIL_HD : DETAIL_HIGH);
+    }
+
+    public void setDetail(int detail) {
+        prefs.edit().putInt(KEY_DETAIL, detail).apply();
+    }
+
+    /** The profile isn't stored: it's the one that matches the current settings, if there is any. */
+    public int getProfile() {
+        for (int i = 0; i < PROFILES.length; i++) {
+            if (PROFILES[i][0] == getDetail() && (PROFILES[i][1] == 1) == isWidescreen()
+                    && (PROFILES[i][2] == 1) == isClassic()) return i;
+        }
+        return PROFILE_CUSTOM;
+    }
+
+    public void nextProfile() {
+        int[] profile = PROFILES[(getProfile() + 1) % PROFILES.length];
+        setDetail(profile[0]);
+        setWidescreen(profile[1] == 1);
+        setClassic(profile[2] == 1);
     }
 
     public boolean isClassic() {
@@ -47,10 +81,6 @@ public final class LauncherPrefs {
 
     public void setClassic(boolean enabled) {
         prefs.edit().putBoolean(KEY_CLASSIC, enabled).apply();
-    }
-
-    public void setHd2x(boolean enabled) {
-        prefs.edit().putBoolean(KEY_HD2X, enabled).apply();
     }
 
     public int getTouchMode() {

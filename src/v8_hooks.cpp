@@ -79,13 +79,15 @@ namespace {
     // 0 = Normal (320 wide), 1 = High (480), 2 = Ultra (640).
     constexpr uint32_t kResolutionAddr = 0x190158u;
 
+    int g_initial_resolution = 2;
+
     int default_resolution() {
         const char* value = std::getenv("V8_RESOLUTION");
 #ifdef __ANDROID__
         char prop[PROP_VALUE_MAX] = {};
         if (__system_property_get("debug.v8.resolution", prop) > 0) value = prop;
 #endif
-        return (value && value[0] >= '0' && value[0] <= '2') ? value[0] - '0' : 2;
+        return (value && value[0] >= '0' && value[0] <= '2') ? value[0] - '0' : g_initial_resolution;
     }
 
     // The shell resets the mode to Normal every time it starts. Apply our default when an
@@ -104,6 +106,11 @@ namespace {
             arena_loaded = false;
         }
     }
+}
+
+// Has to be called before the first arena loads.
+void v8_set_initial_resolution(int mode) {
+    if (mode >= 0 && mode <= 2) g_initial_resolution = mode;
 }
 
 // For tests: V8_ARENA (Windows) or debug.v8.arena (Android) replaces the arena picked in the

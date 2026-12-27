@@ -42,6 +42,7 @@
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, LOG_TAG, __VA_ARGS__)
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, LOG_TAG, __VA_ARGS__)
 
+void v8_set_initial_resolution(int mode);
 extern "C" void recomp_entrypoint(uint8_t* rdram, recomp_context* ctx);
 RspExitReason n_aspMain_rsp(uint8_t* rdram, uint32_t ucode_addr);
 
@@ -362,10 +363,10 @@ namespace {
         }).detach();
     }
 
-    void run_v8_engine(std::string rom_str, std::string user_dir_str, int lang_code, bool widescreen, bool hd2x, bool classic) {
+    void run_v8_engine(std::string rom_str, std::string user_dir_str, int lang_code, bool widescreen, int detail, bool classic) {
         start_stdio_logcat_redirect();
-        LOGI("Starting V8 engine: rom=%s dir=%s lang=%d widescreen=%d hd2x=%d",
-             rom_str.c_str(), user_dir_str.c_str(), lang_code, widescreen ? 1 : 0, hd2x ? 1 : 0);
+        LOGI("Starting V8 engine: rom=%s dir=%s lang=%d widescreen=%d detail=%d",
+             rom_str.c_str(), user_dir_str.c_str(), lang_code, widescreen ? 1 : 0, detail);
 
         v8::set_language(lang_code == 1 ? v8::Language::Spanish : v8::Language::English);
 
@@ -411,8 +412,13 @@ namespace {
             }
         }
 
+        // Detail levels of the launcher: the game's own modes of 320 and 640 wide, and the latter at twice the size.
+        // The mode of 480 isn't offered because its picture doesn't fill a wide screen.
+        detail = std::clamp(detail, 0, 2);
+        v8_set_initial_resolution(detail == 0 ? 0 : 2);
+
         ultramodern::renderer::GraphicsConfig gfx_cfg{};
-        gfx_cfg.res_option = hd2x ? ultramodern::renderer::Resolution::Original2x
+        gfx_cfg.res_option = (detail == 2) ? ultramodern::renderer::Resolution::Original2x
                                   : ultramodern::renderer::Resolution::Original;
         gfx_cfg.wm_option = ultramodern::renderer::WindowMode::Fullscreen;
         gfx_cfg.ar_option = widescreen ? ultramodern::renderer::AspectRatio::Expand
@@ -488,7 +494,7 @@ Java_com_v8recomp_launcher_NativeBridge_nativeSetLanguage(
 JNIEXPORT jboolean JNICALL
 Java_com_v8recomp_launcher_NativeBridge_nativeStartGame(
     JNIEnv* env, jclass, jobject surface, jstring jRomPath, jstring jUserDir,
-    jint langCode, jboolean widescreen, jboolean hd2x, jboolean classic) {
+    jint langCode, jboolean widescreen, jint detail, jboolean classic) {
     if (g_running.exchange(true)) {
         LOGI("V8 engine already running");
         return JNI_FALSE;
@@ -515,7 +521,7 @@ Java_com_v8recomp_launcher_NativeBridge_nativeStartGame(
     g_runtime_thread = std::thread(run_v8_engine, rom_str, dir_str,
                                    static_cast<int>(langCode),
                                    widescreen == JNI_TRUE,
-                                   hd2x == JNI_TRUE,
+                                   static_cast<int>(detail),
                                    classic == JNI_TRUE);
     return JNI_TRUE;
 }

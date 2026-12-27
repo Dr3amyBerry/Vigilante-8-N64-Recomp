@@ -27,7 +27,7 @@ public final class GameActivity extends Activity
     public static final String EXTRA_USER_DIR = "user_dir";
     public static final String EXTRA_LANG = "lang_code";
     public static final String EXTRA_WIDESCREEN = "widescreen";
-    public static final String EXTRA_HD2X = "hd2x";
+    public static final String EXTRA_DETAIL = "detail";
     public static final String EXTRA_CLASSIC = "classic_fps";
     public static final String EXTRA_TOUCH_MODE = "touch_mode";
 
@@ -39,7 +39,7 @@ public final class GameActivity extends Activity
     private String userDir;
     private int langCode;
     private boolean widescreen;
-    private boolean hd2x;
+    private int detail;
     private boolean classic;
     private int touchMode;
     private boolean gameStarted;
@@ -71,7 +71,7 @@ public final class GameActivity extends Activity
         userDir = getIntent().getStringExtra(EXTRA_USER_DIR);
         langCode = getIntent().getIntExtra(EXTRA_LANG, NativeBridge.LANG_ES);
         widescreen = getIntent().getBooleanExtra(EXTRA_WIDESCREEN, true);
-        hd2x = getIntent().getBooleanExtra(EXTRA_HD2X, false);
+        detail = getIntent().getIntExtra(EXTRA_DETAIL, LauncherPrefs.DETAIL_HIGH);
         classic = getIntent().getBooleanExtra(EXTRA_CLASSIC, false);
         touchMode = getIntent().getIntExtra(EXTRA_TOUCH_MODE, LauncherPrefs.TOUCH_AUTO);
 
@@ -85,7 +85,7 @@ public final class GameActivity extends Activity
         getWindowManager().getDefaultDisplay().getRealMetrics(screen);
         int videoWidth = screen.widthPixels;
         int videoHeight = screen.heightPixels;
-        if (!hd2x) {
+        if (detail != LauncherPrefs.DETAIL_HD) {
             // Keep the game at native internal resolution. Let the compositor scale
             // the output separately from the full-resolution touch controls.
             if (videoHeight > 480) {
@@ -159,7 +159,7 @@ public final class GameActivity extends Activity
             NativeBridge.nativeSurfaceCreated(holder.getSurface());
         } else if (romPath != null && userDir != null) {
             gameStarted = NativeBridge.nativeStartGame(
-                    holder.getSurface(), romPath, userDir, langCode, widescreen, hd2x, classic);
+                    holder.getSurface(), romPath, userDir, langCode, widescreen, detail, classic);
         }
     }
 

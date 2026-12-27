@@ -73,7 +73,22 @@ Ya está activo: el runtime informa al juego de 8 MB. Con más de 6,3 MB, el jue
 
 Para comparar modos sin recompilar, usa la variable `V8_RESOLUTION=0|1|2` en Windows o `adb shell setprop debug.v8.resolution 0|1|2` en Android y vuelve a abrir el juego.
 
-Este ajuste es distinto de la opción HD 2× del launcher, que multiplica la resolución interna de RT64.
+El HD 2× del launcher es distinto: conserva el modo Ultra y dobla la resolución interna de RT64.
+
+**High falla en pantalla ancha.** La imagen ocupa tres cuartos del ancho, porque el juego usa un búfer de 640 y solo dibuja 480. Por eso el launcher no lo ofrece, aunque sigue en el menú de pausa.
+
+## Perfiles gráficos en Android
+
+El botón **Gráficos** del launcher cambia de una vez la resolución, la pantalla y los FPS. El perfil no se guarda: se deduce de los ajustes (`LauncherPrefs.getProfile`), así que al tocar uno a mano aparece «Personalizado». Medido en el TECNO en Ski Resort, unos 25 segundos por perfil y sin grabar:
+
+| Perfil | Resolución | Pantalla | FPS del juego |
+| --- | --- | --- | --- |
+| Fluido | 320 × 240 | Completa | 56 |
+| Equilibrado (por defecto) | 640 × 480 | Completa | 55-59 |
+| Calidad | HD 2× | Completa | 24 |
+| Consola original | 320 × 240 | 4:3 | 59 |
+
+En el TECNO, Fluido no gana nada, porque la GPU no es el límite. Está pensado para teléfonos con una GPU más débil, pero no se ha probado en ninguno.
 
 ## Rendimiento
 

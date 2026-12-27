@@ -46,7 +46,7 @@ public final class LauncherActivity extends Activity implements InputManager.Inp
     private boolean busy;
     private boolean ready;
     private TextView status, controls, sequel;
-    private Button play, select, language, aspect, quality, touch, frameRate;
+    private Button play, select, language, profile, aspect, quality, touch, frameRate;
 
     @Override
     protected void onCreate(Bundle state) {
@@ -203,6 +203,10 @@ public final class LauncherActivity extends Activity implements InputManager.Inp
             refresh();
             updateControls();
         });
+        profile = button(settings, false, v -> {
+            prefs.nextProfile();
+            refresh();
+        });
         aspect = button(settings, false, v -> {
             prefs.setWidescreen(!prefs.isWidescreen());
             refresh();
@@ -212,7 +216,7 @@ public final class LauncherActivity extends Activity implements InputManager.Inp
             refresh();
         });
         quality = button(settings, false, v -> {
-            prefs.setHd2x(!prefs.isHd2x());
+            prefs.setDetail((prefs.getDetail() + 1) % 3);
             refresh();
         });
         touch = button(settings, false, v -> {
@@ -251,12 +255,23 @@ public final class LauncherActivity extends Activity implements InputManager.Inp
         aspect.setText(prefs.isWidescreen() ? label("Pantalla · Completa", "Screen · Full")
                 : label("Pantalla · 4:3", "Screen · 4:3"));
         frameRate.setText(prefs.isClassic() ? label("FPS · Clásico", "FPS · Classic") : "FPS · 60");
-        quality.setText(prefs.isHd2x() ? label("Resolución · HD 2×", "Resolution · HD 2×")
-                : label("Resolución · Nativa 1×", "Resolution · Native 1×"));
+        String[] sizes = {"320 × 240", "640 × 480", "HD 2×"};
+        quality.setText(label("Resolución · ", "Resolution · ") + sizes[prefs.getDetail()]);
+        profile.setText(label("Gráficos · ", "Graphics · ") + profileName());
         String mode = label("Automático", "Auto");
         if (prefs.getTouchMode() == LauncherPrefs.TOUCH_ALWAYS) mode = label("Siempre", "Always");
         if (prefs.getTouchMode() == LauncherPrefs.TOUCH_HIDDEN) mode = label("Oculto", "Hidden");
         touch.setText(label("Táctil · ", "Touch · ") + mode);
+    }
+
+    private String profileName() {
+        switch (prefs.getProfile()) {
+            case LauncherPrefs.PROFILE_SMOOTH: return label("Fluido", "Smooth");
+            case LauncherPrefs.PROFILE_BALANCED: return label("Equilibrado", "Balanced");
+            case LauncherPrefs.PROFILE_QUALITY: return label("Calidad (móvil potente)", "Quality (powerful phone)");
+            case LauncherPrefs.PROFILE_CONSOLE: return label("Consola original", "Original console");
+            default: return label("Personalizado", "Custom");
+        }
     }
 
     private void updateControls() {
@@ -353,7 +368,7 @@ public final class LauncherActivity extends Activity implements InputManager.Inp
         intent.putExtra(GameActivity.EXTRA_USER_DIR, new File(getFilesDir(), "v8_userdata").getAbsolutePath());
         intent.putExtra(GameActivity.EXTRA_LANG, prefs.getLanguage());
         intent.putExtra(GameActivity.EXTRA_WIDESCREEN, prefs.isWidescreen());
-        intent.putExtra(GameActivity.EXTRA_HD2X, prefs.isHd2x());
+        intent.putExtra(GameActivity.EXTRA_DETAIL, prefs.getDetail());
         intent.putExtra(GameActivity.EXTRA_CLASSIC, prefs.isClassic());
         intent.putExtra(GameActivity.EXTRA_TOUCH_MODE, prefs.getTouchMode());
         startActivity(intent);
