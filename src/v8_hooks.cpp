@@ -196,6 +196,7 @@ extern "C" void v8_hook_unload_dll(uint8_t* rdram, recomp_context* ctx) {
 namespace v8 {
     // Window aspect ratio relative to 4:3. The renderer updates it every frame.
     std::atomic<float> g_view_scale{ 1.0f };
+    bool display_depth(int32_t x, int32_t y, uint16_t& depth);
 }
 
 extern "C" gpr v8_hook_cull_width(uint8_t* rdram, gpr width) {
@@ -216,12 +217,24 @@ extern "C" gpr v8_hook_flare_x(uint8_t* rdram, gpr x) {
     return (gpr)(int32_t)(center + (int64_t)((int32_t)x - center) * width / wide);
 }
 
+static int32_t g_flare_x = 0;
+
 extern "C" gpr v8_hook_flare_depth_x(uint8_t* rdram, gpr x) {
+    g_flare_x = (int32_t)x;
     // The game's depth buffer only covers the 4:3 area. Beyond it, use the closest column.
     const int32_t center = MEM_W(0, (gpr)(int32_t)0x801982F8);
     const int32_t width = MEM_W(0, (gpr)(int32_t)0x801981C4);
     if (width <= 0) return x;
     return (gpr)(int32_t)std::max(-center, std::min((int32_t)x, width - 1 - center));
+}
+
+// The game reads the depth buffer to hide the flares behind objects. When it's not copied to memory, the
+// renderer answers for that pixel, including the sides of a wide view.
+extern "C" gpr v8_hook_flare_depth(uint8_t* rdram, gpr y, gpr depth) {
+    const int32_t px = g_flare_x + MEM_W(0, (gpr)(int32_t)0x801982F8) + MEM_W(0, (gpr)(int32_t)0x80198300);
+    const int32_t py = (int32_t)y + MEM_W(0, (gpr)(int32_t)0x801982FC) + MEM_W(0, (gpr)(int32_t)0x80198304);
+    uint16_t value = 0;
+    return v8::display_depth(px, py, value) ? (gpr)value : depth;
 }
 
 // The game picks the terrain cells inside the triangle formed by the camera and two far points,

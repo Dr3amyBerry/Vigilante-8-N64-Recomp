@@ -27,18 +27,17 @@ Los escenarios y menús de Vigilante 8 son 13 módulos DLL comprimidos que el ju
 
 | Problema | Qué se sabe |
 | --- | --- |
-| 60 FPS sostenidos en Android | El juego dibujaba el doble de cuadros de los que se veían. Ya está corregido. El TECNO va de 14 a 26 FPS en partida. Ver [Rendimiento](#rendimiento) |
-| Pantalla ancha en Android | Corregida y comprobada en Windows en las 11 arenas. Falta probarla en el TECNO |
+| 60 FPS sostenidos en Android | El juego dibujaba el doble de cuadros de los que se veían. Ya está corregido. El TECNO va de 19 a 50 FPS en partida, según la zona. Ver [Rendimiento](#rendimiento) |
+| Pantalla ancha en Android | Corregida y comprobada en Windows en las 11 arenas. En el TECNO se ha visto en cinco: Ski Resort, Casino City, Secret Base, Hoover Dam y Wild West |
 | Parpadeo de texturas y z-fighting | Una causa probable, ya corregida: el juego dibujaba sobre la imagen que se estaba mostrando. En 60 cuadros seguidos de Oil Field no hay parpadeo; en Ski Resort solo queda el de los bordes finos de árboles y huellas. Falta confirmarlo en el TECNO |
 | Logo al volver de la demo | Confirmado en Windows con una captura del título. Falta verlo en el TECNO |
-| Copia a RAM en Android | Omitirla subió el TECNO de unos 16 a 26 FPS, pero rompe el icono del coche: el juego lee parte de esas imágenes. Hay que omitir solo lo que no lee. Con la versión normal el icono, el terreno y las explosiones se ven bien en 15 s de vídeo |
 | Datos de música corruptos | Una vez el juego se cerró al leer un comando de música imposible. `v8_hook_music_invalid` detiene esa pista en lugar de cerrar el juego, pero no se sabe qué estropea los datos ni se ha visto actuar a la protección |
 | El coche atraviesa a otro coche | Visto por el usuario en el TECNO, sin reproducir. En las partidas medidas los choques se detectan en ambos equipos, y la simulación avanza siempre a 1/60 s, sin depender de los FPS |
 | HUD agrupado en el centro | Conserva su posición 4:3. Falta llevarlo a los lados sin que lo tapen los botones |
 | Idioma | Cambiarlo con el juego abierto no restaura los textos ya traducidos en memoria |
 | Fidelidad 1:1 | Sin comparar con una consola real |
 
-**Arenas.** Las 11 cargan y llenan la pantalla ancha en Windows. Ocho se revisaron con 12 capturas de una partida automática cada una, a 800 × 360: Wild West, Sand Factory, Canyonlands, Casino City, Hoover Dam, Aircraft Graveyard, Secret Base y Dreamland. No aparecieron cortes ni huecos. Son partidas de poco más de un minuto cerca de la salida: falta recorrer cada mapa entero y repetirlo en el TECNO.
+**Arenas.** Las 11 cargan y llenan la pantalla ancha en Windows. Ocho se revisaron con 12 capturas de una partida automática cada una, a 800 × 360: Wild West, Sand Factory, Canyonlands, Casino City, Hoover Dam, Aircraft Graveyard, Secret Base y Dreamland. No aparecieron cortes ni huecos. Son partidas de poco más de un minuto cerca de la salida: falta recorrer cada mapa entero. En el TECNO se grabaron cinco arenas, unos 20 segundos de partida en cada una, sin cierres ni cuadros a medias; faltan las otras seis.
 
 **No es un error:** cuando algo aplasta el coche, este queda deformado y con las ruedas torcidas durante un rato. El juego original también lo hace.
 
@@ -53,7 +52,7 @@ El juego decide qué dibujar según el ancho de su cámara 4:3 (`0x801981C4`). R
 | Terreno y objetos | `0x801380F0`, `0x8013B5E8`, `0x801415D8`, `0x801415F4` |
 | Franja del horizonte | `0x80141E48` |
 | Cielo: copias extra del panorama a los lados | `0x80142018`, `v8_hook_sky_panels` |
-| Destellos de lente | `0x80142748`; la profundidad se lee dentro del 4:3 (`0x80142228`) |
+| Destellos de lente | `0x80142748`; la profundidad se lee dentro del 4:3 (`0x80142228`) o, en Android, la contesta `DepthProbe` también en los lados (`0x801422F8`) |
 | Esquinas lejanas del terreno | `0x80141728`, `v8_hook_terrain_corners` |
 | Última columna y última fila de la vista | Instrucciones `0x80137978` y `0x801379B4`: el recorte era un píxel menor |
 
@@ -84,29 +83,26 @@ En partida el juego no esperaba al refresco: en Windows dibujaba 120 cuadros por
 
 ### Qué limita al TECNO en partida
 
-Medido el 27 de diciembre de 2026 en la primera arena de la partida automática, en Ultra y 60 FPS. Empieza en una zona ligera (unos 25 FPS) y pasa a una pesada (14 a 19). El hilo gráfico (`Gfx Thread`) está ocupado o esperando a la GPU el 98 % del tiempo, y el resto del juego lo espera a él.
+RT64 dibuja cada escena **dos veces**: una para la memoria del juego y otra para la pantalla. En la primera, el hilo gráfico (`Gfx Thread`) se quedaba esperando a la GPU, y el resto del juego lo esperaba a él.
 
-En la zona pesada, a unos 16 FPS, cada cuadro dura unos 62 ms. Ese hilo los reparte así:
+En Android ya no se hace la primera cuando la imagen solo va a la pantalla (`skipDisplayBuffers`). Las imágenes que el juego dibuja para usarlas después, como el icono del coche, se siguen copiando. Medido el 27 de diciembre de 2026 alternando las dos variantes cada 4 segundos dentro de la misma partida, en Ultra y 60 FPS, con la batería a 40 °C:
 
-| Parte | ms por cuadro |
-| --- | --- |
-| Esperar a la GPU mientras dibuja la copia para la memoria del juego | 27 |
-| Preparar texturas, sobre todo calcular su huella para reconocerlas | 7 |
-| Leer e interpretar la lista de dibujo, preparar los dibujos y otros | 15 |
-| Comprobar si el juego cambió la memoria (`checkRDRAM`) | 4 |
-| Actualizar la pantalla, repitiendo huellas y copias | 4 |
-| Escribir la copia en la memoria del juego | 2 |
-
-RT64 dibuja cada escena **dos veces**: una para la memoria del juego y otra para la pantalla. Se alternaron las dos variantes dentro de la misma partida para medir cuánto cuesta la primera:
-
-| Zona | Normal | Sin la copia |
+| Zona | Con la copia | Sin la copia |
 | --- | --- | --- |
-| Ligera | 24 a 26 FPS | 56 a 58 FPS |
-| Pesada | 15 a 17 FPS | 23 a 27 FPS |
+| Ligera | 24 a 25 FPS | 45 a 50 FPS |
+| Pesada | 14 a 18 FPS | 19 a 23 FPS |
 
-Es un techo, no una mejora lista: sin la copia se rompen el icono del coche y otros efectos. Hay que conservar solo lo que el juego lee.
+En la zona pesada el hilo gráfico sigue siendo el límite: necesita unos 35 a 40 ms por cuadro sin apenas esperar a la GPU. Lo que queda es trabajo de CPU: calcular la huella de las texturas, interpretar la lista de dibujo y comprobar si el juego cambió la memoria (`checkRDRAM`).
 
-**Descartado con datos:** el emparejado de cuadros no llega al 1 %, y fijar el hilo gráfico a los núcleos grandes no dio una mejora clara (sin la copia, ninguna). El sonido usa el 20 % de un núcleo, pero va en paralelo y no frena.
+Quitar la copia obligó a resolver tres cosas:
+
+- **Destellos de lente.** El juego lee la profundidad de unos pocos píxeles para saber si algo tapa la luz. `DepthProbe` contesta con los triángulos de la escena, sin usar la GPU. Coincidió con la copia en 146 de 148 lecturas; las otras 2 pueden venir de texturas con huecos, que la sonda trata como macizas.
+- **Vértices en la CPU.** En la Mali-G52, el cálculo de vértices en la GPU deja a veces datos de una escena anterior, sobre todo mientras se graba la pantalla. En Android lo hace ahora la CPU (`processOnCPU`), en 1,1 a 1,4 ms por escena. Se compararon unas 5.400 escenas con la GPU: solo hubo diferencias reales en dos, con un objeto cada una. En la que se pudo revisar, el dato malo era el de la GPU.
+- **Orden de las tareas.** Ver «Escenas sin HUD» en [Errores resueltos](#errores-resueltos).
+
+Para comparar con la variante antigua: `adb shell setprop debug.v8.copia 1` y volver a abrir el juego. Windows conserva la copia, porque ya va a 60.
+
+**Descartado con datos:** el emparejado de cuadros no llega al 1 %, y fijar el hilo gráfico a los núcleos grandes no dio una mejora clara. El sonido usa el 20 % de un núcleo, pero va en paralelo y no frena.
 
 Para repetirlo, el APK permite usar `simpleperf` por USB sin root.
 
@@ -163,6 +159,8 @@ En Windows, una prueba con la ventana oculta dio entre 59 y 60,5 presentaciones 
 | Explosiones, humo y destello de impacto en 4:3 | Se recortaban al centro; al destello le faltaba un píxel para contar como pantalla completa | Recorte a todo el ancho y vista de tamaño completo | `rt64.patch`, configuración local |
 | Explosiones y humo cortados en línea recta contra el suelo | Son imágenes planas y la comparación de profundidad las corta en seco | Desvanecerlas cerca de lo que tienen detrás (`usesSoftDepth`). Sin probar en el TECNO | `rt64.patch` |
 | Línea negra a la derecha y abajo | El recorte de la vista del juego era un píxel menor | Corregir las dos instrucciones | Configuración local |
+| Escenas sin HUD o repetidas en Android | La cola de tareas gráficas no garantizaba el orden entre hilos, y un cambio de pantalla podía adelantarse a la lista de dibujo | Cola estricta por orden de llegada (`ActionQueue`) | `N64ModernRuntime.patch` |
+| Objetos o luces de otra escena en un cuadro suelto | El cálculo de vértices de la GPU a veces dejaba datos de la escena anterior | Hacerlo en la CPU en Android | `rt64.patch` |
 | Cuadros dibujados dos veces en partida | El bucle no esperaba al refresco de pantalla | `v8_hook_wait_tick` | `src/v8_hooks.cpp` |
 | Franja de píxeles ajenos en el borde inferior | Se mostraban filas que el juego no había escrito | Limitar la imagen a la altura escrita | `rt64.patch` |
 | Ritmo irregular en Windows | `Sleep()` redondea y puede saltarse un cuadro entero | Temporizador de alta resolución | `N64ModernRuntime.patch` |

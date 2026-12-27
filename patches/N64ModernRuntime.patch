@@ -133,11 +133,50 @@ index d60c4ecb5e7de08020ec8f58c78656aab11ccd21..65ff73b1a4663c7e1912432389a2d73e
  #elif defined(__APPLE__)
          struct WindowHandle {
 diff --git a/ultramodern/src/events.cpp b/ultramodern/src/events.cpp
-index 17d7a47cb7b7d93682095db0ff7f0ad554ecc253..a7f3a34a2b38253356f3de3757e4e414e0df79d0 100644
+index 17d7a47cb7b7d93682095db0ff7f0ad554ecc253..0629141a8d04df2ccb80d6f1d25e379e08afdc88 100644
 --- a/ultramodern/src/events.cpp
 +++ b/ultramodern/src/events.cpp
-@@ -43,7 +43,7 @@ using Action = std::variant<SpTaskAction, ScreenUpdateAction, UpdateConfigAction
+@@ -5,6 +5,8 @@
+ #include <variant>
+ #include <unordered_map>
+ #include <utility>
++#include <condition_variable>
++#include <deque>
+ #include <mutex>
+ #include <queue>
+ #include <cstring>
+@@ -41,9 +43,37 @@ struct DummyWorkloadAction {
  
+ using Action = std::variant<SpTaskAction, ScreenUpdateAction, UpdateConfigAction, DummyWorkloadAction>;
+ 
++// Screen updates come from the VI thread and graphics tasks come from the game threads. They must be processed in the order they were
++// sent, as otherwise the game can draw over the buffer that is still being shown. The concurrent queue doesn't guarantee any order
++// between producers, so this one uses a mutex. There are only a few actions per frame.
++class ActionQueue {
++    std::mutex mutex;
++    std::condition_variable changed;
++    std::deque<Action> actions;
++public:
++    void enqueue(Action&& action) {
++        {
++            std::lock_guard lock{ mutex };
++            actions.emplace_back(std::move(action));
++        }
++        changed.notify_one();
++    }
++
++    template <typename Duration>
++    bool wait_dequeue_timed(Action& action, const Duration& timeout) {
++        std::unique_lock lock{ mutex };
++        if (!changed.wait_for(lock, timeout, [this]() { return !actions.empty(); })) {
++            return false;
++        }
++        action = std::move(actions.front());
++        actions.pop_front();
++        return true;
++    }
++};
++
  struct ViState {
      const OSViMode* mode = nullptr;
 -    PTR(void) framebuffer;
@@ -145,7 +184,16 @@ index 17d7a47cb7b7d93682095db0ff7f0ad554ecc253..a7f3a34a2b38253356f3de3757e4e414
      PTR(OSMesg) mq;
      OSMesg msg;
      uint32_t state;
-@@ -469,6 +469,7 @@ extern "C" void osViSetMode(RDRAM_ARG PTR(OSViMode) mode_) {
+@@ -137,7 +167,7 @@ static struct {
+     // The same message queue may be used for multiple events, so share a mutex for all of them
+     std::mutex message_mutex;
+     uint8_t* rdram;
+-    moodycamel::BlockingConcurrentQueue<Action> action_queue{};
++    ActionQueue action_queue{};
+     moodycamel::BlockingConcurrentQueue<OSTask*> sp_task_queue{};
+     moodycamel::ConcurrentQueue<OSThread*> deleted_threads{};
+ } events_context{};
+@@ -469,6 +499,7 @@ extern "C" void osViSetMode(RDRAM_ARG PTR(OSViMode) mode_) {
      OSViMode* mode = TO_PTR(OSViMode, mode_);
      ViState* next_state = events_context.vi.get_next_state();
      next_state->mode = mode;

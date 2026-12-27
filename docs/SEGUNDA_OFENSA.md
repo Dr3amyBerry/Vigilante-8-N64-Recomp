@@ -49,12 +49,16 @@ Direcciones del primer juego, para saber qué se busca y cómo reconocerlo.
 - **Las imágenes presentadas no son FPS.** Cada cuadro envía dos listas de dibujo (escena y HUD) y las demos van fijas a 30.
 - **El ensamblador escrito a mano** de `realloc` y `calloc` vuelve por un registro que no es el habitual y necesita un arreglo manual.
 - **Dividir entre cero** no detiene una N64, pero sí un PC.
-- **El juego lee la imagen que dibuja.** El icono del coche sale de ahí. Quitar la copia a RAM da FPS y rompe el icono.
+- **El juego lee parte de lo que dibuja.** El icono del coche sale de ahí. Quitar toda la copia a RAM lo rompe; quitar solo la de las imágenes que van a la pantalla duplica los FPS sin tocarlo (`skipDisplayBuffers`). Es lo primero que hay que activar.
+- **La profundidad se puede contestar sin GPU.** Si el juego solo consulta unos píxeles, `DepthProbe` los calcula con los triángulos de la escena. Solo hay que localizar la función que lee.
+- **Una cola con varios hilos que escriben puede no respetar el orden.** `moodycamel` no lo garantiza entre productores distintos. Parecía un fallo gráfico y era un cambio de pantalla adelantado.
+- **La GPU del móvil puede entregar datos viejos** cuando otra aplicación la usa a la vez, y grabar la pantalla cuenta. Un repaso de barreras y esperas no lo arregló; pasar ese cálculo a la CPU, sí.
+- **Hay fallos que dependen de la partida.** Unas grabaciones salen perfectas y otras llenas de errores con el mismo APK. Hacen falta varias partidas antes de dar algo por arreglado.
 - **Los menús comparten memoria** entre imágenes de distinto tamaño, y también con la profundidad de la partida.
 - **Más terreno a la vista desborda los búferes.** Ampliar la vista sin moverlos corrompe memoria y el fallo sale en otro sitio.
 - **Un fallo que solo sale en el móvil puede ser de ritmo.** Las posiciones viejas aparecían solo con FPS irregulares. En Windows se reproducen forzando el desajuste.
 - **Comparar dos versiones exige la misma escena.** La primera arena pasa de 25 a 15 FPS al cambiar de zona. Es mejor alternar las dos variantes dentro de una partida.
-- **Comprobar que la prueba prueba algo.** Un interruptor mal colocado dio dos resultados idénticos y casi una conclusión falsa.
+- **Comprobar que la prueba prueba algo.** Dos veces una comparación dio «todo igual» porque se comparaba algo consigo mismo. Conviene meter un error a propósito y ver que lo detecta.
 - **La Mali-G52 no tiene `descriptor_indexing`** y D3D12 cuelga la AMD de pruebas: usar Vulkan en los dos equipos.
 - **No todo es un fallo.** El coche aplastado con las ruedas torcidas es del juego original. Conviene mirar la consola o un vídeo antes de arreglar.
 

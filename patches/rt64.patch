@@ -1,5 +1,5 @@
 diff --git a/CMakeLists.txt b/CMakeLists.txt
-index 55b5d671b7ccd44cb21012018a8599f58317296f..5b77e9c1b53106aae0d0493064647edc6a3b8922 100644
+index 55b5d671b7ccd44cb21012018a8599f58317296f..30d0e50b6812194d209f088601d5aa9081817486 100644
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
 @@ -35,16 +35,18 @@ function(preprocess INFILE OUTFILE OPTIONS)
@@ -92,7 +92,15 @@ index 55b5d671b7ccd44cb21012018a8599f58317296f..5b77e9c1b53106aae0d0493064647edc
      find_package(SDL2 REQUIRED)
  endif()
  
-@@ -366,8 +380,6 @@ set (SOURCES
+@@ -346,6 +360,7 @@ set (SOURCES
+     "${PROJECT_SOURCE_DIR}/src/hle/rt64_application_window.cpp"
+     "${PROJECT_SOURCE_DIR}/src/hle/rt64_color_converter.cpp"
+     "${PROJECT_SOURCE_DIR}/src/hle/rt64_command_warning.cpp"
++    "${PROJECT_SOURCE_DIR}/src/hle/rt64_depth_probe.cpp"
+     "${PROJECT_SOURCE_DIR}/src/hle/rt64_draw_call.cpp"
+     "${PROJECT_SOURCE_DIR}/src/hle/rt64_framebuffer.cpp"
+     "${PROJECT_SOURCE_DIR}/src/hle/rt64_framebuffer_changes.cpp"
+@@ -366,8 +381,6 @@ set (SOURCES
      "${PROJECT_SOURCE_DIR}/src/hle/rt64_workload.cpp"
      "${PROJECT_SOURCE_DIR}/src/hle/rt64_workload_queue.cpp"
  
@@ -101,7 +109,7 @@ index 55b5d671b7ccd44cb21012018a8599f58317296f..5b77e9c1b53106aae0d0493064647edc
      "${PROJECT_SOURCE_DIR}/src/render/rt64_buffer_uploader.cpp"
      "${PROJECT_SOURCE_DIR}/src/render/rt64_framebuffer_renderer.cpp"
      "${PROJECT_SOURCE_DIR}/src/render/rt64_geometry_mode.cpp"
-@@ -414,8 +426,14 @@ set (SOURCES
+@@ -414,8 +427,14 @@ set (SOURCES
      "${PROJECT_SOURCE_DIR}/src/contrib/miniz/miniz.c"
  )
  
@@ -117,7 +125,7 @@ index 55b5d671b7ccd44cb21012018a8599f58317296f..5b77e9c1b53106aae0d0493064647edc
      "${PROJECT_SOURCE_DIR}/src"
      "${PROJECT_SOURCE_DIR}/src/contrib"
      "${PROJECT_SOURCE_DIR}/src/contrib/plume"
-@@ -441,13 +459,20 @@ set_target_properties(rt64 PROPERTIES PREFIX "")
+@@ -441,13 +460,20 @@ set_target_properties(rt64 PROPERTIES PREFIX "")
  
  # Add common libraries.
  target_link_libraries(rt64 re-spirv)
@@ -186,6 +194,30 @@ index 0000000000000000000000000000000000000000..0e6e30a5459c428933cd8329c44a9de1
 +        return enabled;
 +    }
 +};
+diff --git a/src/common/rt64_emulator_configuration.cpp b/src/common/rt64_emulator_configuration.cpp
+index 303113df96563aeb96bd3fb61c85f0e475082b85..87f2a8dda898b90a42cdee8f96caf9a7e2eba939 100644
+--- a/src/common/rt64_emulator_configuration.cpp
++++ b/src/common/rt64_emulator_configuration.cpp
+@@ -12,5 +12,6 @@ namespace RT64 {
+         dither.postBlendNoiseNegative = false;
+         framebuffer.renderToRAM = true;
+         framebuffer.copyWithGPU = true;
++        framebuffer.skipDisplayBuffers = false;
+     }
+ };
+\ No newline at end of file
+diff --git a/src/common/rt64_emulator_configuration.h b/src/common/rt64_emulator_configuration.h
+index 1fdd873d48a05073439aebf64c46ca37d958a035..851569676ddf2f2bb9b41600dec126d81d3e59e1 100644
+--- a/src/common/rt64_emulator_configuration.h
++++ b/src/common/rt64_emulator_configuration.h
+@@ -16,6 +16,7 @@ namespace RT64 {
+         struct Framebuffer {
+             bool renderToRAM;
+             bool copyWithGPU;
++            bool skipDisplayBuffers; // Leaves RAM out of date for the buffers shown on screen.
+         };
+ 
+         Dither dither;
 diff --git a/src/common/rt64_tmem_hasher.h b/src/common/rt64_tmem_hasher.h
 index 8c6af2bfe2383506efb1d25fe9c03e7b3f0b9a58..c4093879addd688c8e718dd4d0accba6b95bf8ef 100644
 --- a/src/common/rt64_tmem_hasher.h
@@ -507,6 +539,230 @@ index 73f822286dd74be06fd34b9d184e0a918cf6be45..3cd208cda0d5eb185a49027f2ebe195e
  
  // Remove macros defined by x11 from a header included by SDL_syswm.h.
  #undef None
+diff --git a/src/hle/rt64_depth_probe.cpp b/src/hle/rt64_depth_probe.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..7c02433d61082e029f5b29815cd870ad79c6ab11
+--- /dev/null
++++ b/src/hle/rt64_depth_probe.cpp
+@@ -0,0 +1,166 @@
++//
++// RT64
++//
++
++#include "rt64_depth_probe.h"
++
++#include <cfloat>
++#include <cmath>
++
++namespace RT64 {
++    // Same conversion as FloatToDepth16 in Depth.hlsli, except for the slope.
++    static uint16_t encodeDepth(float depth) {
++        const uint32_t depthFixed = uint32_t(std::lround(depth * (32768.0f * 8.0f - 1.0f)));
++        uint32_t exponent = 0;
++        while ((exponent < 7) && (depthFixed & (0x20000U >> exponent))) {
++            exponent++;
++        }
++
++        const uint32_t mantissa = depthFixed >> (6 - std::min(6U, exponent));
++        return uint16_t((exponent << 13) | ((mantissa << 2) & 0x1FFC));
++    }
++
++    // DepthProbe
++
++    void DepthProbe::update(const Workload &workload) {
++        const DrawData &drawData = workload.drawData;
++        newTriangles.clear();
++        newCalls.clear();
++        for (uint32_t f = 0; f < workload.fbPairCount; f++) {
++            const FramebufferPair &fbPair = workload.fbPairs[f];
++            if (!fbPair.depthWrite) {
++                continue;
++            }
++
++            for (uint32_t p = 0; p < fbPair.projectionCount; p++) {
++                const Projection &proj = fbPair.projections[p];
++                if (!proj.usesViewport()) {
++                    continue;
++                }
++
++                for (uint32_t d = 0; d < proj.gameCallCount; d++) {
++                    const GameCall &gameCall = proj.gameCalls[d];
++                    const DrawCall &callDesc = gameCall.callDesc;
++                    if (!callDesc.otherMode.zUpd() || (callDesc.extendedType != DrawExtendedType::None)) {
++                        continue;
++                    }
++
++                    // The sides of the scissor don't apply if they reach the edges, as the view can be wider than the framebuffer.
++                    const FixedRect &scissor = callDesc.scissorRect;
++                    Call call;
++                    call.scissorMinX = (scissor.ulx <= 0) ? -FLT_MAX : scissor.ulx / 4.0f;
++                    call.scissorMinY = scissor.uly / 4.0f;
++                    call.scissorMaxX = (scissor.right(true) >= int32_t(fbPair.colorImage.width)) ? FLT_MAX : scissor.lrx / 4.0f;
++                    call.scissorMaxY = scissor.lry / 4.0f;
++                    call.compare = callDesc.otherMode.zCmp();
++                    call.clampDepth = callDesc.NoN;
++
++                    const bool culling = (callDesc.geometryMode & callDesc.cullBothMask) != 0;
++                    const uint32_t *indices = &drawData.faceIndices[gameCall.meshDesc.faceIndicesStart];
++                    for (uint32_t t = 0; t < callDesc.triangleCount; t++, indices += 3) {
++                        float v[3][3];
++                        Triangle triangle;
++                        triangle.minX = triangle.minY = FLT_MAX;
++                        triangle.maxX = triangle.maxY = -FLT_MAX;
++                        bool crossesCamera = false;
++                        for (uint32_t i = 0; i < 3; i++) {
++                            const interop::float3 screen = drawData.posScreen[indices[i]];
++                            const float w = drawData.posTransformed[indices[i]][3];
++                            v[i][0] = screen.x * w;
++                            v[i][1] = screen.y * w;
++                            v[i][2] = w;
++                            triangle.z[i] = screen.z * w;
++                            triangle.minX = std::min(triangle.minX, screen.x);
++                            triangle.minY = std::min(triangle.minY, screen.y);
++                            triangle.maxX = std::max(triangle.maxX, screen.x);
++                            triangle.maxY = std::max(triangle.maxY, screen.y);
++                            crossesCamera = crossesCamera || (w <= 0.0f);
++                        }
++
++                        for (uint32_t i = 0; i < 3; i++) {
++                            const float *a = v[(i + 1) % 3];
++                            const float *b = v[(i + 2) % 3];
++                            triangle.edges[i][0] = a[1] * b[2] - a[2] * b[1];
++                            triangle.edges[i][1] = a[2] * b[0] - a[0] * b[2];
++                            triangle.edges[i][2] = a[0] * b[1] - a[1] * b[0];
++                        }
++
++                        const float determinant = v[0][0] * triangle.edges[0][0] + v[0][1] * triangle.edges[0][1] + v[0][2] * triangle.edges[0][2];
++                        if (!std::isfinite(determinant) || (determinant == 0.0f) || (culling && (determinant > 0.0f))) {
++                            continue;
++                        }
++
++                        for (uint32_t i = 0; i < 3; i++) {
++                            for (uint32_t j = 0; j < 3; j++) {
++                                triangle.edges[i][j] /= determinant;
++                            }
++                        }
++
++                        if (crossesCamera) {
++                            triangle.minX = triangle.minY = -FLT_MAX;
++                            triangle.maxX = triangle.maxY = FLT_MAX;
++                        }
++
++                        triangle.callIndex = uint32_t(newCalls.size());
++                        newTriangles.emplace_back(triangle);
++                    }
++
++                    newCalls.emplace_back(call);
++                }
++            }
++        }
++
++        if (!newTriangles.empty()) {
++            const std::scoped_lock lock(mutex);
++            triangles.swap(newTriangles);
++            calls.swap(newCalls);
++            valid = true;
++        }
++    }
++
++    void DepthProbe::invalidate() {
++        const std::scoped_lock lock(mutex);
++        valid = false;
++    }
++
++    bool DepthProbe::sample(int32_t x, int32_t y, uint16_t &depth) {
++        const std::scoped_lock lock(mutex);
++        if (!valid) {
++            return false;
++        }
++
++        const float pixelX = x + 0.5f;
++        const float pixelY = y + 0.5f;
++        float result = 1.0f;
++        for (const Triangle &triangle : triangles) {
++            if ((pixelX < triangle.minX) || (pixelX > triangle.maxX) || (pixelY < triangle.minY) || (pixelY > triangle.maxY)) {
++                continue;
++            }
++
++            const Call &call = calls[triangle.callIndex];
++            if ((pixelX < call.scissorMinX) || (pixelX >= call.scissorMaxX) || (pixelY < call.scissorMinY) || (pixelY >= call.scissorMaxY)) {
++                continue;
++            }
++
++            float pixelZ = 0.0f;
++            bool inside = true;
++            for (uint32_t i = 0; (i < 3) && inside; i++) {
++                const float weight = triangle.edges[i][0] * pixelX + triangle.edges[i][1] * pixelY + triangle.edges[i][2];
++                inside = (weight >= 0.0f);
++                pixelZ += weight * triangle.z[i];
++            }
++
++            if (!inside || (!call.clampDepth && ((pixelZ < 0.0f) || (pixelZ > 1.0f)))) {
++                continue;
++            }
++
++            pixelZ = std::min(std::max(pixelZ, 0.0f), 1.0f);
++            if (!call.compare || (pixelZ < result)) {
++                result = pixelZ;
++            }
++        }
++
++        depth = encodeDepth(result);
++        return true;
++    }
++};
+diff --git a/src/hle/rt64_depth_probe.h b/src/hle/rt64_depth_probe.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..4e763933d0d581f13bd8ccbac1651445551a5188
+--- /dev/null
++++ b/src/hle/rt64_depth_probe.h
+@@ -0,0 +1,46 @@
++//
++// RT64
++//
++
++#pragma once
++
++#include <mutex>
++#include <vector>
++
++#include "rt64_workload.h"
++
++namespace RT64 {
++    // Answers what's in the depth buffer at a particular pixel without rendering it. Some games only read a few pixels to find out if
++    // a light is hidden behind something, which doesn't justify waiting on the GPU to copy the whole buffer to RAM.
++    struct DepthProbe {
++        struct Triangle {
++            // Edge functions divided by the determinant. Works in homogeneous coordinates to support triangles that cross the camera.
++            float edges[3][3];
++            float z[3];
++            float minX, minY, maxX, maxY;
++            uint32_t callIndex;
++        };
++
++        struct Call {
++            float scissorMinX, scissorMinY, scissorMaxX, scissorMaxY;
++            bool compare;
++            bool clampDepth;
++        };
++
++        std::mutex mutex;
++        std::vector<Triangle> triangles;
++        std::vector<Call> calls;
++        std::vector<Triangle> newTriangles;
++        std::vector<Call> newCalls;
++        bool valid = false;
++
++        // Stores the triangles that write depth. Keeps the previous ones if there aren't any, as the buffer won't change either.
++        void update(const Workload &workload);
++
++        // The contents in RAM must be used instead.
++        void invalidate();
++
++        // Returns false if the contents in RAM must be used instead. The depth uses the same format as RAM.
++        bool sample(int32_t x, int32_t y, uint16_t &depth);
++    };
++};
 diff --git a/src/hle/rt64_present_queue.cpp b/src/hle/rt64_present_queue.cpp
 index 2afdfe2510585cdc18d2e67952118e42939e34cc..ecf2f1d44bfe381ba69961d33cfc6229eb69f7a6 100644
 --- a/src/hle/rt64_present_queue.cpp
@@ -956,7 +1212,7 @@ index 9a33a2db5063a70e57b2056fa9502a100dfe0b9d..6fc746b1ee5c275af1d65bbf3920e5cc
                  loadToTMEMCommon<false, true>(TMEM8, RDRAM, textureStart, bytesPerRow, tmemStart, tmemStride, wordCount, 1, loadTile.lrt);
              }
 diff --git a/src/hle/rt64_state.cpp b/src/hle/rt64_state.cpp
-index 9ab24f8f8fc3d5f222ec49c26d17271a4039c28e..c64089e89774fa713e3db523a9fd2017d0dc922e 100644
+index 9ab24f8f8fc3d5f222ec49c26d17271a4039c28e..ee231ef41c0eb529c4043c0f0a364589341e7e97 100644
 --- a/src/hle/rt64_state.cpp
 +++ b/src/hle/rt64_state.cpp
 @@ -86,6 +86,7 @@ namespace RT64 {
@@ -997,7 +1253,193 @@ index 9ab24f8f8fc3d5f222ec49c26d17271a4039c28e..c64089e89774fa713e3db523a9fd2017
                      const uint32_t bytesToHash = (tile.line << 3) * (dstCallTile.sampleHeight - 1) + lastRowBytes;
                      uint32_t checkTMEMEnd = checkTMEMStart + (bytesToHash >> 3);
                      if (checkTMEMEnd > tmemSize) {
-@@ -1890,8 +1894,9 @@ namespace RT64 {
+@@ -791,6 +795,34 @@ namespace RT64 {
+         dlCpuProfiler.end();
+     }
+ 
++    bool State::isDisplayOnlyPair(const FramebufferPair &fbPair) const {
++        const auto &colorImg = fbPair.colorImage;
++        const auto &depthImg = fbPair.depthImage;
++        const bool displayed = std::any_of(viHistory.history.begin(), viHistory.history.end(), [&](const VIHistory::Present &entry) {
++            return entry.vi.visible() && (entry.vi.fbAddress() == colorImg.address) && (entry.fbWidth == colorImg.width) && (entry.vi.fbSiz() == colorImg.siz);
++        });
++
++        if (!displayed || fbPair.drawColorRect.isEmpty() || colorImg.formatChanged || depthImg.formatChanged || !fbPair.startFbOperations.empty() || !fbPair.endFbOperations.empty()) {
++            return false;
++        }
++
++        // The native pass is also what reads the initial contents of the framebuffers from RAM.
++        const uint32_t height = fbPair.drawColorRect.bottom(true);
++        const Framebuffer *colorFb = framebufferManager.find(colorImg.address);
++        if ((colorFb == nullptr) || (colorFb->readHeight < height) || colorFb->isLastWriteDifferent(Framebuffer::Type::Color)) {
++            return false;
++        }
++
++        if (fbPair.depthRead || fbPair.depthWrite) {
++            const Framebuffer *depthFb = framebufferManager.find(depthImg.address);
++            if ((depthFb == nullptr) || (depthFb->readHeight < height)) {
++                return false;
++            }
++        }
++
++        return true;
++    }
++
+     void State::fullSync() {
+         flush();
+         submitFramebufferPair(FramebufferPair::FlushReason::ProcessDisplayListsEnd);
+@@ -1130,13 +1162,44 @@ namespace RT64 {
+         workload.uploadDrawData(ext.framebufferGraphicsWorker, ext.drawDataUploader);
+         workload.updateOutputBuffers(ext.framebufferGraphicsWorker);
+ 
++        // Pairs that only draw to buffers shown on screen don't need the native pass: the workload queue renders them
++        // again for the display, and the round trip through RAM stalls the display list on the GPU. Any other pair
++        // (textures the game renders for itself) must still reach RAM.
++        thread_local std::vector<bool> nativePairs;
++        nativePairs.assign(workload.fbPairCount, renderToRDRAM);
++        for (uint32_t f = workload.fbPairCount; renderToRDRAM && ext.emulatorConfig->framebuffer.skipDisplayBuffers && (f > 0); f--) {
++            const bool clearsSkippedDepth = (f < workload.fbPairCount) && !nativePairs[f] && workload.fbPairs[f - 1].fastPaths.clearDepthOnly;
++            nativePairs[f - 1] = !clearsSkippedDepth && !isDisplayOnlyPair(workload.fbPairs[f - 1]);
++        }
++
++        auto anyNativePairs = [&](uint32_t begin, uint32_t end) {
++            return std::find(nativePairs.begin() + begin, nativePairs.begin() + end, true) != (nativePairs.begin() + end);
++        };
++
++        const bool nativePassRequired = anyNativePairs(0, workload.fbPairCount);
++
++        // The game can only find out the depth from the probe if the pair that wrote it won't reach RAM.
++        for (uint32_t f = workload.fbPairCount; f > 0; f--) {
++            const FramebufferPair &fbPair = workload.fbPairs[f - 1];
++            if (fbPair.depthWrite && !fbPair.fastPaths.clearDepthOnly) {
++                if (nativePairs[f - 1]) {
++                    depthProbe.invalidate();
++                }
++                else {
++                    depthProbe.update(workload);
++                }
++
++                break;
++            }
++        }
++
+         // Upload the transforms directly.
+         ext.transformsUploader->submit(ext.framebufferGraphicsWorker, {
+             { workload.drawData.viewProjTransforms.data(), workload.drawRanges.viewProjTransforms, sizeof(interop::float4x4), RenderBufferFlag::STORAGE, { }, &workload.drawBuffers.viewProjTransformsBuffer},
+             { workload.drawData.worldTransforms.data(), workload.drawRanges.worldTransforms, sizeof(interop::float4x4), RenderBufferFlag::STORAGE, { }, &workload.drawBuffers.worldTransformsBuffer},
+         });
+ 
+-        if (renderToRDRAM) {
++        if (nativePassRequired) {
+             // Run RSP processor.
+             RSPProcessor::ProcessParams rspParams;
+             rspParams.worker = ext.framebufferGraphicsWorker;
+@@ -1158,6 +1221,15 @@ namespace RT64 {
+         // of whether rendering to RAM is active so the workload queue is guaranteed to have the pipelines ready as well.
+         ext.rasterShaderCache->shaderUber->waitForPipelineCreation();
+ 
++        auto uploadWithoutRendering = [&]() {
++            // Nothing is rendered here, so the copies are left to the worker that draws the workload. Doing them on this worker instead
++            // would require waiting for the GPU.
++            workload.deferredUploads.clear();
++            ext.drawDataUploader->deferCopies(workload.deferredUploads);
++            ext.transformsUploader->deferCopies(workload.deferredUploads);
++            ext.textureCache->waitForGPUUploads();
++        };
++
+         if (renderToRDRAM) {
+             const hlslpp::float2 resolutionScale(1.0f, 1.0f);
+             RT64::Framebuffer *colorFb = nullptr;
+@@ -1281,7 +1353,7 @@ namespace RT64 {
+                 pairCursor = framebufferPairCursor;
+                 while (pairCursor < maxFramebufferPair) {
+                     const FramebufferPair &fbPair = workload.fbPairs[pairCursor];
+-                    if (getTargetsFromPair(pairCursor)) {
++                    if (nativePairs[pairCursor] && getTargetsFromPair(pairCursor)) {
+                         RenderFramebufferStorage &fbStorage = renderFramebufferManager->get(fbKey, colorTarget, (depthTarget != nullptr) ? depthTarget : dummyDepthTarget.get());
+                         FramebufferRenderer::DrawParams drawParams;
+                         drawParams.worker = ext.framebufferGraphicsWorker;
+@@ -1358,7 +1430,7 @@ namespace RT64 {
+                     framebufferManager.recordOperations(ext.framebufferGraphicsWorker, &workload.fbChangePool, &workload.fbStorage, ext.shaderLibrary, ext.textureCache,
+                         fbPair.startFbOperations, renderTargetManager, resolutionScale, pairCursor, workload.submissionFrame);
+ 
+-                    if (getTargetsFromPair(pairCursor)) {
++                    if (nativePairs[pairCursor] && getTargetsFromPair(pairCursor)) {
+                         const auto &colorImg = fbPair.colorImage;
+                         const auto &depthImg = fbPair.depthImage;
+                         bool colorFormatUpdated = false;
+@@ -1477,7 +1549,7 @@ namespace RT64 {
+ 
+                 pairCursor = framebufferPairCursor;
+                 while (pairCursor < maxFramebufferPair) {
+-                    if (getFramebufferPairs(pairCursor)) {
++                    if (nativePairs[pairCursor] && getFramebufferPairs(pairCursor)) {
+                         colorFb->copyNativeToRAM(&RDRAM[colorFb->addressStart], colorWriteWidth, colorRowStart, std::min(colorRowEnd, colorFb->height));
+ 
+                         if (depthWriteWidth > 0) {
+@@ -1496,7 +1568,7 @@ namespace RT64 {
+             colorDepthPairs.clear();
+ 
+             for (uint32_t f = 0; f < workload.fbPairCount; f++) {
+-                if (getTargetsFromPair(f)) {
++                if (nativePairs[f] && getTargetsFromPair(f)) {
+                     // Resize the native target buffers.
+                     colorFb->nativeTarget.resetBufferHistory();
+ 
+@@ -1563,7 +1635,18 @@ namespace RT64 {
+             }
+ 
+             // Render any remaining batches of framebuffers.
+-            renderAndSynchronize(workload.fbPairCount);
++            if (anyNativePairs(framebufferPairCursor, workload.fbPairCount)) {
++                renderAndSynchronize(workload.fbPairCount);
++            }
++            else {
++                ext.framebufferGraphicsWorker->commandList->end();
++                if (firstSynchronizationPerformed) {
++                    ext.textureCache->waitForGPUUploads();
++                }
++                else {
++                    uploadWithoutRendering();
++                }
++            }
+         }
+         else {
+             // Process all tiles.
+@@ -1571,20 +1654,18 @@ namespace RT64 {
+                 fullSyncFramebufferPairTiles(workload, workload.fbPairs[f], loadOpCursor, rdpTileCursor);
+             }
+ 
+-            // Do not render anything, just wait for the data to be uploaded.
+-            ext.framebufferGraphicsWorker->commandList->begin();
+-            ext.drawDataUploader->commandListBeforeBarriers(ext.framebufferGraphicsWorker);
+-            ext.transformsUploader->commandListBeforeBarriers(ext.framebufferGraphicsWorker);
+-            ext.drawDataUploader->commandListCopyResources(ext.framebufferGraphicsWorker);
+-            ext.transformsUploader->commandListCopyResources(ext.framebufferGraphicsWorker);
+-            ext.drawDataUploader->commandListAfterBarriers(ext.framebufferGraphicsWorker);
+-            ext.transformsUploader->commandListAfterBarriers(ext.framebufferGraphicsWorker);
+-            ext.framebufferGraphicsWorker->commandList->end();
+-            ext.drawDataUploader->wait();
+-            ext.transformsUploader->wait();
+-            ext.framebufferGraphicsWorker->execute();
+-            ext.framebufferGraphicsWorker->wait();
+-            ext.textureCache->waitForGPUUploads();
++            uploadWithoutRendering();
++        }
++
++        // The native pass marks the textures of the workload as used. Without it, a texture that returns after a while could
++        // be evicted here, before the workload queue draws with it.
++        if (renderToRDRAM && (std::find(nativePairs.begin(), nativePairs.end(), false) != nativePairs.end())) {
++            uint32_t textureIndex;
++            for (const DrawCallTile &callTile : workload.drawData.callTiles) {
++                if (callTile.valid && !callTile.tileCopyUsed) {
++                    ext.textureCache->useTexture(callTile.tmemHashOrID, workload.submissionFrame, textureIndex);
++                }
++            }
+         }
+ 
+         // Evict from the texture cache that are too old and should no longer be maintained.
+@@ -1890,8 +1971,9 @@ namespace RT64 {
                  lastScreenFactorCounter++;
              }
  
@@ -1009,7 +1451,7 @@ index 9ab24f8f8fc3d5f222ec49c26d17271a4039c28e..c64089e89774fa713e3db523a9fd2017
                  return;
              }
          }
-@@ -1950,7 +1955,11 @@ namespace RT64 {
+@@ -1950,7 +2032,11 @@ namespace RT64 {
          }
          
          // We only push a new present event to the timeline when it's necessary.
@@ -1022,7 +1464,7 @@ index 9ab24f8f8fc3d5f222ec49c26d17271a4039c28e..c64089e89774fa713e3db523a9fd2017
              // Push a new renderer event to the timeline for presenting this VI.
              present.screenVI = newVI;
              advancePresent(present, false);
-@@ -2838,4 +2847,4 @@ namespace RT64 {
+@@ -2838,4 +2924,4 @@ namespace RT64 {
              break;
          }
      }
@@ -1030,10 +1472,26 @@ index 9ab24f8f8fc3d5f222ec49c26d17271a4039c28e..c64089e89774fa713e3db523a9fd2017
 \ No newline at end of file
 +};
 diff --git a/src/hle/rt64_state.h b/src/hle/rt64_state.h
-index 4f10425d1279e725437a818752fed5c2f1e1ac8d..538aeab03b37d0f9a2a72535004732980b856efd 100644
+index 4f10425d1279e725437a818752fed5c2f1e1ac8d..d249676d7e54b9324a6510df865a5e6ad4b02967 100644
 --- a/src/hle/rt64_state.h
 +++ b/src/hle/rt64_state.h
-@@ -98,6 +98,7 @@ namespace RT64 {
+@@ -21,6 +21,7 @@
+ #include "render/rt64_transform_processor.h"
+ 
+ #include "rt64_application_window.h"
++#include "rt64_depth_probe.h"
+ #include "rt64_framebuffer.h"
+ #include "rt64_framebuffer_manager.h"
+ #include "rt64_game_configuration.h"
+@@ -79,6 +80,7 @@ namespace RT64 {
+         RenderTargetManager renderTargetManager;
+         std::unique_ptr<RenderFramebufferManager> renderFramebufferManager;
+         std::unique_ptr<RSPProcessor> rspProcessor;
++        DepthProbe depthProbe;
+         std::vector<interop::PointLight> scriptLights;
+         uint64_t workloadCounter;
+         std::vector<uint64_t> evictedTextureHashes;
+@@ -98,6 +100,7 @@ namespace RT64 {
          uint32_t lastWorkloadIndex;
          VI lastScreenVI;
          uint64_t lastScreenHash;
@@ -1041,15 +1499,73 @@ index 4f10425d1279e725437a818752fed5c2f1e1ac8d..538aeab03b37d0f9a2a7253500473298
          uint32_t lastScreenFactorCounter;
          VIHistory viHistory;
          PresetDrawCallLibrary drawCallLibrary;
-@@ -188,4 +189,4 @@ namespace RT64 {
+@@ -158,6 +161,7 @@ namespace RT64 {
+         void flush();
+         void submitFramebufferPair(FramebufferPair::FlushReason flushReason);
+         void checkRDRAM();
++        bool isDisplayOnlyPair(const FramebufferPair &fbPair) const;
+         void fullSync();
+         void fullSyncFramebufferPairTiles(Workload &workload, FramebufferPair &fbPair, uint32_t &loadOpCursor, uint32_t &rdpTileCursor);
+         void listProcessBegin();
+@@ -188,4 +192,4 @@ namespace RT64 {
          void clearExtended();
          void updateRenderFlagSampleCount();
      };
 -};
 \ No newline at end of file
 +};
+diff --git a/src/hle/rt64_workload.cpp b/src/hle/rt64_workload.cpp
+index b4c85f5e382cdcff60b1ea015d11f783a8843a19..4eff7ea9ee23b51f44e7571c285352a236e9e483 100644
+--- a/src/hle/rt64_workload.cpp
++++ b/src/hle/rt64_workload.cpp
+@@ -40,6 +40,7 @@ namespace RT64 {
+         resetDrawDataRanges();
+         resetRSPOutputBuffers();
+         resetWorldOutputBuffers();
++        deferredUploads.clear();
+     }
+ 
+     void Workload::resetDrawData() {
+@@ -222,6 +223,15 @@ namespace RT64 {
+         });
+     }
+ 
++    void Workload::recordDeferredUploads(RenderWorker *worker) {
++        if (deferredUploads.empty()) {
++            return;
++        }
++
++        BufferUploader::recordCopies(worker, deferredUploads);
++        deferredUploads.clear();
++    }
++
+     void updateOutputBuffer(RenderWorker *worker, ComputedBuffer &computedBuffer, uint64_t requiredSize, RenderBufferFlags flags = RenderBufferFlag::NONE) {
+         if (computedBuffer.allocatedSize >= requiredSize) {
+             return;
+diff --git a/src/hle/rt64_workload.h b/src/hle/rt64_workload.h
+index 8ea27d56fe72b556ec96e1b0053a87e8f378b31d..a3b1c8aef5c2ea3952aca151b8a83d103dd4166f 100644
+--- a/src/hle/rt64_workload.h
++++ b/src/hle/rt64_workload.h
+@@ -235,6 +235,9 @@ namespace RT64 {
+         uint64_t presentId = 0;
+         bool paused = false;
+ 
++        // Copies to the draw buffers that must be recorded by the worker that draws the workload.
++        std::vector<BufferUploader::Upload> deferredUploads;
++
+         struct {
+             uint32_t testZIndexCount = 0;
+             float ditherNoiseStrength = 1.0f;
+@@ -248,6 +251,7 @@ namespace RT64 {
+         void resetWorldOutputBuffers();
+         void updateDrawDataRanges();
+         void uploadDrawData(RenderWorker *worker, BufferUploader *bufferUploader);
++        void recordDeferredUploads(RenderWorker *worker);
+         void updateOutputBuffers(RenderWorker *worker);
+         void nextDrawDataRanges();
+         void begin(uint64_t submissionFrame);
 diff --git a/src/hle/rt64_workload_queue.cpp b/src/hle/rt64_workload_queue.cpp
-index 5a331aaa8c80148ec467f3d3a511a5b1344bb922..9dbdeba7cfe85227b1d301e0c7d04293460afd17 100644
+index 5a331aaa8c80148ec467f3d3a511a5b1344bb922..1384b4e7c6f9a9db8a106d3f2d9618ba60649cce 100644
 --- a/src/hle/rt64_workload_queue.cpp
 +++ b/src/hle/rt64_workload_queue.cpp
 @@ -4,6 +4,7 @@
@@ -1088,7 +1604,28 @@ index 5a331aaa8c80148ec467f3d3a511a5b1344bb922..9dbdeba7cfe85227b1d301e0c7d04293
      {
  #   if ENABLE_HIGH_RESOLUTION_RENDERER
          std::scoped_lock<std::mutex> managerLock(ext.sharedResources->workloadMutex);
-@@ -424,6 +420,12 @@ namespace RT64 {
+@@ -384,6 +380,20 @@ namespace RT64 {
+                 rspParams.outputBuffers = &workload.outputBuffers;
+                 rspParams.prevFrameWeight = prevFrameWeight;
+                 rspParams.curFrameWeight = curFrameWeight;
++                if (processProjections) {
++                    rspParams.viewProjTransforms = workload.drawData.modViewProjTransforms.data();
++                }
++
++                // Use the interpolated data under the same conditions as the processors that upload it.
++                const bool workloadMapped = prevFrame.matched && curFrame.frameMap.workloads[curFrame.workloads[w]].mapped;
++                if (processTransforms && workloadMapped) {
++                    rspParams.worldTransforms = workload.drawData.lerpWorldTransforms.data();
++                }
++
++                if (interpolateLookAts && workloadMapped) {
++                    rspParams.lookAtVectors = workload.drawData.lerpRspLookAt.data();
++                }
++
+                 rspProcessor->process(rspParams);
+             }
+ 
+@@ -424,6 +434,12 @@ namespace RT64 {
                      depthFb = nullptr;
                      nativeColorWidth = colorImg.width;
                      nativeColorHeight = fbPair.drawColorRect.bottom(true);
@@ -1101,7 +1638,7 @@ index 5a331aaa8c80148ec467f3d3a511a5b1344bb922..9dbdeba7cfe85227b1d301e0c7d04293
  
                      // When the target is much bigger than the reference height, we reduce the resolution scaling (but clamped to 1.0).
                      const uint32_t heightThreshold = (workload.viFbSize[1] > 0) ? ((workload.viFbSize[1] * 3) / 2) : 360;
-@@ -507,6 +509,12 @@ namespace RT64 {
+@@ -507,6 +523,12 @@ namespace RT64 {
              resizedTargets.clear();
              colorDepthPairs.clear();
  
@@ -1114,7 +1651,14 @@ index 5a331aaa8c80148ec467f3d3a511a5b1344bb922..9dbdeba7cfe85227b1d301e0c7d04293
              const uint32_t fbPairCount = (debuggerRenderer.framebufferIndex >= 0) ? (debuggerRenderer.framebufferIndex + 1) : workload.fbPairCount;
              for (uint32_t f = 0; f < fbPairCount; f++) {
                  const FramebufferPair &fbPair = workload.fbPairs[f];
-@@ -704,6 +712,34 @@ namespace RT64 {
+@@ -701,9 +723,41 @@ namespace RT64 {
+             ext.workloadGraphicsWorker->commandList->begin();
+             ext.workloadGraphicsWorker->commandList->resetQueryPool(queryPool.get(), 0, 2);
+             ext.workloadGraphicsWorker->commandList->writeTimestamp(queryPool.get(), 0);
++
++            // Must be done before any other uploads, as those can replace part of the draw data.
++            workload.recordDeferredUploads(ext.workloadGraphicsWorker);
++
              framebufferRenderer->endFramebuffers(ext.workloadGraphicsWorker, &workload.drawBuffers, &workload.outputBuffers, workloadConfig.raytracingEnabled);
              framebufferRenderer->recordSetup(ext.workloadGraphicsWorker, bufferUploaders, processRSP ? rspProcessor.get() : nullptr, processWorldVertices ? vertexProcessor.get() : nullptr, &workload.outputBuffers, workloadConfig.raytracingEnabled);
              
@@ -1149,7 +1693,7 @@ index 5a331aaa8c80148ec467f3d3a511a5b1344bb922..9dbdeba7cfe85227b1d301e0c7d04293
              // Record all framebuffer pairs.
              uint32_t framebufferIndex = 0;
              for (uint32_t f = 0; f < fbPairCount; f++) {
-@@ -865,8 +901,11 @@ namespace RT64 {
+@@ -865,8 +919,11 @@ namespace RT64 {
      }
  
      void WorkloadQueue::threadAdvanceBarrier() {
@@ -1163,7 +1707,7 @@ index 5a331aaa8c80148ec467f3d3a511a5b1344bb922..9dbdeba7cfe85227b1d301e0c7d04293
      }
  
      void WorkloadQueue::threadAdvanceWorkloadId(uint64_t newWorkloadId) {
-@@ -973,7 +1012,8 @@ namespace RT64 {
+@@ -973,7 +1030,8 @@ namespace RT64 {
                  float prevFrameWeight = 0.0f;
                  float curFrameWeight = 1.0f;
                  float deltaTimeMs = 1.0f / 30.0f;
@@ -1173,7 +1717,7 @@ index 5a331aaa8c80148ec467f3d3a511a5b1344bb922..9dbdeba7cfe85227b1d301e0c7d04293
                  bool generateInterpolatedFrames = false;
                  bool velocityUploaderUsed = false;
                  bool tileInterpolationUsed = false;
-@@ -985,7 +1025,6 @@ namespace RT64 {
+@@ -985,7 +1043,6 @@ namespace RT64 {
                      matchingProfiler.end();
                      matchingProfiler.log();
  
@@ -1181,7 +1725,7 @@ index 5a331aaa8c80148ec467f3d3a511a5b1344bb922..9dbdeba7cfe85227b1d301e0c7d04293
                      generateInterpolatedFrames = !workload.paused && displayRateAboveOriginal && !interpolationTargetKey.isEmpty();
  
                      const bool resetTicks = !generateInterpolatedFrames || (originalRateForTicks != workload.viOriginalRate) || (displayRateForTicks != workloadConfig.targetRate) || !displayRateAboveOriginal;
-@@ -1116,9 +1155,44 @@ namespace RT64 {
+@@ -1116,9 +1173,44 @@ namespace RT64 {
                          ext.workloadExtrasUploader->submit(ext.workloadGraphicsWorker, { extrasUpload });
                      }
  
@@ -1227,7 +1771,7 @@ index 5a331aaa8c80148ec467f3d3a511a5b1344bb922..9dbdeba7cfe85227b1d301e0c7d04293
  
                      // Add total time the frame took to render.
                      renderTimeTotalMicro += workloadTimer.elapsedMicroseconds() - renderTimeMicro;
-@@ -1221,4 +1295,4 @@ namespace RT64 {
+@@ -1221,4 +1313,4 @@ namespace RT64 {
              }
          }
      }
@@ -1255,6 +1799,64 @@ index bde2f03ccc65132cf349f8152d9089e3c901680b..d578d0603edc128abd2f4b2d3da92997
  
          void threadAdvanceBarrier();
          void threadAdvanceWorkloadId(uint64_t newWorkloadId);
+diff --git a/src/render/rt64_buffer_uploader.cpp b/src/render/rt64_buffer_uploader.cpp
+index de997a0b780ec7ab86529327643fe26bc6ffac21..def14d7e5b5c34d5cbbc05540dbdc4bc5427efab 100644
+--- a/src/render/rt64_buffer_uploader.cpp
++++ b/src/render/rt64_buffer_uploader.cpp
+@@ -172,4 +172,40 @@ namespace RT64 {
+             return !workAvailable;
+         });
+     }
++
++    void BufferUploader::deferCopies(std::vector<Upload> &deferredUploads) {
++        wait();
++
++        for (const Upload &u : pendingUploads) {
++            if (u.valid()) {
++                deferredUploads.emplace_back(u);
++            }
++        }
++    }
++
++    void BufferUploader::recordCopies(RenderWorker *worker, const std::vector<Upload> &uploads) {
++        thread_local std::vector<RenderBufferBarrier> beforeBarriers;
++        thread_local std::vector<RenderBufferBarrier> afterBarriers;
++        beforeBarriers.clear();
++        afterBarriers.clear();
++
++        for (const Upload &u : uploads) {
++            beforeBarriers.push_back(RenderBufferBarrier(u.dstPair->defaultBuffer.get(), RenderBufferAccess::WRITE));
++            afterBarriers.push_back(RenderBufferBarrier(u.dstPair->defaultBuffer.get(), RenderBufferAccess::READ));
++        }
++
++        if (uploads.empty()) {
++            return;
++        }
++
++        worker->commandList->barriers(RenderBarrierStage::COPY, beforeBarriers);
++
++        for (const Upload &u : uploads) {
++            const uint64_t srcOffset = u.srcDataIndexRange.first * u.srcDataStride;
++            const uint64_t srcSize = (u.srcDataIndexRange.second - u.srcDataIndexRange.first) * u.srcDataStride;
++            worker->commandList->copyBufferRegion(u.dstPair->defaultBuffer->at(srcOffset), u.dstPair->uploadBuffer->at(srcOffset), srcSize);
++        }
++
++        worker->commandList->barriers(RenderBarrierStage::ALL, afterBarriers);
++    }
+ };
+\ No newline at end of file
+diff --git a/src/render/rt64_buffer_uploader.h b/src/render/rt64_buffer_uploader.h
+index 08d9d2fc3c968ca1b8dee0a695f64ec0e5ef0898..9203a399ffcb296b98ac79afb119aadfde89e2fd 100644
+--- a/src/render/rt64_buffer_uploader.h
++++ b/src/render/rt64_buffer_uploader.h
+@@ -65,5 +65,7 @@ namespace RT64 {
+         void commandListAfterBarriers(RenderWorker *worker);
+         void submit(RenderWorker *worker, const std::vector<Upload> &uploads);
+         void wait();
++        void deferCopies(std::vector<Upload> &deferredUploads); // Waits for the upload buffers and hands over the copies so another worker can record them.
++        static void recordCopies(RenderWorker *worker, const std::vector<Upload> &uploads);
+     };
+ };
 diff --git a/src/render/rt64_descriptor_sets.h b/src/render/rt64_descriptor_sets.h
 index 69a82ac7b97e2a4ddbc6213e17415cb7437ca78e..89c6543d5af7b1bb94135451e5701db0a421f5d9 100644
 --- a/src/render/rt64_descriptor_sets.h
@@ -1762,6 +2364,344 @@ index 3b991ff5f567816e7809bbc7f5371f31b8be924f..9bba547b074f682948af31d258feddab
          bool culling;
          bool NoN;
          bool zCmp;
+diff --git a/src/render/rt64_rsp_processor.cpp b/src/render/rt64_rsp_processor.cpp
+index 5687b814dc8a2ca745640b6bd3c90a02cf4df212..27dae4e814f84afc7bd04b36f7ab7078c8e5c3ce 100644
+--- a/src/render/rt64_rsp_processor.cpp
++++ b/src/render/rt64_rsp_processor.cpp
+@@ -4,9 +4,50 @@
+ 
+ #include "rt64_rsp_processor.h"
+ 
++#include <cmath>
++#include <cstring>
++
++#include "hle/rt64_rsp.h"
++
+ #include "rt64_buffer_uploader.h"
+ 
+ namespace RT64 {
++    // Equivalent to the functions used by RSPProcessCS. Matrices are row-major here, so vectors are multiplied from the left.
++
++    struct Vector3 {
++        float x, y, z;
++    };
++
++    static Vector3 toVector(const interop::float3 &v) {
++        return { v.x, v.y, v.z };
++    }
++
++    static float dot(const Vector3 &a, const Vector3 &b) {
++        return a.x * b.x + a.y * b.y + a.z * b.z;
++    }
++
++    static Vector3 normalizeSafe(const Vector3 &v) {
++        const float length = std::sqrt(dot(v, v));
++        return (length > 0.0f) ? Vector3{ v.x / length, v.y / length, v.z / length } : v;
++    }
++
++    static Vector3 rotateToLocal(const Vector3 &v, const float *m) {
++        return { v.x * m[0] + v.y * m[1] + v.z * m[2], v.x * m[4] + v.y * m[5] + v.z * m[6], v.x * m[8] + v.y * m[9] + v.z * m[10] };
++    }
++
++    static void multiplyMatrices(const float *a, const float *b, float *dst) {
++        for (uint32_t r = 0; r < 4; r++) {
++            for (uint32_t c = 0; c < 4; c++) {
++                dst[r * 4 + c] = a[r * 4 + 0] * b[c] + a[r * 4 + 1] * b[4 + c] + a[r * 4 + 2] * b[8 + c] + a[r * 4 + 3] * b[12 + c];
++            }
++        }
++    }
++
++    static float computeAttenuation(float distance, const interop::RSPLight &light) {
++        const float attenuation = 1.0f / (0.5f + light.kc / 16.0f + light.kl * distance / 32768.0f + light.kq * distance * distance / 524288.0f);
++        return std::fmod(attenuation, 1.0f + 1e-6f);
++    }
++
+     // RSPProcessor
+ 
+     RSPProcessor::RSPProcessor(RenderDevice *device) {
+@@ -19,6 +60,12 @@ namespace RT64 {
+     void RSPProcessor::process(const ProcessParams &p) {
+         const DrawData &drawData = *p.drawData;
+         const uint32_t drawVertexCount = drawData.vertexCount();
++        if (processOnCPU) {
++            processVerticesOnCPU(p);
++            uploadOutputs(p);
++            return;
++        }
++
+         processCB.vertexStart = uint32_t(p.outputBuffers->screenPosBuffer.computedSize / (sizeof(float) * 4));
+         processCB.vertexCount = drawVertexCount - processCB.vertexStart;
+         processCB.prevFrameWeight = p.prevFrameWeight;
+@@ -54,7 +101,226 @@ namespace RT64 {
+         modifySet->setBuffer(modifySet->screenPos, p.outputBuffers->screenPosBuffer.buffer.get(), RenderBufferStructuredView(sizeof(float) * 4));
+     }
+ 
++    void RSPProcessor::processVerticesOnCPU(const ProcessParams &p) {
++        const DrawData &drawData = *p.drawData;
++        const uint32_t vertexCount = drawData.vertexCount();
++        const interop::float4x4 *viewProjTransforms = (p.viewProjTransforms != nullptr) ? p.viewProjTransforms : drawData.viewProjTransforms.data();
++        const interop::float4x4 *worldTransforms = (p.worldTransforms != nullptr) ? p.worldTransforms : drawData.worldTransforms.data();
++        const interop::RSPLookAt *lookAtVectors = (p.lookAtVectors != nullptr) ? p.lookAtVectors : drawData.rspLookAt.data();
++        const float velocityWeight = 1.0f - p.curFrameWeight;
++        screenPosOutput.data.resize(size_t(vertexCount) * 4);
++        texCoordOutput.data.resize(size_t(vertexCount) * 2);
++        colorOutput.data.resize(size_t(vertexCount) * 4);
++
++        // Consecutive vertices usually share the same state, so anything that depends on it is only computed when it changes.
++        uint32_t lastViewProj = UINT32_MAX, lastWorld = UINT32_MAX;
++        uint32_t lastLight = UINT32_MAX, lastLightCount = 0;
++        uint32_t lastLookAt = UINT32_MAX;
++        float transform[16] = {};
++        const float *world = nullptr;
++        Vector3 localLights[RSP_MAX_LIGHTS + 1];
++        Vector3 localLookAt[2] = {};
++        for (uint32_t v = 0; v < vertexCount; v++) {
++            const uint32_t viewProjIndex = drawData.viewProjIndices[v];
++            const uint32_t worldIndex = drawData.worldIndices[v];
++            if ((viewProjIndex != lastViewProj) || (worldIndex != lastWorld)) {
++                world = &worldTransforms[worldIndex].m[0][0];
++                multiplyMatrices(world, &viewProjTransforms[viewProjIndex].m[0][0], transform);
++                lastViewProj = viewProjIndex;
++                lastWorld = worldIndex;
++                lastLight = UINT32_MAX;
++                lastLookAt = UINT32_MAX;
++            }
++
++            // NDC Position.
++            const Vector3 position = { drawData.posFloats[v * 3 + 0], drawData.posFloats[v * 3 + 1], drawData.posFloats[v * 3 + 2] };
++            Vector3 weighted = position;
++            if (velocityWeight != 0.0f) {
++                weighted.x -= drawData.velFloats[v * 3 + 0] * velocityWeight;
++                weighted.y -= drawData.velFloats[v * 3 + 1] * velocityWeight;
++                weighted.z -= drawData.velFloats[v * 3 + 2] * velocityWeight;
++            }
++
++            float clip[4];
++            for (uint32_t c = 0; c < 4; c++) {
++                clip[c] = weighted.x * transform[c] + weighted.y * transform[4 + c] + weighted.z * transform[8 + c] + transform[12 + c];
++            }
++
++            const uint8_t *normColBytes = &drawData.normColBytes[size_t(v) * 4];
++            const Vector3 normal = { int8_t(normColBytes[0]) / 127.0f, int8_t(normColBytes[1]) / 127.0f, int8_t(normColBytes[2]) / 127.0f };
++            float *dstColor = &colorOutput.data[size_t(v) * 4];
++
++            // Fog.
++            const uint32_t fogIndex = drawData.fogIndices[v];
++            if (fogIndex > 0) {
++                const interop::RSPFog &fog = drawData.rspFog[fogIndex - 1];
++                const float fogAlpha = ((std::max(clip[2], 0.0f) / clip[3]) * fog.mul + fog.offset) / 255.0f;
++                dstColor[3] = std::min(std::max(0.0f, fogAlpha), 1.0f); // The order turns NaN into zero.
++            }
++            else {
++                dstColor[3] = normColBytes[3] / 255.0f;
++            }
++
++            // Texgen.
++            const uint32_t lookAtIndex = drawData.lookAtIndices[v];
++            float *dstTexCoord = &texCoordOutput.data[size_t(v) * 2];
++            dstTexCoord[0] = drawData.tcFloats[v * 2 + 0];
++            dstTexCoord[1] = drawData.tcFloats[v * 2 + 1];
++            if (lookAtIndex & RSP_LOOKAT_INDEX_ENABLED) {
++                const uint32_t vectorIndex = lookAtIndex >> RSP_LOOKAT_INDEX_SHIFT;
++                if (vectorIndex != lastLookAt) {
++                    localLookAt[0] = normalizeSafe(rotateToLocal(toVector(lookAtVectors[vectorIndex].x), world));
++                    localLookAt[1] = normalizeSafe(rotateToLocal(toVector(lookAtVectors[vectorIndex].y), world));
++                    lastLookAt = vectorIndex;
++                }
++
++                for (uint32_t c = 0; c < 2; c++) {
++                    const float cosine = std::min(std::max(dot(normal, localLookAt[c]), -1.0f), 1.0f);
++                    const float generated = (lookAtIndex & RSP_LOOKAT_INDEX_LINEAR) ? (std::acos(-cosine) * 325.94932f) : ((cosine + 1.0f) * 512.0f);
++                    dstTexCoord[c] = (dstTexCoord[c] / 65536.0f) * generated;
++                }
++            }
++            else if (velocityWeight != 0.0f) {
++                dstTexCoord[0] -= drawData.tcVelFloats[v * 2 + 0] * velocityWeight;
++                dstTexCoord[1] -= drawData.tcVelFloats[v * 2 + 1] * velocityWeight;
++            }
++
++            // Lighting.
++            const uint32_t lightIndex = drawData.lightIndices[v];
++            const uint32_t lightCount = drawData.lightCounts[v];
++            if (lightCount > 0) {
++                const interop::RSPLight *lights = &drawData.rspLights[lightIndex];
++                const uint32_t ambientIndex = lightCount - 1;
++                assert(ambientIndex <= RSP_MAX_LIGHTS);
++                if ((lightIndex != lastLight) || (lightCount != lastLightCount)) {
++                    for (uint32_t l = 0; l < ambientIndex; l++) {
++                        if (lights[l].kc == 0) {
++                            localLights[l] = normalizeSafe(rotateToLocal(toVector(lights[l].posDir), world));
++                        }
++                    }
++
++                    lastLight = lightIndex;
++                    lastLightCount = lightCount;
++                }
++
++                Vector3 color = toVector(lights[ambientIndex].col);
++                for (uint32_t l = 0; l < ambientIndex; l++) {
++                    const interop::RSPLight &light = lights[l];
++                    float intensity;
++                    if (light.kc > 0) {
++                        Vector3 direction = {
++                            light.posDir.x - (position.x * world[0] + position.y * world[4] + position.z * world[8] + world[12]),
++                            light.posDir.y - (position.x * world[1] + position.y * world[5] + position.z * world[9] + world[13]),
++                            light.posDir.z - (position.x * world[2] + position.y * world[6] + position.z * world[10] + world[14])
++                        };
++
++                        // This length formula matches microcode behavior.
++                        const float distance = std::sqrt(direction.x * direction.x + direction.y * direction.y + 2.0f * direction.z * direction.z);
++                        if (distance > 0.0f) {
++                            direction = { direction.x / distance, direction.y / distance, direction.z / distance };
++                        }
++
++                        const float cosine = dot(normal, rotateToLocal(direction, world)) * 4.0f;
++                        intensity = std::min(std::max(cosine, 0.0f), 1.0f) * computeAttenuation(distance, light);
++                    }
++                    else {
++                        intensity = std::max(dot(normal, localLights[l]), 0.0f);
++                    }
++
++                    color.x += intensity * light.col.x;
++                    color.y += intensity * light.col.y;
++                    color.z += intensity * light.col.z;
++                }
++
++                dstColor[0] = std::min(color.x, 1.0f);
++                dstColor[1] = std::min(color.y, 1.0f);
++                dstColor[2] = std::min(color.z, 1.0f);
++            }
++            else {
++                dstColor[0] = normColBytes[0] / 255.0f;
++                dstColor[1] = normColBytes[1] / 255.0f;
++                dstColor[2] = normColBytes[2] / 255.0f;
++            }
++
++            // Convert to N64 screen position. The near clip plane requires the same workaround as the shader.
++            const float w = (clip[3] == 0.0f) ? 1e-6f : clip[3];
++            const interop::RSPViewport &viewport = drawData.rspViewports[viewProjIndex];
++            float *dstPos = &screenPosOutput.data[size_t(v) * 4];
++            dstPos[0] = (clip[0] / w) * viewport.scale.x + viewport.translate.x;
++            dstPos[1] = (clip[1] / -w) * viewport.scale.y + viewport.translate.y;
++            dstPos[2] = (clip[2] / w) * viewport.scale.z + viewport.translate.z;
++            dstPos[3] = w;
++        }
++
++        // Equivalent to RSPModifyCS.
++        const uint32_t modifyCount = drawData.modifyCount();
++        for (uint32_t m = 0; m < modifyCount; m++) {
++            const uint32_t target = drawData.modifyPosUints[m * 2 + 0];
++            const uint32_t value = drawData.modifyPosUints[m * 2 + 1];
++            float *dstPos = &screenPosOutput.data[size_t(target >> 1) * 4];
++            if (target & 0x1) {
++                dstPos[2] = value / 65536.0f;
++            }
++            else {
++                dstPos[0] = int16_t(value >> 16) / 4.0f;
++                dstPos[1] = int16_t(value & 0xFFFF) / 4.0f;
++            }
++        }
++    }
++
++    void RSPProcessor::uploadOutputs(const ProcessParams &p) {
++        auto upload = [&](CPUOutput &output, ComputedBuffer &computedBuffer) {
++            const uint64_t size = output.data.size() * sizeof(float);
++            computedBuffer.computedSize = size;
++            if (size == 0) {
++                return;
++            }
++
++            if (output.allocatedSize < size) {
++                output.allocatedSize = (size * 3) / 2;
++                output.uploadBuffer = p.worker->device->createBuffer(RenderBufferDesc::UploadBuffer(output.allocatedSize));
++            }
++
++            const RenderRange writtenRange(0, size);
++            memcpy(output.uploadBuffer->map(), output.data.data(), size);
++            output.uploadBuffer->unmap(0, &writtenRange);
++        };
++
++        upload(screenPosOutput, p.outputBuffers->screenPosBuffer);
++        upload(texCoordOutput, p.outputBuffers->genTexCoordBuffer);
++        upload(colorOutput, p.outputBuffers->shadedColBuffer);
++    }
++
+     void RSPProcessor::recordCommandList(RenderWorker *worker, const ShaderLibrary *shaderLibrary, const OutputBuffers *outputBuffers) {
++        if (processOnCPU) {
++            if (screenPosOutput.data.empty()) {
++                return;
++            }
++
++            const std::pair<const CPUOutput *, RenderBuffer *> copies[] = {
++                { &screenPosOutput, outputBuffers->screenPosBuffer.buffer.get() },
++                { &texCoordOutput, outputBuffers->genTexCoordBuffer.buffer.get() },
++                { &colorOutput, outputBuffers->shadedColBuffer.buffer.get() }
++            };
++
++            thread_local std::vector<RenderBufferBarrier> beforeBarriers;
++            thread_local std::vector<RenderBufferBarrier> afterBarriers;
++            beforeBarriers.clear();
++            afterBarriers.clear();
++            for (const auto &copy : copies) {
++                beforeBarriers.push_back(RenderBufferBarrier(copy.second, RenderBufferAccess::WRITE));
++                afterBarriers.push_back(RenderBufferBarrier(copy.second, RenderBufferAccess::READ));
++            }
++
++            worker->commandList->barriers(RenderBarrierStage::COPY, beforeBarriers);
++            for (const auto &copy : copies) {
++                worker->commandList->copyBufferRegion(copy.second->at(0), copy.first->uploadBuffer->at(0), copy.first->data.size() * sizeof(float));
++            }
++
++            worker->commandList->barriers(RenderBarrierStage::GRAPHICS_AND_COMPUTE, afterBarriers);
++            return;
++        }
++
+         const uint32_t ThreadGroupSize = 64;
+         
+         if (processCB.vertexCount > 0) {
+diff --git a/src/render/rt64_rsp_processor.h b/src/render/rt64_rsp_processor.h
+index 25c0cf901a9331c86caec80e0585aadc583d45bf..cf53d5cc43ee9b9923ac236aae7a7ed0a65e06d5 100644
+--- a/src/render/rt64_rsp_processor.h
++++ b/src/render/rt64_rsp_processor.h
+@@ -28,8 +28,29 @@ namespace RT64 {
+             OutputBuffers *outputBuffers = nullptr;
+             float prevFrameWeight = 0.0f;
+             float curFrameWeight = 1.0f;
++
++            // Replace the data from the workload if they're not null.
++            const interop::float4x4 *viewProjTransforms = nullptr;
++            const interop::float4x4 *worldTransforms = nullptr;
++            const interop::RSPLookAt *lookAtVectors = nullptr;
++        };
++
++        struct CPUOutput {
++            std::vector<float> data;
++            std::unique_ptr<RenderBuffer> uploadBuffer;
++            uint64_t allocatedSize = 0;
+         };
+ 
++        // Some mobile drivers don't always run the whole dispatch if another application is using the GPU, which leaves the results
++        // from an older frame in the buffers. The amount of vertices is low enough for the CPU to process them instead.
++#   ifdef __ANDROID__
++        bool processOnCPU = true;
++#   else
++        bool processOnCPU = false;
++#   endif
++        CPUOutput screenPosOutput;
++        CPUOutput texCoordOutput;
++        CPUOutput colorOutput;
+         ProcessCB processCB;
+         ModifyCB modifyCB;
+         std::unique_ptr<RSPProcessDescriptorSet> processSet;
+@@ -38,6 +59,8 @@ namespace RT64 {
+         RSPProcessor(RenderDevice *device);
+         ~RSPProcessor();
+         void process(const ProcessParams &p);
++        void processVerticesOnCPU(const ProcessParams &p);
++        void uploadOutputs(const ProcessParams &p);
+         void recordCommandList(RenderWorker *worker, const ShaderLibrary *shaderLibrary, const OutputBuffers *outputBuffers);
+     };
+ };
 diff --git a/src/render/rt64_shader_library.cpp b/src/render/rt64_shader_library.cpp
 index d1c5273e777de72b3082a3c5ddd02f59a66987b5..c17a1f239e17f8671d986aa8d02b7df5c083336a 100644
 --- a/src/render/rt64_shader_library.cpp

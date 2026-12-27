@@ -15,6 +15,7 @@
 
 #include "gbi/rt64_gbi.h"
 #include "hle/rt64_application.h"
+#include "common/rt64_black_box.h"
 #include "ultramodern/config.hpp"
 #include "ultramodern/renderer_context.hpp"
 #include "ultramodern/ultramodern.hpp"
@@ -152,6 +153,12 @@ namespace v8 {
     extern bool g_headless_cpu_test;
     extern void log_audio_stats();
     extern std::atomic<float> g_view_scale;
+    static std::atomic<RT64::DepthProbe*> g_depth_probe{ nullptr };
+
+    bool display_depth(int32_t x, int32_t y, uint16_t& depth) {
+        RT64::DepthProbe* probe = g_depth_probe;
+        return (probe != nullptr) && probe->sample(x, y, depth);
+    }
     class RT64Context : public ultramodern::renderer::RendererContext {
     public:
         RT64Context(uint8_t* rdram, ultramodern::renderer::WindowHandle window_handle, bool developer_mode) {
@@ -221,9 +228,14 @@ namespace v8 {
                 app.reset();
                 return;
             }
+            g_depth_probe = &app->state->depthProbe;
             app->setFullScreen(cur_cfg.wm_option == ultramodern::renderer::WindowMode::Fullscreen);
             app->enhancementConfig.presentation.mode = RT64::EnhancementConfiguration::Presentation::Mode::Console;
             app->emulatorConfig.framebuffer.copyWithGPU = false;
+#ifdef __ANDROID__
+            // Rendering the scene a second time for the game's memory halves the frame rate. The switch brings it back for comparisons.
+            app->emulatorConfig.framebuffer.skipDisplayBuffers = (RT64::developerSwitch("debug.v8.copia", "V8_COPIA") == 0);
+#endif
             app->updateEmulatorConfig();
             app->updateEnhancementConfig();
             std::string devName = app->device ? app->device->getDescription().name : "(unknown)";
@@ -231,7 +243,7 @@ namespace v8 {
                     api_name_str(chosen_api), devName.c_str());
         }
 
-        ~RT64Context() override = default;
+        ~RT64Context() override { g_depth_probe = nullptr; }
 
         bool valid() override { return static_cast<bool>(app); }
 
