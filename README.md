@@ -66,3 +66,17 @@ El APK de desarrollo se firma con una clave local y se guarda en `android/build/
 ## Contribuciones
 
 Mantén las ROM, los recursos del juego, el código decompilado o recompilado, los símbolos extraídos, las claves de firma y los binarios fuera de las contribuciones. Para informar de un fallo, indica la plataforma, el dispositivo, los ajustes gráficos y los pasos para reproducirlo.
+
+## Licencia
+
+El código propio de este repositorio se distribuye bajo la [GNU GPL versión 3](LICENSE), la misma licencia que N64ModernRuntime, con el que se enlaza. Los archivos de `patches/` conservan la licencia del proyecto que modifican.
+
+La licencia no cubre Vigilante 8, su código ni sus recursos, que pertenecen a sus titulares.
+
+| Componente | Licencia |
+| --- | --- |
+| N64ModernRuntime | GPL-3.0 |
+| N64Recomp, RT64, plume, re-spirv, hlslpp, o1heap, miniz, im3d, sse2neon, nlohmann/json | MIT |
+| SPIRV-Cross | Apache-2.0 |
+| zstd, xxHash, concurrentqueue | BSD |
+| SDL2, nativefiledialog | zlib |
