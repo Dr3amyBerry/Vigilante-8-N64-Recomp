@@ -14,6 +14,7 @@ extern "C" void func_801280C0(uint8_t* rdram, recomp_context* ctx);
 #include <cstdio>
 #include <cstdlib>
 #include <mutex>
+#include <cstring>
 #include <string>
 #include <unordered_map>
 #ifdef __ANDROID__
@@ -103,6 +104,30 @@ namespace {
             arena_loaded = false;
         }
     }
+}
+
+// For tests: V8_ARENA (Windows) or debug.v8.arena (Android) replaces the arena picked in the
+// menu. It takes the eight letters of the module, for example DreamLnd.
+static std::string test_arena() {
+    const char* name = std::getenv("V8_ARENA");
+#ifdef __ANDROID__
+    char prop[PROP_VALUE_MAX] = {};
+    if (__system_property_get("debug.v8.arena", prop) > 0) name = prop;
+#endif
+    return (name != nullptr && std::strlen(name) == 8) ? name : "";
+}
+
+// A quest places targets that only exist in its own arena, so play an arcade match instead.
+extern "C" void v8_hook_arena_mode(uint8_t* rdram) {
+    constexpr uint32_t kGameModeAddr = 0x181561u; // 0 = quest, 1 = arcade, 6 = two player quest
+    if (!test_arena().empty()) rdram[kGameModeAddr ^ 3u] = 1;
+}
+
+extern "C" void v8_hook_arena(uint8_t* rdram, recomp_context* ctx) {
+    const std::string name = test_arena();
+    const uint32_t path = static_cast<uint32_t>(ctx->r4);
+    if (name.empty() || to_upper_ascii(read_n64_cstring(rdram, path)).rfind("TERRAIN\\", 0) != 0) return;
+    for (size_t i = 0; i < name.size(); i++) MEM_B(8 + i, (int64_t)(int32_t)path) = name[i];
 }
 
 extern "C" void v8_hook_load_dll_begin(uint8_t* rdram, recomp_context* ctx) {

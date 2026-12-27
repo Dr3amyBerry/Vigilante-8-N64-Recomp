@@ -12,7 +12,7 @@ El detalle técnico de cada punto está en [docs/ESTADO.md](docs/ESTADO.md).
 
 ## Pruebas que faltan
 
-- Las arenas que no se han probado con los últimos cambios. En Windows se han visto Oil Field, Valley Farms y Ski Resort.
+- Recorrer entero cada mapa. Las 11 arenas se han visto en Windows, pero solo cerca de la salida. En el TECNO faltan todas.
 - Una partida completa con un mando real.
 - Importar la ROM desde cero en Android.
 

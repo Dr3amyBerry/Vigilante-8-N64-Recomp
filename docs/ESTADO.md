@@ -28,7 +28,7 @@ Los escenarios y menús de Vigilante 8 son 13 módulos DLL comprimidos que el ju
 | Problema | Qué se sabe |
 | --- | --- |
 | 60 FPS sostenidos en Android | El juego dibujaba el doble de cuadros de los que se veían. Ya está corregido, pero falta medirlo en el TECNO. Ver [Rendimiento](#rendimiento) |
-| Pantalla ancha en Android y en el resto de arenas | Corregida y comprobada en Windows, en Oil Field, Valley Farms y Ski Resort. Falta probarla en el TECNO |
+| Pantalla ancha en Android | Corregida y comprobada en Windows en las 11 arenas. Falta probarla en el TECNO |
 | Parpadeo de texturas y z-fighting | Una causa probable, ya corregida: el juego dibujaba sobre la imagen que se estaba mostrando. En 60 cuadros seguidos de Oil Field no hay parpadeo; en Ski Resort solo queda el de los bordes finos de árboles y huellas. Falta confirmarlo en el TECNO |
 | Logo al volver de la demo | Confirmado en Windows con una captura del título. Falta verlo en el TECNO |
 | Errores vistos en el TECNO y nunca en Windows | Textura corrupta sobre el destello de lente, icono del coche ausente en su panel y un cuadro suelto sin terreno. Se vieron en una compilación experimental, así que falta comprobar si ocurren en la normal. Causa desconocida |
@@ -37,7 +37,7 @@ Los escenarios y menús de Vigilante 8 son 13 módulos DLL comprimidos que el ju
 | Idioma | Cambiarlo con el juego abierto no restaura los textos ya traducidos en memoria |
 | Fidelidad 1:1 | Sin comparar con una consola real |
 
-**Arenas.** El juego tiene 11. Con los cambios actuales se han revisado en Windows Oil Field, Valley Farms y Ski Resort. Faltan Wild West, Sand Factory, Canyonlands, Casino City, Hoover Dam, Aircraft Graveyard, Secret Base y Dreamland. Canyonlands carga y corre en la demo, pero no se ha revisado su imagen.
+**Arenas.** Las 11 cargan y llenan la pantalla ancha en Windows. Ocho se revisaron con 12 capturas de una partida automática cada una, a 800 × 360: Wild West, Sand Factory, Canyonlands, Casino City, Hoover Dam, Aircraft Graveyard, Secret Base y Dreamland. No aparecieron cortes ni huecos. Son partidas de poco más de un minuto cerca de la salida: falta recorrer cada mapa entero y repetirlo en el TECNO.
 
 Tampoco se ha jugado una partida completa con un mando real ni se ha importado la ROM desde cero en Android.
 
@@ -165,6 +165,8 @@ En Windows, una prueba con la ventana oculta dio entre 59 y 60,5 presentaciones 
 | `--size 1200x540` | Tamaño de la ventana, para probar otras proporciones |
 
 Con `V8_DEMO_CAPTURE=primero:largo:paso` la ventana queda oculta y se guardan imágenes `captura-NNNNNN-ANCHOxALTO.raw` (BGRA) en la carpeta actual. Por ejemplo, `700:60:1` guarda 60 cuadros seguidos desde el 700. Llega solo al título y a las demos o, con `--test-gameplay`, a una partida. Hay que cerrar el proceso a mano.
+
+**Elegir arena.** `V8_ARENA` en Windows, o `adb shell setprop debug.v8.arena` en Android, abre esa arena en modo Arcade en lugar de la elegida en el menú. Nombres: `AirGrave`, `CanynLnd`, `CasnoCty`, `DreamLnd`, `HoovrDam`, `OilField`, `SandFact`, `ScrtBase`, `SkiResrt`, `VallyFrm` y `WildWest`. No sirve en modo Misión, porque cada misión coloca objetivos que solo existen en su arena.
 
 **Demos.** Deja el título sin tocar unos 15 segundos. Van rotando de arena y permiten revisar la imagen siempre en las mismas condiciones.
 
