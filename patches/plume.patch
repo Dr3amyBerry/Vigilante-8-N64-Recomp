@@ -1,0 +1,652 @@
+diff --git a/plume_d3d12.cpp b/plume_d3d12.cpp
+index 2cdcf18f3b2e1729c2ff63684329c9c26770748c..6a074206d7df15fd8e61885a5feb471d12ceb7f3 100644
+--- a/plume_d3d12.cpp
++++ b/plume_d3d12.cpp
+@@ -8,6 +8,8 @@
+ #include "plume_d3d12.h"
+ 
+ #include <unordered_set>
++#include <cstdlib>
++#include <mutex>
+ 
+ #include <dxgi1_5.h>
+ 
+@@ -21,9 +23,10 @@
+ #pragma clang diagnostic pop
+ #endif
+ 
+-#ifndef NDEBUG
++#define V8_D3D12_DEBUG_DRED 1
++#if !defined(NDEBUG) || defined(V8_D3D12_DEBUG_DRED)
+ #   define D3D12_DEBUG_LAYER_ENABLED
+-#   define D3D12_DEBUG_LAYER_BREAK_ON_ERROR true
++#   define D3D12_DEBUG_LAYER_BREAK_ON_ERROR false
+ #   define D3D12_DEBUG_LAYER_BREAK_ON_WARNING false
+ #   define D3D12_DEBUG_LAYER_SUPRESS_SAMPLE_POSITIONS_ERROR // Supress error message that's been fixed in newer Agility SDK versions.
+ //#   define D3D12_DEBUG_LAYER_GPU_BASED_VALIDATION_ENABLED
+@@ -50,6 +53,134 @@ namespace plume {
+ 
+     // Common functions.
+ 
++    static std::mutex g_d3d12DiagMutex;
++
++    static void flushD3D12InfoQueue(ID3D12Device *dev) {
++        if (!dev) return;
++        ID3D12InfoQueue *iq = nullptr;
++        if (FAILED(dev->QueryInterface(IID_PPV_ARGS(&iq))) || !iq) return;
++        UINT64 count = iq->GetNumStoredMessagesAllowedByRetrievalFilter();
++        for (UINT64 i = 0; i < count; i++) {
++            SIZE_T len = 0;
++            if (SUCCEEDED(iq->GetMessage(i, nullptr, &len)) && len > 0) {
++                std::vector<uint8_t> buf(len);
++                auto *msg = reinterpret_cast<D3D12_MESSAGE *>(buf.data());
++                if (SUCCEEDED(iq->GetMessage(i, msg, &len))) {
++                    const char *sev = "MSG";
++                    switch (msg->Severity) {
++                    case D3D12_MESSAGE_SEVERITY_CORRUPTION: sev = "CORRUPTION"; break;
++                    case D3D12_MESSAGE_SEVERITY_ERROR:      sev = "ERROR"; break;
++                    case D3D12_MESSAGE_SEVERITY_WARNING:    sev = "WARNING"; break;
++                    case D3D12_MESSAGE_SEVERITY_INFO:       sev = "INFO"; break;
++                    default: break;
++                    }
++                    fprintf(stderr, "[D3D12 %s #%d] %s\n", sev, (int)msg->ID, msg->pDescription ? msg->pDescription : "");
++                }
++            }
++        }
++        if (count > 0) {
++            iq->ClearStoredMessages();
++            fflush(stderr);
++        }
++        iq->Release();
++    }
++
++    static const char *dredOpName(D3D12_AUTO_BREADCRUMB_OP op) {
++        switch (op) {
++        case D3D12_AUTO_BREADCRUMB_OP_SETMARKER: return "SETMARKER";
++        case D3D12_AUTO_BREADCRUMB_OP_BEGINEVENT: return "BEGINEVENT";
++        case D3D12_AUTO_BREADCRUMB_OP_ENDEVENT: return "ENDEVENT";
++        case D3D12_AUTO_BREADCRUMB_OP_DRAWINSTANCED: return "DRAWINSTANCED";
++        case D3D12_AUTO_BREADCRUMB_OP_DRAWINDEXEDINSTANCED: return "DRAWINDEXEDINSTANCED";
++        case D3D12_AUTO_BREADCRUMB_OP_EXECUTEINDIRECT: return "EXECUTEINDIRECT";
++        case D3D12_AUTO_BREADCRUMB_OP_DISPATCH: return "DISPATCH";
++        case D3D12_AUTO_BREADCRUMB_OP_COPYBUFFERREGION: return "COPYBUFFERREGION";
++        case D3D12_AUTO_BREADCRUMB_OP_COPYTEXTUREREGION: return "COPYTEXTUREREGION";
++        case D3D12_AUTO_BREADCRUMB_OP_COPYRESOURCE: return "COPYRESOURCE";
++        case D3D12_AUTO_BREADCRUMB_OP_RESOLVESUBRESOURCE: return "RESOLVESUBRESOURCE";
++        case D3D12_AUTO_BREADCRUMB_OP_CLEARRENDERTARGETVIEW: return "CLEARRENDERTARGETVIEW";
++        case D3D12_AUTO_BREADCRUMB_OP_CLEARDEPTHSTENCILVIEW: return "CLEARDEPTHSTENCILVIEW";
++        case D3D12_AUTO_BREADCRUMB_OP_RESOURCEBARRIER: return "RESOURCEBARRIER";
++        case D3D12_AUTO_BREADCRUMB_OP_EXECUTEBUNDLE: return "EXECUTEBUNDLE";
++        case D3D12_AUTO_BREADCRUMB_OP_PRESENT: return "PRESENT";
++        case D3D12_AUTO_BREADCRUMB_OP_RESOLVEQUERYDATA: return "RESOLVEQUERYDATA";
++        case D3D12_AUTO_BREADCRUMB_OP_DISPATCHRAYS: return "DISPATCHRAYS";
++        case D3D12_AUTO_BREADCRUMB_OP_BUILDRAYTRACINGACCELERATIONSTRUCTURE: return "BUILD_RTAS";
++        default: return "OP_OTHER";
++        }
++    }
++
++    static bool isD3D12DeviceLostHR(HRESULT hr) {
++        return hr == DXGI_ERROR_DEVICE_REMOVED ||
++               hr == DXGI_ERROR_DEVICE_RESET ||
++               hr == DXGI_ERROR_DEVICE_HUNG ||
++               hr == DXGI_ERROR_DRIVER_INTERNAL_ERROR;
++    }
++
++    [[noreturn]] static void handleD3D12DeviceRemoved(ID3D12Device *dev, const char *site, HRESULT hr) {
++        std::lock_guard<std::mutex> lock(g_d3d12DiagMutex);
++        HRESULT reason = dev ? dev->GetDeviceRemovedReason() : hr;
++        fprintf(stderr, "\n[D3D12 FATAL] Device lost detected at %s (hr=0x%08lX, DeviceRemovedReason=0x%08lX)\n",
++                site, (unsigned long)hr, (unsigned long)reason);
++        flushD3D12InfoQueue(dev);
++
++        if (dev) {
++            ID3D12DeviceRemovedExtendedData *dred = nullptr;
++            if (SUCCEEDED(dev->QueryInterface(IID_PPV_ARGS(&dred))) && dred) {
++                D3D12_DRED_AUTO_BREADCRUMBS_OUTPUT breadcrumbs = {};
++                if (SUCCEEDED(dred->GetAutoBreadcrumbsOutput(&breadcrumbs))) {
++                    const D3D12_AUTO_BREADCRUMB_NODE *node = breadcrumbs.pHeadAutoBreadcrumbNode;
++                    int nodeIdx = 0;
++                    while (node) {
++                        UINT32 lastCompleted = node->pLastBreadcrumbValue ? *node->pLastBreadcrumbValue : 0;
++                        fprintf(stderr, "[DRED] Breadcrumb node #%d: queue='%s' cmdlist='%s' completed=%u / %u\n",
++                                nodeIdx++,
++                                node->pCommandQueueDebugNameA ? node->pCommandQueueDebugNameA : "(unnamed)",
++                                node->pCommandListDebugNameA ? node->pCommandListDebugNameA : "(unnamed)",
++                                lastCompleted, node->BreadcrumbCount);
++                        if (node->pCommandHistory && node->BreadcrumbCount > 0) {
++                            UINT32 start = (lastCompleted > 8) ? (lastCompleted - 8) : 0;
++                            UINT32 end = std::min(node->BreadcrumbCount, lastCompleted + 8);
++                            for (UINT32 i = start; i < end; i++) {
++                                fprintf(stderr, "    [%u]%s %s (%u)\n",
++                                        i, (i == lastCompleted) ? " <-- HANG/NEXT" : "",
++                                        dredOpName(node->pCommandHistory[i]), (unsigned)node->pCommandHistory[i]);
++                            }
++                        }
++                        node = node->pNext;
++                    }
++                } else {
++                    fprintf(stderr, "[DRED] GetAutoBreadcrumbsOutput unavailable.\n");
++                }
++
++                D3D12_DRED_PAGE_FAULT_OUTPUT pageFault = {};
++                if (SUCCEEDED(dred->GetPageFaultAllocationOutput(&pageFault))) {
++                    fprintf(stderr, "[DRED] PageFaultVA = 0x%016llX\n", (unsigned long long)pageFault.PageFaultVA);
++                    const D3D12_DRED_ALLOCATION_NODE *a = pageFault.pHeadExistingAllocationNode;
++                    int c = 0;
++                    while (a && c < 10) {
++                        fprintf(stderr, "    ExistingAlloc: type=%d name='%s'\n", (int)a->AllocationType,
++                                a->ObjectNameA ? a->ObjectNameA : "(unnamed)");
++                        a = a->pNext; c++;
++                    }
++                    a = pageFault.pHeadRecentFreedAllocationNode;
++                    c = 0;
++                    while (a && c < 10) {
++                        fprintf(stderr, "    FreedAlloc: type=%d name='%s'\n", (int)a->AllocationType,
++                                a->ObjectNameA ? a->ObjectNameA : "(unnamed)");
++                        a = a->pNext; c++;
++                    }
++                }
++                dred->Release();
++            } else {
++                fprintf(stderr, "[DRED] ID3D12DeviceRemovedExtendedData not available on device.\n");
++            }
++        }
++        fprintf(stderr, "[D3D12 FATAL] Exiting cleanly due to GPU device removal.\n");
++        fflush(stderr);
++        std::_Exit(2);
++    }
++
+     static std::wstring Utf8ToUtf16(const std::string_view& value) {
+         std::wstring wideStr;
+         wideStr.resize(MultiByteToWideChar(CP_UTF8, 0, value.data(), int(value.size()), nullptr, 0));
+@@ -1394,6 +1525,10 @@ namespace plume {
+         UINT syncInterval = (vsyncEnabled && !desc.enablePresentWait) ? 1 : 0;
+         UINT flags = (!vsyncEnabled && tearingAllowed) ? DXGI_PRESENT_ALLOW_TEARING : 0;
+         HRESULT res = d3d->Present(syncInterval, flags);
++        if (isD3D12DeviceLostHR(res)) {
++            handleD3D12DeviceRemoved(commandQueue->device->d3d, "D3D12SwapChain::present", res);
++        }
++        flushD3D12InfoQueue(commandQueue->device->d3d);
+         return SUCCEEDED(res);
+     }
+ 
+@@ -1401,7 +1536,13 @@ namespace plume {
+         assert(desc.enablePresentWait && "Present wait should've been explicitly enabled during swap chain creation before using the wait function.");
+ 
+         if (waitableObject != NULL) {
+-            WaitForSingleObject(waitableObject, INFINITE);
++            while (WaitForSingleObject(waitableObject, 2000) == WAIT_TIMEOUT) {
++                HRESULT reason = commandQueue->device->d3d->GetDeviceRemovedReason();
++                if (reason != S_OK) {
++                    handleD3D12DeviceRemoved(commandQueue->device->d3d, "D3D12SwapChain::wait", reason);
++                }
++                flushD3D12InfoQueue(commandQueue->device->d3d);
++            }
+         }
+     }
+ 
+@@ -2704,17 +2845,35 @@ namespace plume {
+         
+         if (signalFence != nullptr) {
+             D3D12CommandFence *interfaceFence = static_cast<D3D12CommandFence *>(signalFence);
+-            d3d->Signal(interfaceFence->d3d, interfaceFence->fenceValue);
++            HRESULT sigRes = d3d->Signal(interfaceFence->d3d, interfaceFence->fenceValue);
++            if (isD3D12DeviceLostHR(sigRes)) {
++                handleD3D12DeviceRemoved(device->d3d, "D3D12CommandQueue::executeCommandLists(Signal)", sigRes);
++            }
+             interfaceFence->d3d->SetEventOnCompletion(interfaceFence->fenceValue, interfaceFence->fenceEvent);
+             interfaceFence->fenceValue++;
+         }
++        HRESULT reason = device->d3d->GetDeviceRemovedReason();
++        if (reason != S_OK) {
++            handleD3D12DeviceRemoved(device->d3d, "D3D12CommandQueue::executeCommandLists", reason);
++        }
++        flushD3D12InfoQueue(device->d3d);
+     }
+ 
+     void D3D12CommandQueue::waitForCommandFence(RenderCommandFence *fence) {
+         assert(fence != nullptr);
+ 
+         D3D12CommandFence *interfaceFence = static_cast<D3D12CommandFence *>(fence);
+-        WaitForSingleObjectEx(interfaceFence->fenceEvent, INFINITE, FALSE);
++        while (WaitForSingleObjectEx(interfaceFence->fenceEvent, 2000, FALSE) == WAIT_TIMEOUT) {
++            HRESULT reason = device->d3d->GetDeviceRemovedReason();
++            if (reason != S_OK) {
++                handleD3D12DeviceRemoved(device->d3d, "D3D12CommandQueue::waitForCommandFence", reason);
++            }
++            flushD3D12InfoQueue(device->d3d);
++        }
++        HRESULT reason = device->d3d->GetDeviceRemovedReason();
++        if (reason != S_OK) {
++            handleD3D12DeviceRemoved(device->d3d, "D3D12CommandQueue::waitForCommandFence(post)", reason);
++        }
+     }
+ 
+     // D3D12Buffer
+@@ -4181,16 +4340,38 @@ namespace plume {
+         UINT dxgiFactoryFlags = 0;
+ 
+ #   ifdef D3D12_DEBUG_LAYER_ENABLED
+-        ID3D12Debug1 *debugController;
+-        if (SUCCEEDED(D3D12GetDebugInterface(IID_PPV_ARGS(&debugController)))) {
++        ID3D12Debug1 *debugController = nullptr;
++        if (SUCCEEDED(D3D12GetDebugInterface(IID_PPV_ARGS(&debugController))) && debugController) {
+             debugController->EnableDebugLayer();
++            fprintf(stderr, "[D3D12] Debug layer enabled.\n");
+ #       ifdef D3D12_DEBUG_LAYER_GPU_BASED_VALIDATION_ENABLED
+             debugController->SetEnableGPUBasedValidation(TRUE);
+ #       endif
+-
++            debugController->Release();
+             // Enable additional debug layers.
+             dxgiFactoryFlags |= DXGI_CREATE_FACTORY_DEBUG;
++        } else {
++            fprintf(stderr, "[D3D12] Debug layer not available (Graphics Tools optional feature may not be installed).\n");
++        }
++
++        // Enable DRED (Device Removed Extended Data) before creating any D3D12 device.
++        ID3D12DeviceRemovedExtendedDataSettings1 *dredSettings1 = nullptr;
++        if (SUCCEEDED(D3D12GetDebugInterface(IID_PPV_ARGS(&dredSettings1))) && dredSettings1) {
++            dredSettings1->SetAutoBreadcrumbsEnablement(D3D12_DRED_ENABLEMENT_FORCED_ON);
++            dredSettings1->SetPageFaultEnablement(D3D12_DRED_ENABLEMENT_FORCED_ON);
++            dredSettings1->SetBreadcrumbContextEnablement(D3D12_DRED_ENABLEMENT_FORCED_ON);
++            dredSettings1->Release();
++            fprintf(stderr, "[D3D12] DRED enabled (AutoBreadcrumbs + PageFault + Context).\n");
++        } else {
++            ID3D12DeviceRemovedExtendedDataSettings *dredSettings = nullptr;
++            if (SUCCEEDED(D3D12GetDebugInterface(IID_PPV_ARGS(&dredSettings))) && dredSettings) {
++                dredSettings->SetAutoBreadcrumbsEnablement(D3D12_DRED_ENABLEMENT_FORCED_ON);
++                dredSettings->SetPageFaultEnablement(D3D12_DRED_ENABLEMENT_FORCED_ON);
++                dredSettings->Release();
++                fprintf(stderr, "[D3D12] DRED enabled (AutoBreadcrumbs + PageFault).\n");
++            }
+         }
++        fflush(stderr);
+ #   endif
+ 
+         HRESULT res = CreateDXGIFactory2(dxgiFactoryFlags, IID_PPV_ARGS(&dxgiFactory));
+diff --git a/plume_vulkan.cpp b/plume_vulkan.cpp
+index f1dd5032706fe9396c42b1a25075b11ffb308a3d..ff2c4118ebc2713796db618ec7977d8992a74b9f 100644
+--- a/plume_vulkan.cpp
++++ b/plume_vulkan.cpp
+@@ -1195,7 +1195,7 @@ namespace plume {
+         
+         thread_local std::vector<VkDescriptorBindingFlags> bindingFlags;
+         VkDescriptorSetLayoutBindingFlagsCreateInfo flagsInfo = {};
+-        if (descriptorSetDesc.lastRangeIsBoundless && (descriptorSetDesc.descriptorRangesCount > 0)) {
++        if (descriptorSetDesc.lastRangeIsBoundless && device->capabilities.descriptorIndexing && (descriptorSetDesc.descriptorRangesCount > 0)) {
+             bindingFlags.clear();
+             bindingFlags.resize(descriptorSetDesc.descriptorRangesCount, 0);
+             bindingFlags[descriptorSetDesc.descriptorRangesCount - 1] = VK_DESCRIPTOR_BINDING_UPDATE_AFTER_BIND_BIT | VK_DESCRIPTOR_BINDING_PARTIALLY_BOUND_BIT | VK_DESCRIPTOR_BINDING_VARIABLE_DESCRIPTOR_COUNT_BIT;
+@@ -1390,7 +1390,11 @@ namespace plume {
+         pipelineInfo.layout = pipelineLayout->vk;
+         pipelineInfo.stage = stageInfo;
+ 
++#   ifdef __ANDROID__
++        VkResult res = vkCreateComputePipelines(device->vk, device->pipelineCache, 1, &pipelineInfo, nullptr, &vk);
++#   else
+         VkResult res = vkCreateComputePipelines(device->vk, VK_NULL_HANDLE, 1, &pipelineInfo, nullptr, &vk);
++#   endif
+         if (res != VK_SUCCESS) {
+             fprintf(stderr, "vkCreateComputePipelines failed with error code 0x%X.\n", res);
+             return;
+@@ -1509,7 +1513,7 @@ namespace plume {
+ 
+         VkPipelineRasterizationStateCreateInfo rasterization = {};
+         rasterization.sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO;
+-        rasterization.depthClampEnable = !desc.depthClipEnabled;
++        rasterization.depthClampEnable = (!desc.depthClipEnabled && device->physicalDeviceFeatures.depthClamp) ? VK_TRUE : VK_FALSE;
+         rasterization.rasterizerDiscardEnable = VK_FALSE;
+         rasterization.polygonMode = VK_POLYGON_MODE_FILL;
+         rasterization.lineWidth = 1.0f;
+@@ -1567,11 +1571,21 @@ namespace plume {
+             VkPipelineColorBlendAttachmentState attachment = {};
+             const RenderBlendDesc &blendDesc = desc.renderTargetBlend[i];
+             attachment.blendEnable = blendDesc.blendEnabled;
+-            attachment.srcColorBlendFactor = toVk(blendDesc.srcBlend);
+-            attachment.dstColorBlendFactor = toVk(blendDesc.dstBlend);
++            auto fallbackDualSrc = [&](VkBlendFactor f) -> VkBlendFactor {
++                if (device->physicalDeviceFeatures.dualSrcBlend) return f;
++                switch (f) {
++                case VK_BLEND_FACTOR_SRC1_COLOR: return VK_BLEND_FACTOR_SRC_COLOR;
++                case VK_BLEND_FACTOR_ONE_MINUS_SRC1_COLOR: return VK_BLEND_FACTOR_ONE_MINUS_SRC_COLOR;
++                case VK_BLEND_FACTOR_SRC1_ALPHA: return VK_BLEND_FACTOR_SRC_ALPHA;
++                case VK_BLEND_FACTOR_ONE_MINUS_SRC1_ALPHA: return VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
++                default: return f;
++                }
++            };
++            attachment.srcColorBlendFactor = fallbackDualSrc(toVk(blendDesc.srcBlend));
++            attachment.dstColorBlendFactor = fallbackDualSrc(toVk(blendDesc.dstBlend));
+             attachment.colorBlendOp = toVk(blendDesc.blendOp);
+-            attachment.srcAlphaBlendFactor = toVk(blendDesc.srcBlendAlpha);
+-            attachment.dstAlphaBlendFactor = toVk(blendDesc.dstBlendAlpha);
++            attachment.srcAlphaBlendFactor = fallbackDualSrc(toVk(blendDesc.srcBlendAlpha));
++            attachment.dstAlphaBlendFactor = fallbackDualSrc(toVk(blendDesc.dstBlendAlpha));
+             attachment.alphaBlendOp = toVk(blendDesc.blendOpAlpha);
+             attachment.colorWriteMask = blendDesc.renderTargetWriteMask;
+             colorBlendAttachments.emplace_back(attachment);
+@@ -1649,11 +1663,27 @@ namespace plume {
+         pipelineInfo.layout = pipelineLayout->vk;
+         pipelineInfo.renderPass = renderPass;
+ 
++#   ifdef __ANDROID__
++        VkResult res = vkCreateGraphicsPipelines(device->vk, device->pipelineCache, 1, &pipelineInfo, nullptr, &vk);
++#   else
+         VkResult res = vkCreateGraphicsPipelines(device->vk, VK_NULL_HANDLE, 1, &pipelineInfo, nullptr, &vk);
++#   endif
+         if (res != VK_SUCCESS) {
+-            fprintf(stderr, "vkCreateGraphicsPipelines failed with error code 0x%X.\n", res);
++            fprintf(stderr, "vkCreateGraphicsPipelines failed with error code 0x%X (rtCount=%u rt0=%d depth=%d samples=%u depthClamp=%d blend0=%d stages=%zu).\n",
++                res, desc.renderTargetCount, desc.renderTargetCount > 0 ? int(renderTargetFormats[0]) : -1,
++                int(toVk(desc.depthTargetFormat)), desc.multisampling.sampleCount, int(rasterization.depthClampEnable),
++                desc.renderTargetCount > 0 ? int(colorBlendAttachments[0].blendEnable) : -1, stages.size());
+             return;
+         }
++#   ifdef __ANDROID__
++        {
++            std::lock_guard<std::mutex> lock(device->pipelineCacheSaveMutex);
++            device->pipelineCacheCreatedCount++;
++            if (device->pipelineCacheCreatedCount == 8 || (device->pipelineCacheCreatedCount % 16) == 0) {
++                device->savePipelineCacheToDisk();
++            }
++        }
++#   endif
+     }
+ 
+     VulkanGraphicsPipeline::~VulkanGraphicsPipeline() {
+@@ -1890,9 +1920,10 @@ namespace plume {
+         thread_local std::unordered_map<VkDescriptorType, uint32_t> typeCounts;
+         typeCounts.clear();
+         
++        const bool useBoundless = desc.lastRangeIsBoundless && device->capabilities.descriptorIndexing;
+         uint32_t boundlessRangeSize = 0;
+         uint32_t rangeCount = desc.descriptorRangesCount;
+-        if (desc.lastRangeIsBoundless) {
++        if (useBoundless) {
+             assert((desc.descriptorRangesCount > 0) && "There must be at least one descriptor set to define the last range as boundless.");
+ 
+             // Ensure at least one entry is created for boundless ranges.
+@@ -1910,7 +1941,7 @@ namespace plume {
+ 
+         setLayout = new VulkanDescriptorSetLayout(device, desc);
+ 
+-        descriptorPool = createDescriptorPool(device, typeCounts, desc.lastRangeIsBoundless);
++        descriptorPool = createDescriptorPool(device, typeCounts, useBoundless);
+         if (descriptorPool == VK_NULL_HANDLE) {
+             return;
+         }
+@@ -1922,7 +1953,7 @@ namespace plume {
+         allocateInfo.descriptorSetCount = 1;
+ 
+         VkDescriptorSetVariableDescriptorCountAllocateInfo countInfo = {};
+-        if (desc.lastRangeIsBoundless) {
++        if (useBoundless) {
+             countInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_VARIABLE_DESCRIPTOR_COUNT_ALLOCATE_INFO;
+             countInfo.pDescriptorCounts = &boundlessRangeSize;
+             countInfo.descriptorSetCount = 1;
+@@ -2204,6 +2235,21 @@ namespace plume {
+             }
+         }
+ 
++        if (compatibleSurfaceFormats.empty() && surfaceFormatCount > 0) {
++            // Fallback for platforms like Android where R8G8B8A8_UNORM is standard instead of B8G8R8A8_UNORM.
++            for (uint32_t i = 0; i < surfaceFormatCount; i++) {
++                if (surfaceFormats[i].format == VK_FORMAT_R8G8B8A8_UNORM || surfaceFormats[i].format == VK_FORMAT_B8G8R8A8_UNORM) {
++                    compatibleSurfaceFormats.emplace_back(surfaceFormats[i]);
++                    this->desc.format = (surfaceFormats[i].format == VK_FORMAT_R8G8B8A8_UNORM)
++                        ? RenderFormat::R8G8B8A8_UNORM : RenderFormat::B8G8R8A8_UNORM;
++                    break;
++                }
++            }
++            if (compatibleSurfaceFormats.empty()) {
++                compatibleSurfaceFormats.emplace_back(surfaceFormats[0]);
++            }
++        }
++
+         if (compatibleSurfaceFormats.empty()) {
+             fprintf(stderr, "No compatible surface formats were found.\n");
+             return;
+@@ -2286,6 +2332,11 @@ namespace plume {
+             res = vkQueuePresentKHR(commandQueue->queue->vk, &presentInfo);
+         }
+ 
++        if (res == VK_ERROR_DEVICE_LOST) {
++            fprintf(stderr, "[Vulkan FATAL] VK_ERROR_DEVICE_LOST at VulkanSwapChain::present. Exiting cleanly.\n");
++            fflush(stderr);
++            std::_Exit(2);
++        }
+ #if defined(__APPLE__)
+         // Under MoltenVK, VK_SUBOPTIMAL_KHR does not result in a valid state for rendering. We intentionally
+         // only check for this error during present to avoid having to synchronize manually against the semaphore
+@@ -2338,7 +2389,14 @@ namespace plume {
+         createInfo.imageExtent.width = width;
+         createInfo.imageExtent.height = height;
+         createInfo.imageArrayLayers = 1;
+-        createInfo.imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
++        VkImageUsageFlags desiredUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
++#   ifdef _WIN32
++        if (std::getenv("V8_DEMO_CAPTURE")) desiredUsage |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
++#   endif
++        if (surfaceCapabilities.supportedUsageFlags != 0) {
++            desiredUsage = (desiredUsage & surfaceCapabilities.supportedUsageFlags) | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
++        }
++        createInfo.imageUsage = desiredUsage;
+         createInfo.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
+         createInfo.preTransform = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
+         createInfo.compositeAlpha = pickedAlphaFlag;
+@@ -2946,12 +3004,16 @@ namespace plume {
+         switch (interfacePipeline->type) {
+         case VulkanPipeline::Type::Compute: {
+             const VulkanComputePipeline *computePipeline = static_cast<const VulkanComputePipeline *>(interfacePipeline);
+-            vkCmdBindPipeline(vk, VK_PIPELINE_BIND_POINT_COMPUTE, computePipeline->vk);
++            if (computePipeline->vk != VK_NULL_HANDLE) {
++                vkCmdBindPipeline(vk, VK_PIPELINE_BIND_POINT_COMPUTE, computePipeline->vk);
++            }
+             break;
+         }
+         case VulkanPipeline::Type::Graphics: {
+             const VulkanGraphicsPipeline *graphicsPipeline = static_cast<const VulkanGraphicsPipeline *>(interfacePipeline);
+-            vkCmdBindPipeline(vk, VK_PIPELINE_BIND_POINT_GRAPHICS, graphicsPipeline->vk);
++            if (graphicsPipeline->vk != VK_NULL_HANDLE) {
++                vkCmdBindPipeline(vk, VK_PIPELINE_BIND_POINT_GRAPHICS, graphicsPipeline->vk);
++            }
+             break;
+         }
+         case VulkanPipeline::Type::Raytracing: {
+@@ -3208,7 +3270,15 @@ namespace plume {
+         const VulkanTexture *srcTexture = static_cast<const VulkanTexture *>(srcLocation.texture);
+         const VulkanBuffer *dstBuffer = static_cast<const VulkanBuffer *>(dstLocation.buffer);
+         const VulkanBuffer *srcBuffer = static_cast<const VulkanBuffer *>(srcLocation.buffer);
+-        if ((dstLocation.type == RenderTextureCopyType::SUBRESOURCE) && (srcLocation.type == RenderTextureCopyType::PLACED_FOOTPRINT)) {
++        if ((dstLocation.type == RenderTextureCopyType::PLACED_FOOTPRINT) && (srcLocation.type == RenderTextureCopyType::SUBRESOURCE)) {
++            VkBufferImageCopy region = {};
++            region.bufferOffset = dstLocation.placedFootprint.offset;
++            region.imageSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
++            region.imageSubresource.layerCount = 1;
++            region.imageExtent = {dstLocation.placedFootprint.width, dstLocation.placedFootprint.height, 1};
++            vkCmdCopyImageToBuffer(vk, srcTexture->vk, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, dstBuffer->vk, 1, &region);
++        }
++        else if ((dstLocation.type == RenderTextureCopyType::SUBRESOURCE) && (srcLocation.type == RenderTextureCopyType::PLACED_FOOTPRINT)) {
+             assert(dstTexture != nullptr);
+             assert(srcBuffer != nullptr);
+ 
+@@ -3627,6 +3697,11 @@ namespace plume {
+ 
+         if (res != VK_SUCCESS) {
+             fprintf(stderr, "vkQueueSubmit failed with error code 0x%X.\n", res);
++            if (res == VK_ERROR_DEVICE_LOST) {
++                fprintf(stderr, "[Vulkan FATAL] VK_ERROR_DEVICE_LOST at VulkanCommandQueue::executeCommandLists. Exiting cleanly.\n");
++                fflush(stderr);
++                std::_Exit(2);
++            }
+             return;
+         }
+     }
+@@ -3635,9 +3710,29 @@ namespace plume {
+         assert(fence != nullptr);
+ 
+         VulkanCommandFence *interfaceFence = static_cast<VulkanCommandFence *>(fence);
+-        VkResult res = vkWaitForFences(device->vk, 1, &interfaceFence->vk, VK_TRUE, UINT64_MAX);
++        constexpr uint64_t TwoSecondsNs = 2000000000ULL;
++        int timeouts = 0;
++        VkResult res = VK_TIMEOUT;
++        while (res == VK_TIMEOUT) {
++            res = vkWaitForFences(device->vk, 1, &interfaceFence->vk, VK_TRUE, TwoSecondsNs);
++            if (res == VK_TIMEOUT) {
++                timeouts++;
++                fprintf(stderr, "[Vulkan WARN] vkWaitForFences timed out (%d x 2s)...\n", timeouts);
++                fflush(stderr);
++                if (timeouts >= 2) {
++                    fprintf(stderr, "[Vulkan FATAL] GPU fence stuck >4s, exiting cleanly to prevent hang.\n");
++                    fflush(stderr);
++                    std::_Exit(2);
++                }
++            }
++        }
+         if (res != VK_SUCCESS) {
+             fprintf(stderr, "vkWaitForFences failed with error code 0x%X.\n", res);
++            if (res == VK_ERROR_DEVICE_LOST) {
++                fprintf(stderr, "[Vulkan FATAL] VK_ERROR_DEVICE_LOST at VulkanCommandQueue::waitForCommandFence. Exiting cleanly.\n");
++                fflush(stderr);
++                std::_Exit(2);
++            }
+             return;
+         }
+ 
+@@ -3900,6 +3995,39 @@ namespace plume {
+         deviceFeatures.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
+         deviceFeatures.pNext = featuresChain;
+         vkGetPhysicalDeviceFeatures2(physicalDevice, &deviceFeatures);
++        physicalDeviceFeatures = deviceFeatures.features;
++#   ifdef __ANDROID__
++        fprintf(stderr, "[Plume] Vulkan features: dualSrcBlend=%u depthClamp=%u logicOp=%u independentBlend=%u sampleRateShading=%u fragStores=%u imgWriteNoFmt=%u imgExtFmt=%u shaderInt16=%u\n",
++            physicalDeviceFeatures.dualSrcBlend,
++            physicalDeviceFeatures.depthClamp,
++            physicalDeviceFeatures.logicOp,
++            physicalDeviceFeatures.independentBlend,
++            physicalDeviceFeatures.sampleRateShading,
++            physicalDeviceFeatures.fragmentStoresAndAtomics,
++            physicalDeviceFeatures.shaderStorageImageWriteWithoutFormat,
++            physicalDeviceFeatures.shaderStorageImageExtendedFormats,
++            physicalDeviceFeatures.shaderInt16);
++        const auto &lim = physicalDeviceProperties.limits;
++        fprintf(stderr, "[Plume] Vulkan limits: apiVer=0x%X maxSets=%u maxStageSamplers=%u maxStageSampledImgs=%u maxStageStorageBufs=%u maxDescSetSamplers=%u maxDescSetSampledImgs=%u\n",
++            physicalDeviceProperties.apiVersion,
++            lim.maxBoundDescriptorSets,
++            lim.maxPerStageDescriptorSamplers,
++            lim.maxPerStageDescriptorSampledImages,
++            lim.maxPerStageDescriptorStorageBuffers,
++            lim.maxDescriptorSetSamplers,
++            lim.maxDescriptorSetSampledImages);
++        fprintf(stderr, "[Plume] Vulkan ext: descIdx=%d (partBound=%u varCount=%u runtimeArr=%u nonUnifSampled=%u) scalarLayout=%d bda=%d\n",
++            int(descriptorIndexingFound),
++            indexingFeatures.descriptorBindingPartiallyBound,
++            indexingFeatures.descriptorBindingVariableDescriptorCount,
++            indexingFeatures.runtimeDescriptorArray,
++            indexingFeatures.shaderSampledImageArrayNonUniformIndexing,
++            int(scalarBlockLayoutFound),
++            int(bufferDeviceAddressFound));
++        VkFormatProperties d32Props = {};
++        vkGetPhysicalDeviceFormatProperties(physicalDevice, VK_FORMAT_D32_SFLOAT, &d32Props);
++        fprintf(stderr, "[Plume] D32_SFLOAT optimalTiling=0x%X\n", d32Props.optimalTilingFeatures);
++#   endif
+ 
+         // Check for properties.
+         if (rayTracingFound) {
+@@ -4154,6 +4282,38 @@ namespace plume {
+         if (!nullDescriptorSupported) {
+             nullBuffer = createBuffer(RenderBufferDesc::DefaultBuffer(16, RenderBufferFlag::VERTEX));
+         }
++
++#   ifdef __ANDROID__
++        {
++            const char *home = getenv("HOME");
++            if (home && home[0]) {
++                pipelineCachePath = std::string(home) + "/vk_pipeline_cache_v3.bin";
++            }
++            std::vector<uint8_t> cacheData;
++            if (!pipelineCachePath.empty()) {
++                FILE *f = fopen(pipelineCachePath.c_str(), "rb");
++                if (f) {
++                    fseek(f, 0, SEEK_END);
++                    long sz = ftell(f);
++                    if (sz > 0 && sz < (32 * 1024 * 1024)) {
++                        fseek(f, 0, SEEK_SET);
++                        cacheData.resize(static_cast<size_t>(sz));
++                        if (fread(cacheData.data(), 1, cacheData.size(), f) != cacheData.size()) {
++                            cacheData.clear();
++                        }
++                    }
++                    fclose(f);
++                }
++            }
++            VkPipelineCacheCreateInfo cacheInfo = {};
++            cacheInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO;
++            cacheInfo.initialDataSize = cacheData.size();
++            cacheInfo.pInitialData = cacheData.empty() ? nullptr : cacheData.data();
++            if (vkCreatePipelineCache(vk, &cacheInfo, nullptr, &pipelineCache) == VK_SUCCESS) {
++                fprintf(stderr, "[Plume] Pipeline cache initialized (%zu bytes loaded)\n", cacheData.size());
++            }
++        }
++#   endif
+     }
+ 
+     VulkanDevice::~VulkanDevice() {
+@@ -4429,7 +4589,31 @@ namespace plume {
+         }
+     }
+ 
++#   ifdef __ANDROID__
++    void VulkanDevice::savePipelineCacheToDisk() {
++        if (vk == VK_NULL_HANDLE || pipelineCache == VK_NULL_HANDLE || pipelineCachePath.empty()) return;
++        size_t sz = 0;
++        if (vkGetPipelineCacheData(vk, pipelineCache, &sz, nullptr) != VK_SUCCESS || sz == 0) return;
++        std::vector<uint8_t> data(sz);
++        if (vkGetPipelineCacheData(vk, pipelineCache, &sz, data.data()) != VK_SUCCESS) return;
++        std::string tmpPath = pipelineCachePath + ".tmp";
++        FILE *f = fopen(tmpPath.c_str(), "wb");
++        if (f) {
++            fwrite(data.data(), 1, sz, f);
++            fclose(f);
++            rename(tmpPath.c_str(), pipelineCachePath.c_str());
++        }
++    }
++#   endif
++
+     void VulkanDevice::release() {
++#   ifdef __ANDROID__
++        if (pipelineCache != VK_NULL_HANDLE && vk != VK_NULL_HANDLE) {
++            savePipelineCacheToDisk();
++            vkDestroyPipelineCache(vk, pipelineCache, nullptr);
++            pipelineCache = VK_NULL_HANDLE;
++        }
++#   endif
+         nullBuffer = nullptr; // force destruction before destroying allocator
+ 
+         if (allocator != VK_NULL_HANDLE) {
+diff --git a/plume_vulkan.h b/plume_vulkan.h
+index 0a1edbe31df57f614314d0d076c1c6051074de60..b0b43d2f27b630addc6bdd3c1971dee03de9491c 100644
+--- a/plume_vulkan.h
++++ b/plume_vulkan.h
+@@ -407,6 +407,7 @@ namespace plume {
+         VulkanInterface *renderInterface = nullptr;
+         VkPhysicalDevice physicalDevice = VK_NULL_HANDLE;
+         VkPhysicalDeviceProperties physicalDeviceProperties = {};
++        VkPhysicalDeviceFeatures physicalDeviceFeatures = {};
+         VmaAllocator allocator = VK_NULL_HANDLE;
+         uint32_t queueFamilyIndices[3] = {};
+         std::vector<VulkanQueueFamily> queueFamilies;
+@@ -417,6 +418,13 @@ namespace plume {
+         std::unique_ptr<RenderBuffer> nullBuffer;
+         bool loadStoreOpNoneSupported = false;
+         bool nullDescriptorSupported = false;
++#   ifdef __ANDROID__
++        VkPipelineCache pipelineCache = VK_NULL_HANDLE;
++        std::string pipelineCachePath;
++        std::mutex pipelineCacheSaveMutex;
++        uint32_t pipelineCacheCreatedCount = 0;
++        void savePipelineCacheToDisk();
++#   endif
+ 
+         VulkanDevice(VulkanInterface *renderInterface, const std::string &preferredDeviceName);
+         ~VulkanDevice() override;

@@ -1,0 +1,201 @@
+diff --git a/librecomp/CMakeLists.txt b/librecomp/CMakeLists.txt
+index 716d48be5e392698f69ba308614191dfebd40c17..7368d57f6876648ede87204ecc2a6bd29a3d6221 100644
+--- a/librecomp/CMakeLists.txt
++++ b/librecomp/CMakeLists.txt
+@@ -50,11 +50,11 @@ target_include_directories(librecomp PRIVATE
+     "${CMAKE_CURRENT_SOURCE_DIR}/include/librecomp"
+ )
+ 
++if (NOT MSVC)
+ target_compile_options(librecomp PRIVATE
+-#    -Wall
+-#    -Wextra
+     -Wno-unused-parameter
+ )
++endif()
+ 
+ if (WIN32)
+     add_compile_definitions(NOMINMAX)
+diff --git a/librecomp/src/ai.cpp b/librecomp/src/ai.cpp
+index 0195f2b082c6aafd0abd727d6f236c63f291ea2c..a10fa2324f0f62af1a976793af1ce0deed709a33 100644
+--- a/librecomp/src/ai.cpp
++++ b/librecomp/src/ai.cpp
+@@ -16,7 +16,15 @@ extern "C" void osAiSetFrequency_recomp(uint8_t* rdram, recomp_context* ctx) {
+ }
+ 
+ extern "C" void osAiSetNextBuffer_recomp(uint8_t* rdram, recomp_context* ctx) {
+-    ultramodern::queue_audio_buffer(rdram, ctx->r4, ctx->r5);
++    uint32_t addr = static_cast<uint32_t>(ctx->r4);
++    uint32_t size = static_cast<uint32_t>(ctx->r5);
++    if (addr == 0 || size == 0) {
++        ctx->r2 = 0;
++        return;
++    }
++    // Real osAiSetNextBuffer uses osVirtualToPhysical (accepts KSEG0 0x80.., KSEG1 0xA0.., or phys)
++    PTR(s16) kseg0_addr = static_cast<PTR(s16)>(0x80000000u | (addr & 0x1FFFFFFFu));
++    ultramodern::queue_audio_buffer(rdram, kseg0_addr, size);
+     ctx->r2 = 0;
+ }
+ 
+diff --git a/librecomp/src/overlays.cpp b/librecomp/src/overlays.cpp
+index 04fa31ef2d59ca88cc29cfac6761f97634af03f2..bece5835cc06d38b3f4176e056ca32ef88b8e970 100644
+--- a/librecomp/src/overlays.cpp
++++ b/librecomp/src/overlays.cpp
+@@ -1,6 +1,12 @@
+ #include <algorithm>
+ #include <cassert>
+ #include <cstdio>
++#ifdef _WIN32
++#define WIN32_LEAN_AND_MEAN
++#include <windows.h>
++#include <DbgHelp.h>
++#endif
++#include <cstdio>
+ #include <cstring>
+ #include <unordered_map>
+ #include <vector>
+@@ -369,6 +375,26 @@ extern "C" recomp_func_t * get_function(int32_t addr) {
+     auto func_find = func_map.find(addr);
+     if (func_find == func_map.end()) {
+         fprintf(stderr, "Failed to find function at 0x%08X\n", addr);
++#ifdef _WIN32
++        HANDLE proc = GetCurrentProcess();
++        SymSetOptions(SYMOPT_LOAD_LINES | SYMOPT_UNDNAME);
++        SymInitialize(proc, nullptr, TRUE);
++        void* frames[24];
++        USHORT n = CaptureStackBackTrace(0, 24, frames, nullptr);
++        char sym_buf[sizeof(SYMBOL_INFO) + 256];
++        auto* sym = reinterpret_cast<SYMBOL_INFO*>(sym_buf);
++        sym->SizeOfStruct = sizeof(SYMBOL_INFO);
++        sym->MaxNameLen = 255;
++        for (USHORT i = 0; i < n; i++) {
++            DWORD64 disp = 0;
++            if (SymFromAddr(proc, (DWORD64)frames[i], &disp, sym)) {
++                fprintf(stderr, "  #%02u %s+0x%llX\n", i, sym->Name, (unsigned long long)disp);
++            } else {
++                fprintf(stderr, "  #%02u %p\n", i, frames[i]);
++            }
++        }
++#endif
++        fflush(stderr);
+         assert(false);
+         std::exit(EXIT_FAILURE);
+     }
+diff --git a/librecomp/src/sp.cpp b/librecomp/src/sp.cpp
+index ae0f44f3b9193482b5161fd9b8b55d5549d9fc0e..a068788606c990ecf1cdde2e5e2b93eca59fa607 100644
+--- a/librecomp/src/sp.cpp
++++ b/librecomp/src/sp.cpp
+@@ -10,13 +10,7 @@ extern "C" void osSpTaskLoad_recomp(uint8_t* rdram, recomp_context* ctx) {
+ bool dump_frame = false;
+ 
+ extern "C" void osSpTaskStartGo_recomp(uint8_t* rdram, recomp_context* ctx) {
+-    //printf("[sp] osSpTaskStartGo(0x%08X)\n", (uint32_t)ctx->r4);
+     OSTask* task = TO_PTR(OSTask, ctx->r4);
+-    if (task->t.type == M_GFXTASK) {
+-        //printf("[sp] Gfx task: %08X\n", (uint32_t)ctx->r4);
+-    } else if (task->t.type == M_AUDTASK) {
+-        //printf("[sp] Audio task: %08X\n", (uint32_t)ctx->r4);
+-    }
+     // For debugging
+     if (dump_frame) {
+         char addr_str[32];
+diff --git a/ultramodern/CMakeLists.txt b/ultramodern/CMakeLists.txt
+index 5593172ab2b806c393648d77849756a776630ca0..cefcc6b03f54809a3aeaf25fc9952832bee0024b 100644
+--- a/ultramodern/CMakeLists.txt
++++ b/ultramodern/CMakeLists.txt
+@@ -30,11 +30,11 @@ target_include_directories(ultramodern PUBLIC
+     "${PROJECT_SOURCE_DIR}/../thirdparty/sse2neon"
+ )
+ 
++if (NOT MSVC)
+ target_compile_options(ultramodern PRIVATE
+-#    -Wall
+-#    -Wextra
+     -Wno-unused-parameter
+ )
++endif()
+ 
+ if (WIN32)
+     add_compile_definitions(NOMINMAX)
+diff --git a/ultramodern/include/ultramodern/renderer_context.hpp b/ultramodern/include/ultramodern/renderer_context.hpp
+index d60c4ecb5e7de08020ec8f58c78656aab11ccd21..65ff73b1a4663c7e1912432389a2d73e62c155b7 100644
+--- a/ultramodern/include/ultramodern/renderer_context.hpp
++++ b/ultramodern/include/ultramodern/renderer_context.hpp
+@@ -54,7 +54,9 @@ namespace ultramodern {
+             auto operator<=>(const WindowHandle&) const = default;
+         };
+ // TODO add a native window handle option here (Display/Window for x11 and ANativeWindow for Android) as a compile-time option.
+-#elif defined(__linux__) || defined(__ANDROID__)
++#elif defined(__ANDROID__)
++        using WindowHandle = ANativeWindow*;
++#elif defined(__linux__)
+         using WindowHandle = SDL_Window*;
+ #elif defined(__APPLE__)
+         struct WindowHandle {
+diff --git a/ultramodern/src/events.cpp b/ultramodern/src/events.cpp
+index 17d7a47cb7b7d93682095db0ff7f0ad554ecc253..a7f3a34a2b38253356f3de3757e4e414e0df79d0 100644
+--- a/ultramodern/src/events.cpp
++++ b/ultramodern/src/events.cpp
+@@ -43,7 +43,7 @@ using Action = std::variant<SpTaskAction, ScreenUpdateAction, UpdateConfigAction
+ 
+ struct ViState {
+     const OSViMode* mode = nullptr;
+-    PTR(void) framebuffer;
++    PTR(void) framebuffer = static_cast<PTR(void)>(0x80000000);
+     PTR(OSMesg) mq;
+     OSMesg msg;
+     uint32_t state;
+@@ -469,6 +469,7 @@ extern "C" void osViSetMode(RDRAM_ARG PTR(OSViMode) mode_) {
+     OSViMode* mode = TO_PTR(OSViMode, mode_);
+     ViState* next_state = events_context.vi.get_next_state();
+     next_state->mode = mode;
++    next_state->state &= ~(VI_STATE_BLACK | VI_STATE_REPEATLINE);
+     next_state->control = next_state->mode->comRegs.ctrl;
+ }
+ 
+diff --git a/ultramodern/src/threads.cpp b/ultramodern/src/threads.cpp
+index 6e3ed18cf7f28f3c6a798d93ebd5c90cbf45606c..e5e034cceb85ba84da301efe053917ae44719eee 100644
+--- a/ultramodern/src/threads.cpp
++++ b/ultramodern/src/threads.cpp
+@@ -96,7 +96,9 @@ void ultramodern::set_native_thread_priority(ThreadPriority pri) {
+             throw std::runtime_error("Invalid thread priority!");
+             break;
+     }
+-    // SetThreadPriority(GetCurrentThread(), nPriority);
++    if (pri == ThreadPriority::Critical) {
++        SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
++    }
+ }
+ #elif defined(__linux__)
+ #include <sys/prctl.h>
+diff --git a/ultramodern/src/timer.cpp b/ultramodern/src/timer.cpp
+index ee26c4533cf586085129b8051386d4cd83188a47..12f353121e7b0df1cefdd41598b87fd58bdb071c 100644
+--- a/ultramodern/src/timer.cpp
++++ b/ultramodern/src/timer.cpp
+@@ -213,12 +213,20 @@ void ultramodern::sleep_milliseconds(uint32_t millis) {
+ }
+ 
+ void ultramodern::sleep_until(const std::chrono::high_resolution_clock::time_point& time_point) {
+-    auto time_now = std::chrono::high_resolution_clock::now();
+-    if (time_point > time_now) {
+-        long long delta_ms = std::chrono::ceil<std::chrono::milliseconds>(time_point - time_now).count();
+-        // printf("Sleeping %lld %d ms\n", delta_ms, (uint32_t)delta_ms);
+-        Sleep(delta_ms);
+-    }
++    const auto remaining = time_point - std::chrono::high_resolution_clock::now();
++    if (remaining <= decltype(remaining)::zero()) return;
++    // Sleep() rounds deadlines to the scheduler tick, which can exceed a whole VI.
++    struct FrameTimer {
++        HANDLE handle = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
++                                               TIMER_MODIFY_STATE | SYNCHRONIZE);
++        ~FrameTimer() { if (handle) CloseHandle(handle); }
++    };
++    thread_local FrameTimer timer;
++    LARGE_INTEGER due;
++    due.QuadPart = -std::chrono::ceil<std::chrono::duration<long long, std::ratio<1, 10000000>>>(remaining).count();
++    if (timer.handle && SetWaitableTimer(timer.handle, &due, 0, nullptr, nullptr, FALSE) &&
++        WaitForSingleObject(timer.handle, INFINITE) == WAIT_OBJECT_0) return;
++    Sleep(static_cast<DWORD>(std::chrono::ceil<std::chrono::milliseconds>(remaining).count()));
+ }
+ 
+ #else

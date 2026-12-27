@@ -1,0 +1,2032 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 55b5d671b7ccd44cb21012018a8599f58317296f..5b77e9c1b53106aae0d0493064647edc6a3b8922 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -35,16 +35,18 @@ function(preprocess INFILE OUTFILE OPTIONS)
+     endif()
+ endfunction()
+ 
+-if (WIN32)
++if (WIN32 OR CMAKE_HOST_WIN32)
+     set (DXC "${PROJECT_SOURCE_DIR}/src/contrib/dxc/bin/x64/dxc.exe")
+-    add_compile_definitions(
+-        NOMINMAX
+-        __PRFCHWINTRIN_H
+-    )
+-
+-    # Dependencies that must be next to the DLL.
+-    configure_file("${PROJECT_SOURCE_DIR}/src/contrib/dxc/bin/x64/dxcompiler.dll" "dxcompiler.dll" COPYONLY)
+-    configure_file("${PROJECT_SOURCE_DIR}/src/contrib/dxc/bin/x64/dxil.dll" "dxil.dll" COPYONLY)
++    if (WIN32)
++        add_compile_definitions(
++            NOMINMAX
++            __PRFCHWINTRIN_H
++        )
++
++        # Dependencies that must be next to the DLL.
++        configure_file("${PROJECT_SOURCE_DIR}/src/contrib/dxc/bin/x64/dxcompiler.dll" "dxcompiler.dll" COPYONLY)
++        configure_file("${PROJECT_SOURCE_DIR}/src/contrib/dxc/bin/x64/dxil.dll" "dxil.dll" COPYONLY)
++    endif()
+ elseif (APPLE)
+     if (CMAKE_SYSTEM_PROCESSOR STREQUAL "x86_64")
+         # find zlib and include in dyld path
+@@ -69,9 +71,18 @@ set(ZSTD_LEGACY_SUPPORT OFF)
+ set(ZSTD_BUILD_STATIC ON)
+ set(ZSTD_BUILD_SHARED OFF)
+ 
+-add_subdirectory(src/tools/file_to_c)
++if (NOT DEFINED RT64_HOST_FILE_TO_C)
++    add_subdirectory(src/tools/file_to_c)
++    set(RT64_FILE_TO_C_CMD file_to_c)
++    set(RT64_FILE_TO_C_DEP file_to_c)
++else()
++    set(RT64_FILE_TO_C_CMD "${RT64_HOST_FILE_TO_C}")
++    set(RT64_FILE_TO_C_DEP "")
++endif()
+ add_subdirectory(src/contrib/re-spirv)
+-add_subdirectory(src/contrib/nativefiledialog-extended)
++if (NOT ANDROID)
++    add_subdirectory(src/contrib/nativefiledialog-extended)
++endif()
+ add_subdirectory(src/contrib/zstd/build/cmake)
+ 
+ if (CMAKE_SYSTEM_NAME MATCHES "Linux" AND RT64_SDL_WINDOW_VULKAN)
+@@ -106,6 +117,9 @@ set(ANDROID_ABI arm64-v8a)
+ set (DXC_COMMON_OPTS "-I${PROJECT_SOURCE_DIR}/src")
+ set (DXC_DXIL_OPTS "-Wno-ignored-attributes")
+ set (DXC_SPV_OPTS "-spirv" "-fspv-target-env=vulkan1.0" "-fvk-use-dx-layout")
++if (ANDROID)
++    list(APPEND DXC_SPV_OPTS "-DNO_DUAL_SRC_BLEND" "-DNO_DESCRIPTOR_INDEXING")
++endif()
+ set (DXC_LB_OPTS "${DXC_COMMON_OPTS}" "-D" "LIBRARY" "-T" "lib_6_3")
+ set (DXC_PS_OPTS "${DXC_COMMON_OPTS}" "-E" "PSMain" "-T ps_6_3")
+ set (DXC_VS_OPTS "${DXC_COMMON_OPTS}" "-E" "VSMain" "-T vs_6_3" "-fvk-invert-y")
+@@ -118,8 +132,8 @@ function(build_shader_spirv_impl TARGETOBJ FILENAME TARGET_NAME OUTNAME)
+         COMMAND ${DXC} ${DXC_SPV_OPTS} ${ARGN} ${FILENAME} /Fo ${OUTNAME}.spv
+         DEPENDS ${FILENAME})
+     add_custom_command(OUTPUT ${OUTNAME}.spirv.c
+-        COMMAND file_to_c ${OUTNAME}.spv ${TARGET_NAME}BlobSPIRV ${OUTNAME}.spirv.c ${OUTNAME}.spirv.h
+-        DEPENDS ${OUTNAME}.spv file_to_c
++        COMMAND ${RT64_FILE_TO_C_CMD} ${OUTNAME}.spv ${TARGET_NAME}BlobSPIRV ${OUTNAME}.spirv.c ${OUTNAME}.spirv.h
++        DEPENDS ${OUTNAME}.spv ${RT64_FILE_TO_C_DEP}
+         BYPRODUCTS ${OUTNAME}.spirv.h)
+     target_sources(${TARGETOBJ} PRIVATE ${OUTNAME}.spirv.c)
+ endfunction()
+@@ -243,8 +257,8 @@ function(preprocess_shader TARGETOBJ SHADERNAME)
+     cmake_path(GET OUTNAME PARENT_PATH OUTPUT_DIR)
+     preprocess(${FILENAME} ${OUTNAME}.rw ${DXC_COMMON_OPTS})
+     add_custom_command(OUTPUT ${OUTNAME}.rw.c
+-        COMMAND file_to_c ${OUTNAME}.rw ${TARGET_NAME}Text ${OUTNAME}.rw.c ${OUTNAME}.rw.h
+-        DEPENDS ${OUTNAME}.rw file_to_c
++        COMMAND ${RT64_FILE_TO_C_CMD} ${OUTNAME}.rw ${TARGET_NAME}Text ${OUTNAME}.rw.c ${OUTNAME}.rw.h
++        DEPENDS ${OUTNAME}.rw ${RT64_FILE_TO_C_DEP}
+         BYPRODUCTS ${OUTNAME}.rw.h)
+     file(MAKE_DIRECTORY ${OUTPUT_DIR})
+     target_sources(${TARGETOBJ} PRIVATE ${OUTNAME}.rw.c)
+@@ -289,7 +303,7 @@ if (WIN32)
+     set(SDL2_INCLUDE_DIRS "${PROJECT_SOURCE_DIR}/src/contrib/mupen64plus-win32-deps/SDL2-2.26.3/include")
+     set(SDL2_LIBRARIES "SDL2" "SDL2main")
+     link_directories("${PROJECT_SOURCE_DIR}/src/contrib/mupen64plus-win32-deps/SDL2-2.26.3/lib/x64")
+-else()
++elseif (NOT ANDROID)
+     find_package(SDL2 REQUIRED)
+ endif()
+ 
+@@ -366,8 +380,6 @@ set (SOURCES
+     "${PROJECT_SOURCE_DIR}/src/hle/rt64_workload.cpp"
+     "${PROJECT_SOURCE_DIR}/src/hle/rt64_workload_queue.cpp"
+ 
+-    "${PROJECT_SOURCE_DIR}/src/imgui/imgui_impl_sdl2_custom.cpp"
+-
+     "${PROJECT_SOURCE_DIR}/src/render/rt64_buffer_uploader.cpp"
+     "${PROJECT_SOURCE_DIR}/src/render/rt64_framebuffer_renderer.cpp"
+     "${PROJECT_SOURCE_DIR}/src/render/rt64_geometry_mode.cpp"
+@@ -414,8 +426,14 @@ set (SOURCES
+     "${PROJECT_SOURCE_DIR}/src/contrib/miniz/miniz.c"
+ )
+ 
++if (NOT ANDROID)
++    list(APPEND SOURCES "${PROJECT_SOURCE_DIR}/src/imgui/imgui_impl_sdl2_custom.cpp")
++endif()
++
++if (SDL2_INCLUDE_DIRS)
++    include_directories("${SDL2_INCLUDE_DIRS}")
++endif()
+ include_directories(
+-    "${SDL2_INCLUDE_DIRS}"
+     "${PROJECT_SOURCE_DIR}/src"
+     "${PROJECT_SOURCE_DIR}/src/contrib"
+     "${PROJECT_SOURCE_DIR}/src/contrib/plume"
+@@ -441,13 +459,20 @@ set_target_properties(rt64 PROPERTIES PREFIX "")
+ 
+ # Add common libraries.
+ target_link_libraries(rt64 re-spirv)
+-target_link_libraries(rt64 nfd)
++if (NOT ANDROID)
++    target_link_libraries(rt64 nfd)
++endif()
+ target_link_libraries(rt64 libzstd_static)
+ target_link_libraries(rt64 plume)
++if (ANDROID)
++    target_link_libraries(rt64 android log)
++endif()
+ 
+ # Add tools.
+-add_subdirectory(src/tools/texture_hasher)
+-add_subdirectory(src/tools/texture_packer)
++if (NOT ANDROID)
++    add_subdirectory(src/tools/texture_hasher)
++    add_subdirectory(src/tools/texture_packer)
++endif()
+ 
+ # Add any Apple-specific source files and libraries
+ if (APPLE)
+diff --git a/src/common/rt64_tmem_hasher.h b/src/common/rt64_tmem_hasher.h
+index 8c6af2bfe2383506efb1d25fe9c03e7b3f0b9a58..c4093879addd688c8e718dd4d0accba6b95bf8ef 100644
+--- a/src/common/rt64_tmem_hasher.h
++++ b/src/common/rt64_tmem_hasher.h
+@@ -37,10 +37,11 @@ namespace RT64 {
+         static const uint32_t CurrentHashVersion = 5;
+ 
+         static bool needsToHashRowsIndividually(const LoadTile &loadTile, uint32_t width) {
+-            // When using 32-bit formats, TMEM contents are split in half in the lower and upper half, so the size per row is effectively
+-            // the same as a 16-bit format as far as TMEM is concerned.
++            // When using 32-bit RGBA or 16-bit YUV formats, TMEM contents are split in half in the lower and upper half.
+             const bool RGBA32 = (loadTile.siz == G_IM_SIZ_32b) && (loadTile.fmt == G_IM_FMT_RGBA);
+-            uint32_t drawBytesPerRow = std::max(width << (RGBA32 ? G_IM_SIZ_16b : loadTile.siz) >> 1U, 1U);
++            const bool YUV16 = (loadTile.siz == G_IM_SIZ_16b) && (loadTile.fmt == G_IM_FMT_YUV);
++            const uint32_t effSiz = RGBA32 ? G_IM_SIZ_16b : (YUV16 ? G_IM_SIZ_8b : loadTile.siz);
++            uint32_t drawBytesPerRow = std::max(width << effSiz >> 1U, 1U);
+             uint32_t tmemBytesPerRow = loadTile.line << 3;
+             return tmemBytesPerRow > drawBytesPerRow;
+         }
+@@ -52,8 +53,10 @@ namespace RT64 {
+             XXH3_state_t xxh3;
+             XXH3_64bits_reset(&xxh3);
+             const bool RGBA32 = (loadTile.siz == G_IM_SIZ_32b) && (loadTile.fmt == G_IM_FMT_RGBA);
++            const bool YUV16 = (loadTile.siz == G_IM_SIZ_16b) && (loadTile.fmt == G_IM_FMT_YUV);
++            const bool splitTMEM = RGBA32 || YUV16;
+             const bool usesTLUT = tlut > 0;
+-            bool halfTMEM = RGBA32;
++            bool halfTMEM = splitTMEM;
+             
+             // Version 3 fixes an error where using TLUT did not mask the address to the lower half of TMEM.
+             if ((version >= 3) && usesTLUT) {
+@@ -61,7 +64,8 @@ namespace RT64 {
+             }
+ 
+             const uint32_t tmemSize = halfTMEM ? (TMEMBytes >> 1) : TMEMBytes;
+-            const uint32_t drawBytesPerRow = std::max(uint32_t(width) << (RGBA32 ? G_IM_SIZ_16b : loadTile.siz) >> 1U, 1U);
++            const uint32_t effSiz = RGBA32 ? G_IM_SIZ_16b : (YUV16 ? G_IM_SIZ_8b : loadTile.siz);
++            const uint32_t drawBytesPerRow = std::max(uint32_t(width) << effSiz >> 1U, 1U);
+             const uint32_t drawBytesTotal = (loadTile.line << 3) * (height - 1) + drawBytesPerRow;
+             const uint32_t tmemMask = halfTMEM ? TMEMMask16 : TMEMMask8;
+             const uint32_t tmemAddress = (loadTile.tmem << 3) & tmemMask;
+@@ -127,7 +131,7 @@ namespace RT64 {
+                     hashTMEM((tmemAddress + i * tmemBytesPerRow) & tmemMask, 0x0, drawBytesPerRow, i & 1);
+                 }
+ 
+-                if (RGBA32) {
++                if (splitTMEM) {
+                     for (uint32_t i = 0; i < height; i++) {
+                         hashTMEM((tmemAddress + i * tmemBytesPerRow) & tmemMask, tmemSize, drawBytesPerRow, i & 1);
+                     }
+@@ -136,7 +140,7 @@ namespace RT64 {
+             else {
+                 hashTMEM(tmemAddress, 0x0, drawBytesTotal, false);
+ 
+-                if (RGBA32) {
++                if (splitTMEM) {
+                     hashTMEM(tmemAddress, tmemSize, drawBytesTotal, false);
+                 }
+             }
+@@ -200,8 +204,10 @@ namespace RT64 {
+         static bool requiresRawTMEM(const LoadTile &loadTile, uint16_t width, uint16_t height, uint32_t tlutFormat) {
+             const uint32_t TMEMBytes = 4096;
+             const bool RGBA32 = (loadTile.siz == G_IM_SIZ_32b) && (loadTile.fmt == G_IM_FMT_RGBA);
+-            const uint32_t tmemSize = RGBA32 || (tlutFormat > 0) ? (TMEMBytes >> 1) : TMEMBytes;
+-            const uint32_t lastRowBytes = width << std::min(loadTile.siz, uint8_t(G_IM_SIZ_16b)) >> 1;
++            const bool YUV16 = (loadTile.siz == G_IM_SIZ_16b) && (loadTile.fmt == G_IM_FMT_YUV);
++            const uint32_t tmemSize = (RGBA32 || YUV16 || (tlutFormat > 0)) ? (TMEMBytes >> 1) : TMEMBytes;
++            const uint8_t effSiz = YUV16 ? uint8_t(G_IM_SIZ_8b) : std::min(loadTile.siz, uint8_t(G_IM_SIZ_16b));
++            const uint32_t lastRowBytes = width << effSiz >> 1;
+             const uint32_t bytesToHash = (loadTile.line << 3) * (height - 1) + lastRowBytes;
+             return (bytesToHash > tmemSize);
+         }
+diff --git a/src/gui/rt64_file_dialog.cpp b/src/gui/rt64_file_dialog.cpp
+index cea1ebd889b5c0a6a7dca647eab95455c1659fec..f5aa118f8d0bc9761bb631b6ff39a887cca83f65 100644
+--- a/src/gui/rt64_file_dialog.cpp
++++ b/src/gui/rt64_file_dialog.cpp
+@@ -6,7 +6,9 @@
+ 
+ #include <cassert>
+ 
++#if !defined(__ANDROID__)
+ #include <nfd.h>
++#endif
+ 
+ #if defined(__APPLE__)
+ #   include "apple/rt64_apple.h"
+@@ -17,6 +19,14 @@ namespace RT64 {
+ 
+     std::atomic<bool> FileDialog::isOpen = false;
+ 
++#if defined(__ANDROID__)
++    void FileDialog::initialize() {}
++    void FileDialog::finish() {}
++    void FileDialog::getDirectoryPath(const Callback &callback) { if (callback) callback(std::filesystem::path()); }
++    void FileDialog::getOpenFilename(const std::vector<FileFilter> &, const Callback &callback) { if (callback) callback(std::filesystem::path()); }
++    void FileDialog::getSaveFilename(const std::vector<FileFilter> &, const Callback &callback) { if (callback) callback(std::filesystem::path()); }
++};
++#else
+     void FileDialog::initialize() {
+         NFD_Init();
+     }
+@@ -98,4 +108,5 @@ namespace RT64 {
+         isOpen = false;
+ 
+     }
+-};
+\ No newline at end of file
++};
++#endif
+\ No newline at end of file
+diff --git a/src/gui/rt64_inspector.cpp b/src/gui/rt64_inspector.cpp
+index 845fd70f9982febcf6c9e47a496a8d5cda1be119..4df0bc2a42ec948ea34667803078c21e5ea78754 100644
+--- a/src/gui/rt64_inspector.cpp
++++ b/src/gui/rt64_inspector.cpp
+@@ -15,7 +15,9 @@
+ // Volk must be included before the ImGui Vulkan backend.
+ #include "plume_vulkan.h"
+ 
++#if !defined(__ANDROID__)
+ #include "imgui/imgui_impl_sdl2_custom.h"
++#endif
+ #include "imgui/backends/imgui_impl_vulkan.h"
+ 
+ #if defined(_WIN32)
+@@ -80,7 +82,9 @@ namespace RT64 {
+         ImGui::StyleColorsDark();
+ 
+         if (sdlWindow != nullptr) {
++#       if !defined(__ANDROID__)
+             ImGui_ImplSDL2_InitForOther(sdlWindow);
++#       endif
+         }
+         else {
+ #       ifdef _WIN32
+@@ -190,7 +194,9 @@ namespace RT64 {
+         }
+ 
+         if (sdlWindow != nullptr) {
++#       if !defined(__ANDROID__)
+             ImGui_ImplSDL2_Shutdown();
++#       endif
+         }
+         else {
+ #       ifdef _WIN32
+@@ -214,7 +220,9 @@ namespace RT64 {
+         frameMutex.lock();
+         
+         if (sdlWindow != nullptr) {
++#       if !defined(__ANDROID__)
+             ImGui_ImplSDL2_NewFrame();
++#       endif
+         }
+         else {
+ #       ifdef _WIN32
+@@ -313,6 +321,10 @@ namespace RT64 {
+ #endif
+ 
+     bool Inspector::handleSdlEvent(SDL_Event *event) {
++#   if defined(__ANDROID__)
++        (void)event;
++        return false;
++#   else
+         assert((sdlWindow != nullptr) && "SDL Events shouldn't be handled if SDL was not used.");
+ 
+         bool processed = ImGui_ImplSDL2_ProcessEvent(event);
+@@ -326,5 +338,6 @@ namespace RT64 {
+         }
+         
+         return false;
++#   endif
+     }
+ };
+diff --git a/src/hle/rt64_application.cpp b/src/hle/rt64_application.cpp
+index 162b00a4434baacb2df07eabdd132a252389f439..fca505eb4f8cd02b6ab6ce72789a1ff46c775626 100644
+--- a/src/hle/rt64_application.cpp
++++ b/src/hle/rt64_application.cpp
+@@ -325,7 +325,11 @@ namespace RT64 {
+         // Create the swap chain with the texture count specified from the configuration.
+         RenderSwapChainDesc swapChainDesc;
+         swapChainDesc.renderWindow = appWindow->windowHandle;
++#   if defined(__ANDROID__)
++        swapChainDesc.format = RenderFormat::R8G8B8A8_UNORM;
++#   else
+         swapChainDesc.format = RenderFormat::B8G8R8A8_UNORM;
++#   endif
+         swapChainDesc.textureCount = (userConfig.displayBuffering == UserConfiguration::DisplayBuffering::Triple) ? 3 : 2;
+ 
+         if (device->getCapabilities().presentWait) {
+@@ -622,6 +626,10 @@ namespace RT64 {
+ #endif
+ 
+     bool Application::sdlEventFilter(SDL_Event *event) {
++#   if defined(__ANDROID__)
++        (void)event;
++        return false;
++#   else
+         if (userConfig.developerMode && (presentQueue != nullptr) && (state != nullptr) && !FileDialog::isOpen) {
+             const std::lock_guard lock(presentQueue->inspectorMutex);
+             if ((presentQueue->inspector != nullptr) && presentQueue->inspector->handleSdlEvent(event)) {
+@@ -650,6 +658,7 @@ namespace RT64 {
+         }
+ 
+         return false;
++#   endif
+     }
+ 
+     bool Application::usesWindowMessageFilter() {
+diff --git a/src/hle/rt64_application_window.cpp b/src/hle/rt64_application_window.cpp
+index 08f83e5fccc7ec44ce398e7e0bdd91a9654b9c83..651d4eb277c8dcf824a97d2421d634e885b4daee 100755
+--- a/src/hle/rt64_application_window.cpp
++++ b/src/hle/rt64_application_window.cpp
+@@ -6,11 +6,15 @@
+ 
+ #include <cassert>
+ #include <stdio.h>
++#if !defined(__ANDROID__)
+ #include <SDL.h>
++#endif
+ 
+ #if defined(_WIN32)
+ #   include <Windows.h>
+ #   include <ShellScalingAPI.h>
++#elif defined(__ANDROID__)
++#   include <android/native_window.h>
+ #elif defined(__linux__)
+ #   define Status int
+ #   if !defined(RT64_SDL_WINDOW_VULKAN)
+@@ -60,14 +64,11 @@ namespace RT64 {
+ #   endif
+ 
+         if (listener->usesWindowMessageFilter()) {
++#       if !defined(__ANDROID__)
+             if ((sdlWindow == nullptr) && SDL_WasInit(SDL_INIT_VIDEO)) {
+-                // We'd normally install the event filter here, but Mupen does not set its own event filter
+-                // until much later. Instead, we delegate this to the first time a screen update is sent.
+-                // FIXME: We attempt to get the first window created by SDL2. This can be improved later
+-                // by actually passing the SDL_Window handle through as a parameter.
+                 sdlWindow = SDL_GetWindowFromID(1);
+             }
+-
++#       endif
+             if (sdlWindow == nullptr) {
+ #           ifdef _WIN32
+                 assert(HookedApplicationWindow == nullptr);
+@@ -80,6 +81,11 @@ namespace RT64 {
+     }
+ 
+     void ApplicationWindow::setup(const char *windowTitle, Listener *listener) {
++#   if defined(__ANDROID__)
++        (void)windowTitle;
++        this->listener = listener;
++        return;
++#   else
+         assert(windowTitle != nullptr);
+ 
+         // Find the right window dimension and placement.
+@@ -168,6 +174,7 @@ namespace RT64 {
+         setup(windowHandle, listener, tid);
+ #   else
+         setup(windowHandle, listener, pthread_self());
++#   endif
+ #   endif
+     }
+ 
+@@ -294,6 +301,8 @@ namespace RT64 {
+         }
+ 
+         refreshRate = displayMode.refresh_rate;
++#   elif defined(__ANDROID__)
++        refreshRate = 60;
+ #   elif defined(__linux__)
+         // Sourced from: https://stackoverflow.com/a/66865623
+         XRRScreenResources *screenResources = XRRGetScreenResources(windowHandle.display, windowHandle.window);
+@@ -349,6 +358,9 @@ namespace RT64 {
+         newWindowTop = rect.top;
+ #   elif defined(RT64_SDL_WINDOW_VULKAN)
+         SDL_GetWindowPosition(windowHandle, &newWindowLeft, &newWindowTop);
++#   elif defined(__ANDROID__)
++        newWindowLeft = 0;
++        newWindowTop = 0;
+ #   elif defined(__linux__)
+         XWindowAttributes attributes;
+         XGetWindowAttributes(windowHandle.display, windowHandle.window, &attributes);
+@@ -395,6 +407,7 @@ namespace RT64 {
+ #endif
+ 
+     void ApplicationWindow::sdlCheckFilterInstallation() {
++#   if !defined(__ANDROID__)
+         if (listener->usesWindowMessageFilter() && !sdlEventFilterInstalled && (sdlWindow != nullptr)) {
+             if (!SDL_GetEventFilter(&sdlEventFilterStored, &sdlEventFilterUserdata)) {
+                 sdlEventFilterStored = nullptr;
+@@ -404,6 +417,7 @@ namespace RT64 {
+             SDL_SetEventFilter(&ApplicationWindow::sdlEventFilter, this);
+             sdlEventFilterInstalled = true;
+         }
++#   endif
+     }
+ 
+     int ApplicationWindow::sdlEventFilter(void *userdata, SDL_Event *event) {
+diff --git a/src/hle/rt64_application_window.h b/src/hle/rt64_application_window.h
+index 73f822286dd74be06fd34b9d184e0a918cf6be45..3cd208cda0d5eb185a49027f2ebe195ed0b0b23b 100644
+--- a/src/hle/rt64_application_window.h
++++ b/src/hle/rt64_application_window.h
+@@ -12,11 +12,17 @@
+ #include "plume_apple.h"
+ #endif
+ 
++#if !defined(__ANDROID__)
+ #include "SDL.h"
+ #include "SDL_events.h"
+ #include "SDL_system.h"
+ #include "SDL_syswm.h"
+ #include "SDL_video.h"
++#else
++struct SDL_Window;
++union SDL_Event;
++typedef int (*SDL_EventFilter)(void *userdata, SDL_Event *event);
++#endif
+ 
+ // Remove macros defined by x11 from a header included by SDL_syswm.h.
+ #undef None
+diff --git a/src/hle/rt64_present_queue.cpp b/src/hle/rt64_present_queue.cpp
+index 2afdfe2510585cdc18d2e67952118e42939e34cc..27f6804b665484bb4dea2560450c331afcc2d5d6 100644
+--- a/src/hle/rt64_present_queue.cpp
++++ b/src/hle/rt64_present_queue.cpp
+@@ -8,6 +8,8 @@
+ #include "rhi/rt64_render_hooks.h"
+ 
+ #include "rt64_workload_queue.h"
++#include <cstdlib>
++#include <cstdio>
+ 
+ namespace RT64 {
+     // PresentQueue
+@@ -39,15 +41,10 @@ namespace RT64 {
+         int nextWriteCursor = (writeCursor + 1) % presents.size();
+ 
+         // Stall the thread until the barrier is lifted if we're trying to write on a present being used by the GPU.
+-        bool waitForBarrier;
+-        do {
+-            const std::scoped_lock lock(cursorMutex);
+-            waitForBarrier = (nextWriteCursor == barrierCursor);
+-        } while (waitForBarrier);
+-
+-        // Modify the cursor and notify anything waiting on the queue.
+         {
+-            const std::scoped_lock lock(cursorMutex);
++            std::unique_lock lock(cursorMutex);
++            cursorCondition.wait(lock, [&] { return nextWriteCursor != barrierCursor || !presentThreadRunning; });
++            if (!presentThreadRunning) return;
+             writeCursor = nextWriteCursor;
+         }
+ 
+@@ -115,6 +112,7 @@ namespace RT64 {
+         }
+ 
+         RenderTarget *colorTarget = nullptr;
++        uint32_t writtenHeight = 0;
+         int32_t framesToPresent = 1;
+         bool lockedWorkloadMutex = false;
+         InterpolatedFrameCounters &frameCounters = ext.sharedResources->interpolatedFrames[ext.sharedResources->interpolatedFramesIndex];
+@@ -198,6 +196,9 @@ namespace RT64 {
+ 
+                 RenderTargetKey colorTargetKey(presentFb->addressStart, presentFb->width, presentFb->siz, Framebuffer::Type::Color);
+                 colorTarget = &targetManager.get(colorTargetKey, true);
++                if (!presentFb->lastWriteRect.isEmpty()) {
++                    writtenHeight = presentFb->lastWriteRect.bottom(true);
++                }
+                 if (!colorTarget->isEmpty()) {
+                     // If a depth framebuffer is about to be shown, convert it to color.
+                     if (presentFb->isLastWriteDifferent(Framebuffer::Type::Color)) {
+@@ -324,6 +325,7 @@ namespace RT64 {
+                     renderParams.filtering = filtering;
+                     renderParams.vi = &present.screenVI;
+                     renderParams.removeBlackBorders = removeBlackBorders;
++                    renderParams.writtenHeight = writtenHeight;
+ 
+                     const bool useDownsampling = (colorTarget->downsampleMultiplier > 1);
+                     if (useDownsampling) {
+@@ -360,13 +362,49 @@ namespace RT64 {
+                         inspector->draw(commandList);
+                     }
+                     
++#ifdef _WIN32
++                    static const bool capture = std::getenv("V8_DEMO_CAPTURE") != nullptr;
++                    static unsigned frame = 0;
++                    std::unique_ptr<RenderBuffer> pixels;
++                    const auto w = ext.swapChain->getWidth();
++                    const auto h = ext.swapChain->getHeight();
++                    if (capture && ((++frame % 120 == 1 || (frame > 2200 && frame < 2520 && frame % 5 == 1)))) {
++                        pixels = ext.device->createBuffer(RenderBufferDesc::ReadbackBuffer(w*h*4));
++                        commandList->barriers(RenderBarrierStage::COPY, RenderTextureBarrier(swapChainTexture, RenderTextureLayout::COPY_SOURCE));
++                        commandList->copyTextureRegion(RenderTextureCopyLocation::PlacedFootprint(pixels.get(), RenderFormat::B8G8R8A8_UNORM, w, h, 1, w), RenderTextureCopyLocation::Subresource(swapChainTexture));
++                    }
++#endif
+                     commandList->barriers(RenderBarrierStage::NONE, RenderTextureBarrier(swapChainTexture, RenderTextureLayout::PRESENT));
+                     commandList->end();
+                     const RenderCommandList *commandList = ext.presentGraphicsWorker->commandList.get();
+                     RenderCommandSemaphore *waitSemaphore = acquiredSemaphore.get();
+                     RenderCommandSemaphore *signalSemaphore = drawSemaphores[swapChainIndex].get();
+                     ext.presentGraphicsWorker->commandQueue->executeCommandLists(&commandList, 1, &waitSemaphore, 1, &signalSemaphore, 1, ext.presentGraphicsWorker->commandFence.get());
++                    // Let the swap chain wait on the draw semaphore instead of stalling
++                    // the CPU before submitting the present. The fence still protects
++                    // command list reuse and the framebuffer before the next workload.
++                    if ((presentTimestamp != Timestamp()) && (viOriginalRate > 0) && (targetRate > viOriginalRate)) {
++                        Timer::preciseSleepUntil(presentTimestamp + std::chrono::nanoseconds(1'000'000'000 / targetRate));
++                    }
++                    if (ext.swapChainPresentWaitEnabled) {
++                        ext.swapChain->wait();
++                    }
++                    presentTimestamp = Timer::current();
++                    swapChainValid = ext.swapChain->present(swapChainIndex, &signalSemaphore, 1);
++                    if (swapChainValid) submittedFrames.fetch_add(1, std::memory_order_relaxed);
++                    presentProfiler.logAndRestart();
+                     ext.presentGraphicsWorker->wait();
++#ifdef _WIN32
++                    if (pixels) {
++                        char name[80];
++                        std::snprintf(name, sizeof(name), "build/title-%06u.raw", frame);
++                        if (auto file = std::fopen(name, "wb")) {
++                            std::fwrite(pixels->map(), 1, w*h*4, file);
++                            pixels->unmap();
++                            std::fclose(file);
++                        }
++                    }
++#endif
+                 }
+             }
+ 
+@@ -389,21 +427,6 @@ namespace RT64 {
+                 notifyPresentId(present);
+             }
+ 
+-            if (presentFrame && swapChainValid) {
+-                // Wait until the approximate time the next present should be at the current intended rate.
+-                if ((presentTimestamp != Timestamp()) && (targetRate > 0) && (targetRate > viOriginalRate)) {
+-                    Timer::preciseSleepUntil(presentTimestamp + std::chrono::nanoseconds(1'000'000'000 / targetRate));
+-                }
+-
+-                if (ext.swapChainPresentWaitEnabled) {
+-                    ext.swapChain->wait();
+-                }
+-
+-                RenderCommandSemaphore *waitSemaphore = drawSemaphores[swapChainIndex].get();
+-                presentTimestamp = Timer::current();
+-                swapChainValid = ext.swapChain->present(swapChainIndex, &waitSemaphore, 1);
+-                presentProfiler.logAndRestart();
+-            }
+         }
+     }
+ 
+@@ -427,8 +450,11 @@ namespace RT64 {
+     }
+     
+     void PresentQueue::threadAdvanceBarrier() {
+-        std::scoped_lock<std::mutex> cursorLock(cursorMutex);
+-        barrierCursor = (barrierCursor + 1) % presents.size();
++        {
++            std::scoped_lock<std::mutex> cursorLock(cursorMutex);
++            barrierCursor = (barrierCursor + 1) % presents.size();
++        }
++        cursorCondition.notify_all();
+     }
+ 
+     void PresentQueue::threadLoop() {
+@@ -457,7 +483,11 @@ namespace RT64 {
+                 if (presentThreadRunning) {
+                     processCursor = threadCursor;
+                     threadCursor = (threadCursor + 1) % presents.size();
+-                    skipPresent = (writeCursor != threadCursor);
++                    // A single pending frame is normal with a swap chain waiting for VSync.
++                    // Only discard older frames if the queue is falling further behind.
++                    const int queueSize = int(presents.size());
++                    const int pending = (writeCursor - threadCursor + queueSize) % queueSize;
++                    skipPresent = pending > 1;
+                 }
+             }
+ 
+diff --git a/src/hle/rt64_present_queue.h b/src/hle/rt64_present_queue.h
+index d4b64c452cf649c6c0e2b85c47e8d2caac6db493..2087a4bb6b777d8162e528ebd6908100b71bd3f0 100644
+--- a/src/hle/rt64_present_queue.h
++++ b/src/hle/rt64_present_queue.h
+@@ -55,6 +55,7 @@ namespace RT64 {
+         std::unique_ptr<VIRenderer> viRenderer;
+         std::unique_ptr<Inspector> inspector;
+         ProfilingTimer presentProfiler = ProfilingTimer(120);
++        std::atomic<uint64_t> submittedFrames{0};
+         Timestamp presentTimestamp;
+         VIHistory viHistory;
+ 
+@@ -73,4 +74,4 @@ namespace RT64 {
+         void threadAdvanceBarrier();
+         void threadLoop();
+     };
+-};
+\ No newline at end of file
++};
+diff --git a/src/hle/rt64_rdp.cpp b/src/hle/rt64_rdp.cpp
+index 9a33a2db5063a70e57b2056fa9502a100dfe0b9d..6fc746b1ee5c275af1d65bbf3920e5cc31d0babc 100644
+--- a/src/hle/rt64_rdp.cpp
++++ b/src/hle/rt64_rdp.cpp
+@@ -365,7 +365,7 @@ namespace RT64 {
+         state->updateDrawStatusAttribute(DrawAttribute::Texture);
+     }
+     
+-    template<bool RGBA32 = false, bool TLUT = false>
++    template<bool RGBA32 = false, bool TLUT = false, bool YUV16 = false>
+     __forceinline void loadWord(uint8_t *TMEM, uint32_t tmemAddress, uint32_t tmemXorMask, const uint8_t *RDRAM, uint32_t textureAddress) {
+         // Only sample the first two bytes in TLUT mode.
+         uint32_t offsetMask;
+@@ -388,6 +388,19 @@ namespace RT64 {
+             TMEM[((tmemAddress + 2) ^ tmemXorMask) | UpperTMEM] = RDRAM[(textureAddress + (6 & offsetMask)) ^ 3];
+             TMEM[((tmemAddress + 3) ^ tmemXorMask) | UpperTMEM] = RDRAM[(textureAddress + (7 & offsetMask)) ^ 3];
+         }
++        else if constexpr (YUV16) {
++            // N64 16-bit YUV stores [U0, Y0, V0, Y1, U2, Y2, V2, Y3].
++            // Hardware splits chroma [U0, V0, U2, V2] into lower TMEM and luma [Y0, Y1, Y2, Y3] into upper TMEM.
++            const uint32_t UpperTMEM = (RDP_TMEM_BYTES >> 1);
++            TMEM[(tmemAddress + 0) ^ tmemXorMask] = RDRAM[(textureAddress + (0 & offsetMask)) ^ 3];
++            TMEM[(tmemAddress + 1) ^ tmemXorMask] = RDRAM[(textureAddress + (2 & offsetMask)) ^ 3];
++            TMEM[(tmemAddress + 2) ^ tmemXorMask] = RDRAM[(textureAddress + (4 & offsetMask)) ^ 3];
++            TMEM[(tmemAddress + 3) ^ tmemXorMask] = RDRAM[(textureAddress + (6 & offsetMask)) ^ 3];
++            TMEM[((tmemAddress + 0) ^ tmemXorMask) | UpperTMEM] = RDRAM[(textureAddress + (1 & offsetMask)) ^ 3];
++            TMEM[((tmemAddress + 1) ^ tmemXorMask) | UpperTMEM] = RDRAM[(textureAddress + (3 & offsetMask)) ^ 3];
++            TMEM[((tmemAddress + 2) ^ tmemXorMask) | UpperTMEM] = RDRAM[(textureAddress + (5 & offsetMask)) ^ 3];
++            TMEM[((tmemAddress + 3) ^ tmemXorMask) | UpperTMEM] = RDRAM[(textureAddress + (7 & offsetMask)) ^ 3];
++        }
+         else {
+             // Copy the entire word.
+             for (uint32_t i = 0; i < 8; i++) {
+@@ -396,7 +409,7 @@ namespace RT64 {
+         }
+     }
+ 
+-    template<bool RGBA32 = false, bool BLOCK = false, bool TLUT = false>
++    template<bool RGBA32 = false, bool BLOCK = false, bool TLUT = false, bool YUV16 = false>
+     __forceinline void loadToTMEMCommon(uint8_t *TMEM, const uint8_t *RDRAM, uint32_t textureStart, uint32_t textureStride, uint32_t tmemStart,
+         uint32_t tmemStride, uint32_t wordsPerRow, uint32_t rowCount, uint32_t dxtIncrement = 0)
+     {
+@@ -404,7 +417,7 @@ namespace RT64 {
+         
+         const uint32_t DXTSwap = 0x800;
+         uint32_t textureAddress, tmemAddress, wordCount, tmemMask, tmemAdvance;
+-        if constexpr (RGBA32) {
++        if constexpr (RGBA32 || YUV16) {
+             tmemMask = RDP_TMEM_MASK16;
+             tmemAdvance = 0x4;
+         }
+@@ -461,7 +474,7 @@ namespace RT64 {
+             tmemAddress = tmemAddressRow;
+             wordCount = wordsPerRow;
+             while (wordCount > 0) {
+-                loadWord<RGBA32, TLUT>(TMEM, tmemAddress, tmemXorMask, RDRAM, textureAddress);
++                loadWord<RGBA32, TLUT, YUV16>(TMEM, tmemAddress, tmemXorMask, RDRAM, textureAddress);
+                 loadWordStep();
+                 wordCount--;
+             }
+@@ -482,20 +495,22 @@ namespace RT64 {
+         const uint32_t tmemStride = loadTile.line << 3;
+         const uint32_t textureEnd = textureStart + (rowCount - 1) * bytesPerRow + (wordsPerRow << 3);
+         const bool RGBA32 = (loadTile.siz == G_IM_SIZ_32b) && (loadTile.fmt == G_IM_FMT_RGBA);
++        const bool YUV16 = (loadTile.siz == G_IM_SIZ_16b) && (loadTile.fmt == G_IM_FMT_YUV);
++        const bool splitTMEM = RGBA32 || YUV16;
+         if (deferred) {
+             checkImageOverlap(textureStart, textureEnd);
+ 
+             // Discard any FB regions currently loaded into TMEM within the specified range
+-            const uint32_t wordShift = RGBA32 ? 2 : 3;
+-            const uint32_t tmemMask = RGBA32 ? RDP_TMEM_MASK128 : RDP_TMEM_MASK64;
++            const uint32_t wordShift = splitTMEM ? 2 : 3;
++            const uint32_t tmemMask = splitTMEM ? RDP_TMEM_MASK128 : RDP_TMEM_MASK64;
+             const uint32_t tmemBytes = (rowCount - 1) * tmemStride + (wordsPerRow << wordShift);
+             const uint32_t tmemEnd = tmemStart + tmemBytes;
+             state->framebufferManager.discardRegionsTMEM(tmemStart >> 3, tmemBytes >> 3, tmemMask);
+ 
+             // Check for any GPU copies that can be made.
+-            const uint32_t lineShift = RGBA32 ? 1 : 0;
++            const uint32_t lineShift = splitTMEM ? 1 : 0;
+             const uint32_t lineWidth = loadTile.line << ((4 + lineShift) - loadTile.siz);
+-            checkFramebufferOverlap(tmemStart >> 3, tmemBytes >> 3, tmemMask, textureStart, textureEnd, lineWidth, rowCount, RGBA32, true);
++            checkFramebufferOverlap(tmemStart >> 3, tmemBytes >> 3, tmemMask, textureStart, textureEnd, lineWidth, rowCount, splitTMEM, true);
+         }
+         else {
+             // Load into TMEM.
+@@ -504,6 +519,9 @@ namespace RT64 {
+             if (RGBA32) {
+                 loadToTMEMCommon<true>(TMEM8, RDRAM, textureStart, bytesPerRow, tmemStart, tmemStride, wordsPerRow, rowCount);
+             }
++            else if (YUV16) {
++                loadToTMEMCommon<false, false, false, true>(TMEM8, RDRAM, textureStart, bytesPerRow, tmemStart, tmemStride, wordsPerRow, rowCount);
++            }
+             else {
+                 loadToTMEMCommon<false>(TMEM8, RDRAM, textureStart, bytesPerRow, tmemStart, tmemStride, wordsPerRow, rowCount);
+             }
+@@ -520,18 +538,20 @@ namespace RT64 {
+         const uint32_t tmemStride = loadTile.line << 3;
+         const uint32_t textureEnd = textureStart + (wordCount << 3);
+         const bool RGBA32 = (loadTile.siz == G_IM_SIZ_32b) && (loadTile.fmt == G_IM_FMT_RGBA);
++        const bool YUV16 = (loadTile.siz == G_IM_SIZ_16b) && (loadTile.fmt == G_IM_FMT_YUV);
++        const bool splitTMEM = RGBA32 || YUV16;
+         if (deferred) {
+             checkImageOverlap(textureStart, textureEnd);
+ 
+             // Discard any FB regions currently loaded into TMEM within the specified range.
+-            const uint32_t wordShift = RGBA32 ? 2 : 3;
+-            const uint32_t tmemMask = RGBA32 ? RDP_TMEM_MASK128 : RDP_TMEM_MASK64;
++            const uint32_t wordShift = splitTMEM ? 2 : 3;
++            const uint32_t tmemMask = splitTMEM ? RDP_TMEM_MASK128 : RDP_TMEM_MASK64;
+             const uint32_t tmemBytes = (wordCount << wordShift);
+             const uint32_t tmemEnd = tmemStart + tmemBytes;
+             state->framebufferManager.discardRegionsTMEM(tmemStart >> 3, tmemBytes >> 3, tmemMask);
+ 
+             // Check for any GPU copies that can be made.
+-            checkFramebufferOverlap(tmemStart >> 3, tmemBytes >> 3, tmemMask, textureStart, textureEnd, 0, 0, RGBA32, true);
++            checkFramebufferOverlap(tmemStart >> 3, tmemBytes >> 3, tmemMask, textureStart, textureEnd, 0, 0, splitTMEM, true);
+         }
+         else {
+             // Load into TMEM.
+@@ -540,6 +560,9 @@ namespace RT64 {
+             if (RGBA32) {
+                 loadToTMEMCommon<true, true>(TMEM8, RDRAM, textureStart, bytesPerRow, tmemStart, tmemStride, wordCount, 1, loadTile.lrt);
+             }
++            else if (YUV16) {
++                loadToTMEMCommon<false, true, false, true>(TMEM8, RDRAM, textureStart, bytesPerRow, tmemStart, tmemStride, wordCount, 1, loadTile.lrt);
++            }
+             else {
+                 loadToTMEMCommon<false, true>(TMEM8, RDRAM, textureStart, bytesPerRow, tmemStart, tmemStride, wordCount, 1, loadTile.lrt);
+             }
+diff --git a/src/hle/rt64_state.cpp b/src/hle/rt64_state.cpp
+index 9ab24f8f8fc3d5f222ec49c26d17271a4039c28e..c64089e89774fa713e3db523a9fd2017d0dc922e 100644
+--- a/src/hle/rt64_state.cpp
++++ b/src/hle/rt64_state.cpp
+@@ -86,6 +86,7 @@ namespace RT64 {
+         rdramCheckPending = true;
+         workloadCounter = 0;
+         lastScreenHash = 0;
++        lastPresentedWorkload = 0;
+         lastScreenFactorCounter = 0;
+         lastWorkloadIndex = 0;
+         addLightsOnFlush = false;
+@@ -278,7 +279,9 @@ namespace RT64 {
+ 
+                     // Determine the line width that guarantees image alignment for this tile.
+                     const bool RGBA32 = (tile.siz == G_IM_SIZ_32b) && (tile.fmt == G_IM_FMT_RGBA);
+-                    const uint32_t lineShift = RGBA32 ? 1 : 0;
++                    const bool YUV16 = (tile.siz == G_IM_SIZ_16b) && (tile.fmt == G_IM_FMT_YUV);
++                    const bool splitTMEM = RGBA32 || YUV16;
++                    const uint32_t lineShift = splitTMEM ? 1 : 0;
+                     dstCallTile.lineWidth = tile.line << ((4 + lineShift) - tile.siz);
+ 
+                     // Estimate sampling width and height based on masks ands tiles, whichever are smaller.
+@@ -342,14 +345,15 @@ namespace RT64 {
+                     // Determine the range of TMEM that this tile can sample from.
+                     const bool usesTLUT = rdp->otherMode.textLUT() > 0;
+                     uint32_t checkTMEMStart = tile.tmem;
+-                    if (RGBA32 || usesTLUT) {
++                    if (splitTMEM || usesTLUT) {
+                         checkTMEMStart = tile.tmem & RDP_TMEM_MASK128;
+                     }
+ 
+                     // Compute the area of TMEM to check. If it loads so many rows to the point it wraps around TMEM, just check
+                     // the entire relevant region of TMEM.
+-                    const uint32_t tmemSize = RGBA32 ? (RDP_TMEM_WORDS >> 1) : RDP_TMEM_WORDS;
+-                    const uint32_t lastRowBytes = dstCallTile.sampleWidth << std::min(tile.siz, uint8_t(G_IM_SIZ_16b)) >> 1;
++                    const uint32_t tmemSize = splitTMEM ? (RDP_TMEM_WORDS >> 1) : RDP_TMEM_WORDS;
++                    const uint8_t effSiz = YUV16 ? uint8_t(G_IM_SIZ_8b) : std::min(tile.siz, uint8_t(G_IM_SIZ_16b));
++                    const uint32_t lastRowBytes = dstCallTile.sampleWidth << effSiz >> 1;
+                     const uint32_t bytesToHash = (tile.line << 3) * (dstCallTile.sampleHeight - 1) + lastRowBytes;
+                     uint32_t checkTMEMEnd = checkTMEMStart + (bytesToHash >> 3);
+                     if (checkTMEMEnd > tmemSize) {
+@@ -1890,8 +1894,9 @@ namespace RT64 {
+                 lastScreenFactorCounter++;
+             }
+ 
+-            // We ignore processing the updateScreen altogether in early present mode.
+-            if (presentEarly) {
++            // We ignore processing the updateScreen altogether in early present mode,
++            // except when VI state itself changed (e.g. turning display on for a static screen).
++            if (presentEarly && !viDifferent) {
+                 return;
+             }
+         }
+@@ -1950,7 +1955,11 @@ namespace RT64 {
+         }
+         
+         // We only push a new present event to the timeline when it's necessary.
+-        if (fromEarlyPresent || viDifferent || fbChangesMade || screenChangesMade) {
++        // One VI update can cover multiple submissions. The game can also
++        // redraw a visible buffer without changing the VI origin.
++        const bool workloadChanged = viVisible && (workloadCounter != lastPresentedWorkload);
++        if (fromEarlyPresent || viDifferent || fbChangesMade || screenChangesMade || workloadChanged) {
++            lastPresentedWorkload = workloadCounter;
+             // Push a new renderer event to the timeline for presenting this VI.
+             present.screenVI = newVI;
+             advancePresent(present, false);
+@@ -2838,4 +2847,4 @@ namespace RT64 {
+             break;
+         }
+     }
+-};
+\ No newline at end of file
++};
+diff --git a/src/hle/rt64_state.h b/src/hle/rt64_state.h
+index 4f10425d1279e725437a818752fed5c2f1e1ac8d..538aeab03b37d0f9a2a72535004732980b856efd 100644
+--- a/src/hle/rt64_state.h
++++ b/src/hle/rt64_state.h
+@@ -98,6 +98,7 @@ namespace RT64 {
+         uint32_t lastWorkloadIndex;
+         VI lastScreenVI;
+         uint64_t lastScreenHash;
++        uint64_t lastPresentedWorkload = 0;
+         uint32_t lastScreenFactorCounter;
+         VIHistory viHistory;
+         PresetDrawCallLibrary drawCallLibrary;
+@@ -188,4 +189,4 @@ namespace RT64 {
+         void clearExtended();
+         void updateRenderFlagSampleCount();
+     };
+-};
+\ No newline at end of file
++};
+diff --git a/src/hle/rt64_workload_queue.cpp b/src/hle/rt64_workload_queue.cpp
+index 5a331aaa8c80148ec467f3d3a511a5b1344bb922..288934f13b56c4e5859f7ab3dcd25ad4cf7ecbc5 100644
+--- a/src/hle/rt64_workload_queue.cpp
++++ b/src/hle/rt64_workload_queue.cpp
+@@ -51,15 +51,10 @@ namespace RT64 {
+         int nextWriteCursor = (writeCursor + 1) % workloads.size();
+ 
+         // Stall the thread until the barrier is lifted if we're trying to write on a workload being used by the GPU.
+-        bool waitForBarrier;
+-        do {
+-            const std::scoped_lock lock(cursorMutex);
+-            waitForBarrier = (nextWriteCursor == barrierCursor);
+-        } while (waitForBarrier);
+-
+-        // Modify the cursor and notify anything waiting on the queue.
+         {
+-            const std::scoped_lock lock(cursorMutex);
++            std::unique_lock lock(cursorMutex);
++            cursorCondition.wait(lock, [&] { return nextWriteCursor != barrierCursor || !threadsRunning; });
++            if (!threadsRunning) return;
+             writeCursor = nextWriteCursor;
+         }
+ 
+@@ -424,6 +419,12 @@ namespace RT64 {
+                     depthFb = nullptr;
+                     nativeColorWidth = colorImg.width;
+                     nativeColorHeight = fbPair.drawColorRect.bottom(true);
++                    // Partial redraws of the same display must use a stable projection
++                    // center. The last touched row is not the height of the video mode.
++                    if (nativeColorWidth == workload.viFbSize.x && nativeColorHeight < workload.viFbSize.y &&
++                        uint32_t(workload.viFbSize.y) - nativeColorHeight <= 2) {
++                        nativeColorHeight = workload.viFbSize.y;
++                    }
+ 
+                     // When the target is much bigger than the reference height, we reduce the resolution scaling (but clamped to 1.0).
+                     const uint32_t heightThreshold = (workload.viFbSize[1] > 0) ? ((workload.viFbSize[1] * 3) / 2) : 360;
+@@ -865,8 +866,11 @@ namespace RT64 {
+     }
+ 
+     void WorkloadQueue::threadAdvanceBarrier() {
+-        std::scoped_lock<std::mutex> cursorLock(cursorMutex);
+-        barrierCursor = (barrierCursor + 1) % workloads.size();
++        {
++            std::scoped_lock<std::mutex> cursorLock(cursorMutex);
++            barrierCursor = (barrierCursor + 1) % workloads.size();
++        }
++        cursorCondition.notify_all();
+     }
+ 
+     void WorkloadQueue::threadAdvanceWorkloadId(uint64_t newWorkloadId) {
+@@ -973,7 +977,8 @@ namespace RT64 {
+                 float prevFrameWeight = 0.0f;
+                 float curFrameWeight = 1.0f;
+                 float deltaTimeMs = 1.0f / 30.0f;
+-                const bool requiresFrameMatching = (workloadConfig.targetRate > 0) || workloadConfig.raytracingEnabled;
++                const bool displayRateAboveOriginal = (workload.viOriginalRate > 0) && (workloadConfig.targetRate > workload.viOriginalRate);
++                const bool requiresFrameMatching = displayRateAboveOriginal || workloadConfig.raytracingEnabled;
+                 bool generateInterpolatedFrames = false;
+                 bool velocityUploaderUsed = false;
+                 bool tileInterpolationUsed = false;
+@@ -985,7 +990,6 @@ namespace RT64 {
+                     matchingProfiler.end();
+                     matchingProfiler.log();
+ 
+-                    const bool displayRateAboveOriginal = (workload.viOriginalRate > 0) && (workloadConfig.targetRate > workload.viOriginalRate);
+                     generateInterpolatedFrames = !workload.paused && displayRateAboveOriginal && !interpolationTargetKey.isEmpty();
+ 
+                     const bool resetTicks = !generateInterpolatedFrames || (originalRateForTicks != workload.viOriginalRate) || (displayRateForTicks != workloadConfig.targetRate) || !displayRateAboveOriginal;
+@@ -1221,4 +1225,4 @@ namespace RT64 {
+             }
+         }
+     }
+-};
+\ No newline at end of file
++};
+diff --git a/src/render/rt64_descriptor_sets.h b/src/render/rt64_descriptor_sets.h
+index 69a82ac7b97e2a4ddbc6213e17415cb7437ca78e..89c6543d5af7b1bb94135451e5701db0a421f5d9 100644
+--- a/src/render/rt64_descriptor_sets.h
++++ b/src/render/rt64_descriptor_sets.h
+@@ -291,6 +291,26 @@ namespace RT64 {
+     };
+ 
+     struct FramebufferRendererDescriptorTextureSet : RenderDescriptorSetBase {
++#   ifdef __ANDROID__
++        static const int UpperRange = 2;
++
++        uint32_t textureCacheSize = 0;
++        uint32_t gTex0;
++        uint32_t gTex1;
++
++        FramebufferRendererDescriptorTextureSet(RenderDevice *device = nullptr, uint32_t textureCacheSize = 0) {
++            this->textureCacheSize = textureCacheSize;
++
++            builder.begin();
++            gTex0 = builder.addTexture(0);
++            gTex1 = builder.addTexture(1);
++            builder.end(false, 0);
++
++            if (device != nullptr) {
++                create(device);
++            }
++        }
++#   else
+         static const int UpperRange = 8192;
+ 
+         uint32_t textureCacheSize = 0;
+@@ -305,11 +325,32 @@ namespace RT64 {
+             gTMEM = gTextures;
+             builder.end(true, textureCacheSize);
+ 
++            if (device != nullptr) {
++                create(device);
++            }
++        }
++#   endif
++    };
++
++#ifdef __ANDROID__
++    struct FramebufferRendererDescriptorTmemSet : RenderDescriptorSetBase {
++        static const int UpperRange = 2;
++
++        uint32_t gTmem0;
++        uint32_t gTmem1;
++
++        FramebufferRendererDescriptorTmemSet(RenderDevice *device = nullptr) {
++            builder.begin();
++            gTmem0 = builder.addTexture(0);
++            gTmem1 = builder.addTexture(1);
++            builder.end(false, 0);
++
+             if (device != nullptr) {
+                 create(device);
+             }
+         }
+     };
++#endif
+ 
+     struct FramebufferRendererDescriptorFramebufferSet : RenderDescriptorSetBase {
+         uint32_t FbParams;
+diff --git a/src/render/rt64_framebuffer_renderer.cpp b/src/render/rt64_framebuffer_renderer.cpp
+index 133c039c8f0f2dd3ff0fcc803e8a16c148dd29af..bf27ea93b99feb34994b63b602bd6338c35c74e6 100644
+--- a/src/render/rt64_framebuffer_renderer.cpp
++++ b/src/render/rt64_framebuffer_renderer.cpp
+@@ -11,6 +11,7 @@
+ #include "hle/rt64_color_converter.h"
+ #include "gbi/rt64_f3d.h"
+ #include "shared/rt64_framebuffer_params.h"
++#include "shared/rt64_blender.h"
+ #include "shared/rt64_raster_params.h"
+ 
+ #include "rt64_descriptor_sets.h"
+@@ -175,6 +176,9 @@ namespace RT64 {
+         frameParams.viewUbershaders = ubershadersVisible;
+         frameParams.ditherNoiseStrength = ditherNoiseStrength;
+         framebufferCount = 0;
++#   ifdef __ANDROID__
++        lastWorkload = nullptr;
++#   endif
+ 
+         // Create dummy color target if it hasn't been created yet.
+         if (dummyColorTarget == nullptr) {
+@@ -184,6 +188,13 @@ namespace RT64 {
+             dummyColorTargetView = dummyColorTarget->createTextureView(RenderTextureViewDesc::Texture2D(dummyColorDesc.format));
+             dummyColorTargetTransitioned = false;
+         }
++#   ifdef __ANDROID__
++        if (dummyTmemTexture == nullptr) {
++            dummyTmemTexture = worker->device->createTexture(RenderTextureDesc::Texture1D(4, 1, RenderFormat::R8_UINT));
++            dummyTmemTexture->setName("Framebuffer Renderer TMEM Dummy");
++            dummyTmemTextureTransitioned = false;
++        }
++#   endif
+ 
+         // Create dummy depth target if it hasn't been created yet.
+         if (dummyDepthTarget == nullptr) {
+@@ -310,6 +321,30 @@ namespace RT64 {
+         assert(worker != nullptr);
+         assert(drawBuffers != nullptr);
+         
++#   ifdef __ANDROID__
++        if (descTextureSet == nullptr) {
++            descTextureSet = std::make_unique<FramebufferRendererDescriptorTextureSet>(worker->device, 2);
++            descTextureSet->setTexture(descTextureSet->gTex0, dummyColorTarget.get(), RenderTextureLayout::SHADER_READ, dummyColorTargetView.get());
++            descTextureSet->setTexture(descTextureSet->gTex1, dummyColorTarget.get(), RenderTextureLayout::SHADER_READ, dummyColorTargetView.get());
++        }
++        if (descTmemSet == nullptr) {
++            descTmemSet = std::make_unique<FramebufferRendererDescriptorTmemSet>(worker->device);
++            descTmemSet->setTexture(descTmemSet->gTmem0, dummyTmemTexture.get(), RenderTextureLayout::SHADER_READ);
++            descTmemSet->setTexture(descTmemSet->gTmem1, dummyTmemTexture.get(), RenderTextureLayout::SHADER_READ);
++        }
++        if (perDrawTexSets.empty()) {
++            auto s = std::make_unique<FramebufferRendererDescriptorTextureSet>(worker->device, 2);
++            s->setTexture(s->gTex0, dummyColorTarget.get(), RenderTextureLayout::SHADER_READ, dummyColorTargetView.get());
++            s->setTexture(s->gTex1, dummyColorTarget.get(), RenderTextureLayout::SHADER_READ, dummyColorTargetView.get());
++            perDrawTexSets.push_back(std::move(s));
++        }
++        if (perDrawTmemSets.empty()) {
++            auto s = std::make_unique<FramebufferRendererDescriptorTmemSet>(worker->device);
++            s->setTexture(s->gTmem0, dummyTmemTexture.get(), RenderTextureLayout::SHADER_READ);
++            s->setTexture(s->gTmem1, dummyTmemTexture.get(), RenderTextureLayout::SHADER_READ);
++            perDrawTmemSets.push_back(std::move(s));
++        }
++#   else
+         const bool createSet = (descTextureSet == nullptr) || (descTextureSet->textureCacheSize < (textureCacheSize + 1));
+         if (createSet) {
+             descTextureSet = std::make_unique<FramebufferRendererDescriptorTextureSet>(worker->device, ((textureCacheSize + 1) * 3) / 2);
+@@ -320,6 +355,7 @@ namespace RT64 {
+             descriptorTextureGlobalVersion = 0;
+             descriptorTextureReplacementMapEnabled = textureCacheReplacementMapEnabled;
+         }
++#   endif
+ 
+ #   if RT_ENABLED
+         if (raytracingEnabled) {
+@@ -378,6 +414,121 @@ namespace RT64 {
+         descCommonSet->setBuffer(descCommonSet->GPUTiles, drawBuffers->gpuTilesBuffer.get(), RenderBufferStructuredView(sizeof(interop::GPUTile)));
+         descCommonSet->setBuffer(descCommonSet->DynamicRenderParams, drawBuffers->renderParamsBuffer.get(), RenderBufferStructuredView(sizeof(interop::RenderParams)));
+ 
++#   ifdef __ANDROID__
++        // Build deduplicated per-draw (gTex0, gTex1) and (gTmem0, gTmem1) descriptor sets (pure Vulkan 1.0, zero arrays).
++        const size_t drawCount = instanceDrawCallVector.size();
++        drawTexSetIndices.assign(drawCount, 0);
++        drawTmemSetIndices.assign(drawCount, 0);
++
++        if (lastWorkload != nullptr) {
++            const auto &gpuTiles = lastWorkload->drawData.gpuTiles;
++            thread_local std::unordered_map<uint32_t, const DynamicTextureView *> dynViewMap;
++            dynViewMap.clear();
++            for (const DynamicTextureView &dv : dynamicTextureViewVector) {
++                dynViewMap[dv.dstIndex] = &dv;
++            }
++
++            auto resolveTex2D = [&](uint32_t idx, const RenderTexture *&outTex, const RenderTextureView *&outView) {
++                outTex = dummyColorTarget.get();
++                outView = dummyColorTargetView.get();
++                if (idx == UINT32_MAX) return;
++                auto dynIt = dynViewMap.find(idx);
++                if (dynIt != dynViewMap.end() && dynIt->second->texture != nullptr) {
++                    outTex = dynIt->second->texture;
++                    outView = dynIt->second->textureView;
++                    return;
++                }
++                if (idx < textureCacheTextures.size() && textureCacheTextures[idx] != nullptr) {
++                    if (textureCacheReplacementMapEnabled && idx < textureCacheTextureReplacements.size() && textureCacheTextureReplacements[idx] != nullptr && textureCacheTextureReplacements[idx]->texture != nullptr) {
++                        outTex = textureCacheTextureReplacements[idx]->texture.get();
++                        outView = nullptr;
++                        return;
++                    }
++                    if (textureCacheTextures[idx]->texture != nullptr) {
++                        outTex = textureCacheTextures[idx]->texture.get();
++                        outView = nullptr;
++                        return;
++                    }
++                }
++            };
++
++            auto resolveTmem1D = [&](uint32_t idx) -> const RenderTexture * {
++                if (idx < textureCacheTextures.size() && textureCacheTextures[idx] != nullptr && textureCacheTextures[idx]->tmem != nullptr) {
++                    return textureCacheTextures[idx]->tmem.get();
++                }
++                return dummyTmemTexture.get();
++            };
++
++            // Persistent cache: only call vkUpdateDescriptorSets when a new (t0,v0,t1,v1) combo appears
++            // or when texture cache version changed and pool grows past 1024 sets.
++            if (cachedTexSetGlobalVersion != textureCacheGlobalVersion) {
++                cachedTexSetMap.clear();
++                cachedTmemSetMap.clear();
++                cachedTexSetGlobalVersion = textureCacheGlobalVersion;
++            }
++
++            for (size_t i = 0; i < drawCount && i < renderIndicesVector.size(); i++) {
++                const auto &dc = instanceDrawCallVector[i];
++                if (dc.type != InstanceDrawCall::Type::IndexedTriangles &&
++                    dc.type != InstanceDrawCall::Type::RawTriangles &&
++                    dc.type != InstanceDrawCall::Type::RegularRect) {
++                    continue;
++                }
++
++                const uint32_t rdpTileIdx = renderIndicesVector[i].rdpTileIndex;
++                const uint32_t rdpTileCnt = renderIndicesVector[i].rdpTileCount;
++                if (rdpTileCnt == 0 || rdpTileIdx >= gpuTiles.size()) {
++                    continue;
++                }
++
++                const auto &tile0 = gpuTiles[rdpTileIdx];
++                const uint32_t idx0 = tile0.textureIndex;
++                const bool hasTile1 = (rdpTileCnt >= 2) && ((rdpTileIdx + 1) < gpuTiles.size());
++                const uint32_t idx1 = hasTile1 ? gpuTiles[rdpTileIdx + 1].textureIndex : idx0;
++
++                const RenderTexture *t0 = nullptr; const RenderTextureView *v0 = nullptr;
++                const RenderTexture *t1 = nullptr; const RenderTextureView *v1 = nullptr;
++                resolveTex2D(idx0, t0, v0);
++                resolveTex2D(idx1, t1, v1);
++
++                const PerDrawTexKey texKey{ t0, v0, t1, v1 };
++                auto it = cachedTexSetMap.find(texKey);
++                if (it != cachedTexSetMap.end()) {
++                    drawTexSetIndices[i] = it->second;
++                } else {
++                    const uint32_t setIdx = static_cast<uint32_t>(cachedTexSetMap.size()) + 1; // Slot 0 = (dummy, dummy)
++                    if (setIdx >= perDrawTexSets.size()) {
++                        perDrawTexSets.push_back(std::make_unique<FramebufferRendererDescriptorTextureSet>(worker->device, 2));
++                    }
++                    perDrawTexSets[setIdx]->setTexture(perDrawTexSets[setIdx]->gTex0, t0, RenderTextureLayout::SHADER_READ, v0);
++                    perDrawTexSets[setIdx]->setTexture(perDrawTexSets[setIdx]->gTex1, t1, RenderTextureLayout::SHADER_READ, v1);
++                    cachedTexSetMap[texKey] = setIdx;
++                    drawTexSetIndices[i] = setIdx;
++                }
++
++                const bool raw0 = tile0.flags.rawTMEM;
++                const bool raw1 = hasTile1 && gpuTiles[rdpTileIdx + 1].flags.rawTMEM;
++                if (raw0 || raw1) {
++                    const RenderTexture *tm0 = raw0 ? resolveTmem1D(idx0) : dummyTmemTexture.get();
++                    const RenderTexture *tm1 = raw1 ? resolveTmem1D(idx1) : dummyTmemTexture.get();
++                    const PerDrawTexKey tmKey{ tm0, nullptr, tm1, nullptr };
++                    auto tit = cachedTmemSetMap.find(tmKey);
++                    if (tit != cachedTmemSetMap.end()) {
++                        drawTmemSetIndices[i] = tit->second;
++                    } else {
++                        const uint32_t setIdx = static_cast<uint32_t>(cachedTmemSetMap.size()) + 1;
++                        if (setIdx >= perDrawTmemSets.size()) {
++                            perDrawTmemSets.push_back(std::make_unique<FramebufferRendererDescriptorTmemSet>(worker->device));
++                        }
++                        perDrawTmemSets[setIdx]->setTexture(perDrawTmemSets[setIdx]->gTmem0, tm0, RenderTextureLayout::SHADER_READ);
++                        perDrawTmemSets[setIdx]->setTexture(perDrawTmemSets[setIdx]->gTmem1, tm1, RenderTextureLayout::SHADER_READ);
++                        cachedTmemSetMap[tmKey] = setIdx;
++                        drawTmemSetIndices[i] = setIdx;
++                    }
++                }
++            }
++        }
++#   else
+         // Make sure the versions vector matches the texture cache size.
+         descriptorTextureVersions.resize(textureCacheSize, 0);
+ 
+@@ -412,6 +563,7 @@ namespace RT64 {
+             descTextureSet->setTexture(dynamicView.dstIndex, dynamicView.texture, RenderTextureLayout::SHADER_READ, dynamicView.textureView);
+             descriptorTextureVersions[dynamicView.dstIndex] = 0;
+         }
++#   endif
+     }
+ 
+     void FramebufferRenderer::updateRSPSmoothNormalSet(RenderWorker *worker, const DrawBuffers *drawBuffers, const OutputBuffers *outputBuffers) {
+@@ -473,6 +625,10 @@ namespace RT64 {
+         interop::RasterParams rasterParams;
+         RenderDescriptorSet *descRealFbSet = framebuffer.descRealFbSet->get();
+         RenderDescriptorSet *descDummyFbSet = framebuffer.descDummyFbSet->get();
++#   ifdef __ANDROID__
++        uint32_t previousTexSetIdx = UINT32_MAX;
++        uint32_t previousTmemSetIdx = UINT32_MAX;
++#   endif
+ 
+         auto switchToGraphicsPipeline = [&]() {
+             previousCallType = InstanceDrawCall::Type::Unknown;
+@@ -481,8 +637,15 @@ namespace RT64 {
+             previousScissor = RenderRect();
+             worker->commandList->setGraphicsPipelineLayout(rendererPipelineLayout);
+             worker->commandList->setGraphicsDescriptorSet(descCommonSet->get(), 0);
++#       ifdef __ANDROID__
++            worker->commandList->setGraphicsDescriptorSet(perDrawTexSets[0]->get(), 1);
++            worker->commandList->setGraphicsDescriptorSet(perDrawTmemSets[0]->get(), 2);
++            previousTexSetIdx = 0;
++            previousTmemSetIdx = 0;
++#       else
+             worker->commandList->setGraphicsDescriptorSet(descTextureSet->get(), 1);
+             worker->commandList->setGraphicsDescriptorSet(descTextureSet->get(), 2);
++#       endif
+             worker->commandList->setGraphicsDescriptorSet(depthState ? descRealFbSet : descDummyFbSet, 3);
+             worker->commandList->setViewports(framebuffer.viewport);
+         };
+@@ -570,6 +733,21 @@ namespace RT64 {
+                     worker->commandList->setPipeline(triangles.pipeline);
+                     previousPipeline = triangles.pipeline;
+                 }
++
++#           ifdef __ANDROID__
++                if (i < drawTexSetIndices.size()) {
++                    const uint32_t texSetIdx = drawTexSetIndices[i];
++                    if (texSetIdx != previousTexSetIdx && texSetIdx < perDrawTexSets.size()) {
++                        worker->commandList->setGraphicsDescriptorSet(perDrawTexSets[texSetIdx]->get(), 1);
++                        previousTexSetIdx = texSetIdx;
++                    }
++                    const uint32_t tmemSetIdx = drawTmemSetIndices[i];
++                    if (tmemSetIdx != previousTmemSetIdx && tmemSetIdx < perDrawTmemSets.size()) {
++                        worker->commandList->setGraphicsDescriptorSet(perDrawTmemSets[tmemSetIdx]->get(), 2);
++                        previousTmemSetIdx = tmemSetIdx;
++                    }
++                }
++#           endif
+                 
+                 rasterParams.renderIndex = i;
+                 rasterParams.screenScale = triangles.screenScale;
+@@ -1176,6 +1354,12 @@ namespace RT64 {
+             worker->commandList->barriers(RenderBarrierStage::GRAPHICS_AND_COMPUTE, RenderTextureBarrier(dummyColorTarget.get(), RenderTextureLayout::SHADER_READ));
+             dummyColorTargetTransitioned = true;
+         }
++#   ifdef __ANDROID__
++        if (dummyTmemTexture != nullptr && !dummyTmemTextureTransitioned) {
++            worker->commandList->barriers(RenderBarrierStage::GRAPHICS_AND_COMPUTE, RenderTextureBarrier(dummyTmemTexture.get(), RenderTextureLayout::SHADER_READ));
++            dummyTmemTextureTransitioned = true;
++        }
++#   endif
+ 
+         if (!dummyDepthTargetTransitioned) {
+             worker->commandList->barriers(RenderBarrierStage::GRAPHICS_AND_COMPUTE, RenderTextureBarrier(dummyDepthTarget.get(), RenderTextureLayout::DEPTH_READ));
+@@ -1356,6 +1540,9 @@ namespace RT64 {
+         postBlendDitherNoiseSubNegativePipeline = rasterShaderUber->postBlendDitherNoiseSubNegativePipeline.get();
+ 
+         // Make a new render target draw call.
++#   ifdef __ANDROID__
++        lastWorkload = p.curWorkload;
++#   endif
+         RenderTargetDrawCall &targetDrawCall = framebuffer.renderTargetDrawCall;
+         const DrawData &drawData = p.curWorkload->drawData;
+         const DrawBuffers &drawBuffers = p.curWorkload->drawBuffers;
+@@ -1434,7 +1621,8 @@ namespace RT64 {
+         const float SimilarityPercentage = 0.1f; // TODO: Make more strict once VI ratios are in.
+         const float scissorRatio = static_cast<float>(fbPair.scissorRect.width(false, true)) / static_cast<float>(fbPair.scissorRect.height(false, true));
+         const bool adjustRatio = (abs((scissorRatio / p.aspectRatioSource) - 1.0f) < SimilarityPercentage);
+-        const float aspectRatioScale = adjustRatio ? (p.aspectRatioTarget / p.aspectRatioSource) : 1.0f;
++        const float aspectRatioScale = adjustRatio ? float(p.resolutionScale.x / p.resolutionScale.y) : 1.0f;
++        const float cameraOffset = (aspectRatioScale - 1.0f) * 0.3f;
+         InstanceDrawCall instanceDrawCall;
+         interop::RenderIndices renderIndices;
+         uint32_t globalCallIndex = 0;
+@@ -1493,6 +1681,13 @@ namespace RT64 {
+                 bool useWideViewport = (viewportOrigin == G_EX_ORIGIN_NONE) && coversWholeWidth && horizontalRatio;
+                 if (useWideViewport) {
+                     projInvRatioScale = 1.0f;
++                    // Preserve the game's horizontal culling bounds. The original camera
++                    // doesn't submit terrain beyond them, so widen by trimming the vertical FOV.
++                    if (proj.type == Projection::Type::Perspective && aspectRatioScale > 1.0f) {
++                        triangles.screenScale.x = aspectRatioScale;
++                        triangles.screenScale.y = aspectRatioScale;
++                        triangles.screenOffset.y += cameraOffset;
++                    }
+                 }
+                 else {
+                     triangles.screenScale.x = originalWidth / wideWidth;
+@@ -1625,6 +1820,9 @@ namespace RT64 {
+ 
+                         float invRatioScale = 1.0f / aspectRatioScale;
+                         float horizontalMisalignment = 0.0f;
++                        const auto mode = call.callDesc.otherMode;
++                        const bool worldEffect = aspectRatioScale > 1.0f &&
++                            (mode.zCmp() || mode.zUpd() || interop::Blender::usesAdditiveBlend(mode));
+                         switch (proj.type) {
+                         case Projection::Type::Perspective:
+                         case Projection::Type::Orthographic: {
+@@ -1656,6 +1854,15 @@ namespace RT64 {
+                             triangles.screenScale = { viewportRect.width / framebuffer.viewport.width, viewportRect.height / framebuffer.viewport.height };
+                             triangles.screenOffset.x = halfPixelOffset.x + ((viewportRect.x + viewportRect.width / 2.0f) - halfViewportSize.x) / halfViewportSize.x;
+                             triangles.screenOffset.y = halfPixelOffset.y + (halfViewportSize.y - (viewportRect.y + viewportRect.height / 2.0f)) / halfViewportSize.y;
++                            // Projected particles use the same coordinates as the camera.
++                            // HUD rectangles keep their native size and relative position.
++                            if (worldEffect && !coversScissorWidth && !tileCopiesUsed) {
++                                triangles.screenScale.x *= aspectRatioScale;
++                                triangles.screenScale.y *= aspectRatioScale;
++                                triangles.screenOffset.x = halfPixelOffset.x + (triangles.screenOffset.x - halfPixelOffset.x) * aspectRatioScale;
++                                triangles.screenOffset.y = halfPixelOffset.y + (triangles.screenOffset.y - halfPixelOffset.y) * aspectRatioScale + cameraOffset;
++                                invRatioScale = 1.0f;
++                            }
+ 
+                             if (p.postBlendNoise) {
+                                 // Indicate if post blend dither noise should be applied.
+@@ -1669,6 +1876,14 @@ namespace RT64 {
+                         case Projection::Type::Triangle: {
+                             instanceDrawCall.type = InstanceDrawCall::Type::RawTriangles;
+                             triangles.indexStart = call.meshDesc.rawVertexStart;
++                            if (worldEffect) {
++                                triangles.screenScale.y = aspectRatioScale;
++                                triangles.screenOffset.y += cameraOffset;
++                                invRatioScale = 1.0f;
++                            }
++                            else if (aspectRatioScale > 1.0f) {
++                                triangles.screenScale.x = 1.0f / aspectRatioScale;
++                            }
+                             break;
+                         }
+                         case Projection::Type::None:
+@@ -1929,4 +2144,4 @@ namespace RT64 {
+         unsigned int im3dVertexCount;
+     };
+ };
+-*/
+\ No newline at end of file
++*/
+diff --git a/src/render/rt64_framebuffer_renderer.h b/src/render/rt64_framebuffer_renderer.h
+index 3add9c320070c2b200cdf0681c72b67d19404b52..7dad325f39070135736a63eaa2d4934095f597b8 100644
+--- a/src/render/rt64_framebuffer_renderer.h
++++ b/src/render/rt64_framebuffer_renderer.h
+@@ -89,6 +89,37 @@ namespace RT64 {
+         RenderPipeline *postBlendDitherNoiseSubNegativePipeline = nullptr;
+         std::unique_ptr<FramebufferRendererDescriptorCommonSet> descCommonSet;
+         std::unique_ptr<FramebufferRendererDescriptorTextureSet> descTextureSet;
++#   ifdef __ANDROID__
++        struct PerDrawTexKey {
++            const RenderTexture *t0 = nullptr;
++            const RenderTextureView *v0 = nullptr;
++            const RenderTexture *t1 = nullptr;
++            const RenderTextureView *v1 = nullptr;
++            bool operator==(const PerDrawTexKey &o) const {
++                return t0 == o.t0 && v0 == o.v0 && t1 == o.t1 && v1 == o.v1;
++            }
++        };
++        struct PerDrawTexKeyHash {
++            size_t operator()(const PerDrawTexKey &k) const {
++                size_t h = reinterpret_cast<uintptr_t>(k.t0) * 11400714819323198485ull;
++                h ^= reinterpret_cast<uintptr_t>(k.v0) * 14029467366897019727ull + 0x9e3779b9 + (h << 6) + (h >> 2);
++                h ^= reinterpret_cast<uintptr_t>(k.t1) * 1609587929392839161ull + 0x9e3779b9 + (h << 6) + (h >> 2);
++                h ^= reinterpret_cast<uintptr_t>(k.v1) * 9650029242287828579ull + 0x9e3779b9 + (h << 6) + (h >> 2);
++                return h;
++            }
++        };
++        std::unique_ptr<FramebufferRendererDescriptorTmemSet> descTmemSet;
++        std::unique_ptr<RenderTexture> dummyTmemTexture;
++        bool dummyTmemTextureTransitioned = false;
++        const Workload *lastWorkload = nullptr;
++        std::vector<std::unique_ptr<FramebufferRendererDescriptorTextureSet>> perDrawTexSets;
++        std::vector<std::unique_ptr<FramebufferRendererDescriptorTmemSet>> perDrawTmemSets;
++        std::unordered_map<PerDrawTexKey, uint32_t, PerDrawTexKeyHash> cachedTexSetMap;
++        std::unordered_map<PerDrawTexKey, uint32_t, PerDrawTexKeyHash> cachedTmemSetMap;
++        uint32_t cachedTexSetGlobalVersion = 0;
++        std::vector<uint32_t> drawTexSetIndices;
++        std::vector<uint32_t> drawTmemSetIndices;
++#   endif
+         std::unique_ptr<RenderTexture> dummyColorTarget;
+         std::unique_ptr<RenderTexture> dummyDepthTarget;
+         std::unique_ptr<RenderTextureView> dummyColorTargetView;
+diff --git a/src/render/rt64_raster_shader.cpp b/src/render/rt64_raster_shader.cpp
+index 721a01ef8bcc77a02cbb15f1f55e0b6d074621a1..c40a74f304e2b6755cf1af28ce86769dc3beea2f 100644
+--- a/src/render/rt64_raster_shader.cpp
++++ b/src/render/rt64_raster_shader.cpp
+@@ -226,6 +226,7 @@ namespace RT64 {
+         creation.vertexShader = vertexShader.get();
+         creation.pixelShader = pixelShader.get();
+         creation.alphaBlend = !copyMode && interop::Blender::usesAlphaBlend(desc.otherMode);
++        creation.additiveBlend = !copyMode && interop::Blender::usesAdditiveBlend(desc.otherMode);
+         creation.culling = !copyMode && desc.flags.culling;
+         creation.zCmp = !copyMode && desc.otherMode.zCmp() && (desc.otherMode.zMode() != ZMODE_DEC);
+         creation.zUpd = !copyMode && desc.otherMode.zUpd();
+@@ -334,7 +335,7 @@ namespace RT64 {
+         if (c.alphaBlend) {
+             targetBlend.blendEnabled = true;
+             targetBlend.srcBlend = RenderBlend::SRC1_ALPHA;
+-            targetBlend.dstBlend = RenderBlend::INV_SRC1_ALPHA;
++            targetBlend.dstBlend = c.additiveBlend ? RenderBlend::ONE : RenderBlend::INV_SRC1_ALPHA;
+             targetBlend.blendOp = RenderBlendOperation::ADD;
+         }
+ 
+@@ -446,13 +447,20 @@ namespace RT64 {
+ 
+         FramebufferRendererDescriptorCommonSet descriptorCommonSet(shaderLibrary->samplerLibrary, device->getCapabilities().raytracing);
+         FramebufferRendererDescriptorTextureSet descriptorTextureSet;
++#   ifdef __ANDROID__
++        FramebufferRendererDescriptorTmemSet descriptorTmemSet;
++#   endif
+         FramebufferRendererDescriptorFramebufferSet descriptorFramebufferSet;
+         RenderPipelineLayoutBuilder layoutBuilder;
+         layoutBuilder.begin(false, true);
+         layoutBuilder.addPushConstant(0, 0, sizeof(interop::RasterParams), RenderShaderStageFlag::VERTEX | RenderShaderStageFlag::PIXEL);
+         layoutBuilder.addDescriptorSet(descriptorCommonSet);
+         layoutBuilder.addDescriptorSet(descriptorTextureSet);
++#   ifdef __ANDROID__
++        layoutBuilder.addDescriptorSet(descriptorTmemSet);
++#   else
+         layoutBuilder.addDescriptorSet(descriptorTextureSet);
++#   endif
+         layoutBuilder.addDescriptorSet(descriptorFramebufferSet);
+         layoutBuilder.end();
+         pipelineLayout = layoutBuilder.create(device);
+diff --git a/src/render/rt64_raster_shader.h b/src/render/rt64_raster_shader.h
+index 3b991ff5f567816e7809bbc7f5371f31b8be924f..9bba547b074f682948af31d258feddab7ccdf78f 100644
+--- a/src/render/rt64_raster_shader.h
++++ b/src/render/rt64_raster_shader.h
+@@ -45,6 +45,7 @@ namespace RT64 {
+         const RenderShader *vertexShader;
+         const RenderShader *pixelShader;
+         bool alphaBlend;
++        bool additiveBlend = false;
+         bool culling;
+         bool NoN;
+         bool zCmp;
+diff --git a/src/render/rt64_shader_library.cpp b/src/render/rt64_shader_library.cpp
+index d1c5273e777de72b3082a3c5ddd02f59a66987b5..c17a1f239e17f8671d986aa8d02b7df5c083336a 100644
+--- a/src/render/rt64_shader_library.cpp
++++ b/src/render/rt64_shader_library.cpp
+@@ -856,11 +856,18 @@ namespace RT64 {
+         {
+             FramebufferRendererDescriptorCommonSet descriptorCommonSet(samplerLibrary, deviceCapabilities.raytracing);
+             FramebufferRendererDescriptorTextureSet descriptorTextureSet;
++#       ifdef __ANDROID__
++            FramebufferRendererDescriptorTmemSet descriptorTmemSet;
++#       endif
+             FramebufferRendererDescriptorFramebufferSet descriptorFramebufferSet;
+             layoutBuilder.begin();
+             layoutBuilder.addDescriptorSet(descriptorCommonSet);
+             layoutBuilder.addDescriptorSet(descriptorTextureSet);
++#       ifdef __ANDROID__
++            layoutBuilder.addDescriptorSet(descriptorTmemSet);
++#       else
+             layoutBuilder.addDescriptorSet(descriptorTextureSet);
++#       endif
+             layoutBuilder.addDescriptorSet(descriptorFramebufferSet);
+             layoutBuilder.end();
+             debug.pipelineLayout = layoutBuilder.create(device);
+diff --git a/src/render/rt64_texture_cache.cpp b/src/render/rt64_texture_cache.cpp
+index 0848f3eda2b9577b54b4549ee8b168957a07545e..fcc1fdaeebbd9b78f29eaf4f012ccaffe5e1d767 100644
+--- a/src/render/rt64_texture_cache.cpp
++++ b/src/render/rt64_texture_cache.cpp
+@@ -199,6 +199,11 @@ namespace RT64 {
+         for (Texture *texture : evictedTextures) {
+             delete texture;
+         }
++#   ifdef __ANDROID__
++        for (Texture *texture : deferredEvictedTextures) {
++            delete texture;
++        }
++#   endif
+     }
+ 
+     void TextureMap::clearReplacements() {
+@@ -362,6 +367,10 @@ namespace RT64 {
+                 textureReplacements[textureIndex] = nullptr;
+                 textureReplacementShiftedByHalf[textureIndex] = false;
+                 textureReplacementReferenceCounted[textureIndex] = false;
++#           ifdef __ANDROID__
++                versions[textureIndex]++;
++                globalVersion++;
++#           endif
+             }
+             // Stop iterating if we reach an entry that has been used in the present.
+             else if (age == 0) {
+@@ -1728,12 +1737,21 @@ namespace RT64 {
+         lockCounter--;
+ 
+         if (lockCounter == 0) {
++#       ifdef __ANDROID__
++            // Defer actual VkImage/VkImageView destruction by one cycle so descTextureSet has replaced evicted slots with dummyColorTarget.
++            for (Texture *texture : textureMap.deferredEvictedTextures) {
++                delete texture;
++            }
++            textureMap.deferredEvictedTextures.clear();
++            textureMap.deferredEvictedTextures.swap(textureMap.evictedTextures);
++#       else
+             // Delete evicted textures from texture map.
+             for (Texture *texture : textureMap.evictedTextures) {
+                 delete texture;
+             }
+ 
+             textureMap.evictedTextures.clear();
++#       endif
+         }
+     }
+ 
+diff --git a/src/render/rt64_texture_cache.h b/src/render/rt64_texture_cache.h
+index 91316971c36beca149bbbc20977f0df980dc4297..c33cbb20a14eed21020875a0adf4b2847bc5e545 100644
+--- a/src/render/rt64_texture_cache.h
++++ b/src/render/rt64_texture_cache.h
+@@ -135,6 +135,9 @@ namespace RT64 {
+         AccessList accessList;
+         std::vector<AccessList::iterator> listIterators;
+         std::vector<Texture *> evictedTextures;
++#   ifdef __ANDROID__
++        std::vector<Texture *> deferredEvictedTextures;
++#   endif
+         ReplacementMap replacementMap;
+         bool replacementMapEnabled;
+ 
+diff --git a/src/render/rt64_vi_renderer.cpp b/src/render/rt64_vi_renderer.cpp
+index b4ff4e9da8be2c0a0c75a5c9cfe167999fec4db1..1184ead49912aaa17fe5187f74b69db450d7296b 100644
+--- a/src/render/rt64_vi_renderer.cpp
++++ b/src/render/rt64_vi_renderer.cpp
+@@ -75,6 +75,13 @@ namespace RT64 {
+ 
+         interop::VideoInterfaceCB pushConstants;
+         pushConstants.videoResolution = computeHDSize(hlslpp::float2(p.vi->fbSize()), p.resolutionScale, p.downsamplingScale);
++        // Keep the viewport fixed when the game stops one or two scanlines
++        // short of the VI height. Only sample the rows it actually wrote.
++        const float writtenHeight = float(p.writtenHeight) / p.downsamplingScale;
++        const float missingRows = float(pushConstants.videoResolution.y) - writtenHeight;
++        if (writtenHeight > 0 && missingRows > 0 && missingRows <= 2.0f * float(p.resolutionScale.y) / p.downsamplingScale) {
++            pushConstants.videoResolution.y = writtenHeight;
++        }
+         pushConstants.textureResolution = { float(p.textureWidth), float(p.textureHeight) };
+         pushConstants.gamma = p.vi->gamma();
+ 
+@@ -121,5 +128,12 @@ namespace RT64 {
+ 
+         viewport = RenderViewport(topLeftViewport.x, topLeftViewport.y, bottomRightViewport.x - topLeftViewport.x, bottomRightViewport.y - topLeftViewport.y);
+         scissor = RenderRect(lround(topLeftScissor.x), lround(topLeftScissor.y), lround(bottomRightScissor.x), lround(bottomRightScissor.y));
++        // The internal texture width is rounded up to an even number. Avoid
++        // leaving a strip of the swap chain uncovered due to that rounding.
++        if (std::abs(float(windowSize.x) - viewport.width) <= 1.0f &&
++            std::abs(float(windowSize.y) - viewport.height) <= 1.0f) {
++            viewport = RenderViewport(0.0f, 0.0f, windowSize.x, windowSize.y);
++            scissor = RenderRect(0, 0, swapChain->getWidth(), swapChain->getHeight());
++        }
+     }
+-};
+\ No newline at end of file
++};
+diff --git a/src/render/rt64_vi_renderer.h b/src/render/rt64_vi_renderer.h
+index 8a3782aacbe59e90ea9d94beda348aeea9a8b23d..d3d631e30047079b7d31c3dac1c8ba4aa850a922 100644
+--- a/src/render/rt64_vi_renderer.h
++++ b/src/render/rt64_vi_renderer.h
+@@ -26,6 +26,7 @@ namespace RT64 {
+             uint32_t downsamplingScale = 0;
+             uint32_t textureWidth = 0;
+             uint32_t textureHeight = 0;
++            uint32_t writtenHeight = 0;
+             UserConfiguration::Filtering filtering = UserConfiguration::Filtering::Linear;
+             const VI *vi = nullptr;
+             bool removeBlackBorders = false;
+@@ -36,4 +37,4 @@ namespace RT64 {
+         void render(const RenderParams &p);
+         static void getViewportAndScissor(const RenderSwapChain *swapChain, const VI &vi, hlslpp::float2 resolutionScale, uint32_t downsamplingScale, bool removeBlackBorders, RenderViewport &viewport, RenderRect &scissor);
+     };
+-};
+\ No newline at end of file
++};
+diff --git a/src/shaders/FbRendererCommon.hlsli b/src/shaders/FbRendererCommon.hlsli
+index bc250a2e2504efeaf6219fff5d766a8471f89820..07f2edb571f7cd2627faa6bc33087792d2ccf624 100644
+--- a/src/shaders/FbRendererCommon.hlsli
++++ b/src/shaders/FbRendererCommon.hlsli
+@@ -40,10 +40,19 @@ SamplerState gNearestClampMirrorSampler : register(s23, space0);
+ SamplerState gNearestClampClampSampler : register(s24, space0);
+ 
+ // Set 1 - RGBA32 texture cache.
++#ifdef NO_DESCRIPTOR_INDEXING
++Texture2D<float4> gTex0 : register(t0, space1);
++Texture2D<float4> gTex1 : register(t1, space1);
++
++// Set 2 - TMEM texture cache.
++Texture1D<uint> gTmem0 : register(t0, space2);
++Texture1D<uint> gTmem1 : register(t1, space2);
++#else
+ Texture2D<float4> gTextures[8192] : register(t0, space1);
+ 
+ // Set 2 - TMEM texture cache.
+ Texture1D<uint> gTMEM[8192] : register(t0, space2);
++#endif
+ 
+ // Set 3 - Framebuffer.
+ ConstantBuffer<FramebufferParams> FbParams : register(b0, space3);
+diff --git a/src/shaders/PostBlendDitherNoisePS.hlsl b/src/shaders/PostBlendDitherNoisePS.hlsl
+index 0efa3d5abf3398f9f4760da2e2ce5ceb0703dfee..c2828934eb3d7f837ac9ad74f22eaf362641c299 100644
+--- a/src/shaders/PostBlendDitherNoisePS.hlsl
++++ b/src/shaders/PostBlendDitherNoisePS.hlsl
+@@ -14,7 +14,11 @@ void PSMain(
+     , in float2 vertexUV : TEXCOORD
+     , in float4 vertexSmoothColor : COLOR0
+     , nointerpolation in float4 vertexFlatColor : COLOR1
++#if defined(NO_DUAL_SRC_BLEND)
++    , [[vk::location(0)]] out float4 resultColor : SV_TARGET0
++#else
+     , [[vk::location(0)]] [[vk::index(0)]] out float4 resultColor : SV_TARGET0
++#endif
+ )
+ {
+     int2 pixelPosSeed = floor(vertexPosition.xy);
+diff --git a/src/shaders/RasterPS.hlsl b/src/shaders/RasterPS.hlsl
+index e7895c3a3a69d551b0aa7c0cbf211342201a6fe8..200c6943cf7abe22cd1216d69a502700c63db086 100644
+--- a/src/shaders/RasterPS.hlsl
++++ b/src/shaders/RasterPS.hlsl
+@@ -143,7 +143,11 @@ LIBRARY_EXPORT bool RasterPS(const RenderParams rp, float4 vertexPosition, float
+         
+         const GPUTile gpuTile = GPUTiles[globalTileIndex];
+         const float2 textureUV = gpuTileFlagHighRes(gpuTile.flags) ? vertexUV : lowResUV;
++#ifdef NO_DESCRIPTOR_INDEXING
++        texVal0 = sampleTexture(otherMode, rp.flags, textureUV, ddxVertexUV, ddyVertexUV, rdpTile, gpuTile, false, 0);
++#else
+         texVal0 = sampleTexture(otherMode, rp.flags, textureUV, ddxVertexUV, ddyVertexUV, rdpTile, gpuTile, false);
++#endif
+     }
+     
+     if (renderFlagUsesTexture1(rp.flags)) {
+@@ -159,7 +163,11 @@ LIBRARY_EXPORT bool RasterPS(const RenderParams rp, float4 vertexPosition, float
+         const GPUTile gpuTile = GPUTiles[globalTileIndex];
+         const float2 textureUV = gpuTileFlagHighRes(gpuTile.flags) ? vertexUV : lowResUV;
+         const uint nativeSampler = renderFlagNativeSampler1(rp.flags);
++#ifdef NO_DESCRIPTOR_INDEXING
++        texVal1 = sampleTexture(otherMode, rp.flags, textureUV, ddxVertexUV, ddyVertexUV, rdpTile, gpuTile, oneCycleHardwareBug, oneCycleHardwareBug ? 0 : 1);
++#else
+         texVal1 = sampleTexture(otherMode, rp.flags, textureUV, ddxVertexUV, ddyVertexUV, rdpTile, gpuTile, oneCycleHardwareBug);
++#endif
+     }
+     
+     // Color combiner.
+@@ -238,6 +246,11 @@ LIBRARY_EXPORT bool RasterPS(const RenderParams rp, float4 vertexPosition, float
+     }
+     
+     // Preserve the value in the destination.
++#if defined(NO_DUAL_SRC_BLEND)
++    // Without dual-source blending, pipeline blend factors use SRC_ALPHA / ONE_MINUS_SRC_ALPHA
++    // (including the ubershader which keeps blendEnabled=true for opaque draws with resultAlpha.a=1.0).
++    resultColor.a = resultAlpha.a;
++#else
+     if (otherMode.cvgDst() == CVG_DST_SAVE) {
+         resultColor.a = 0.0f;
+     }
+@@ -253,6 +266,7 @@ LIBRARY_EXPORT bool RasterPS(const RenderParams rp, float4 vertexPosition, float
+     else {
+         resultColor.a = resultCvg;
+     }
++#endif
+     
+     // Add highlight color to the last step.
+     uint highlightColorUint = instanceRenderIndices[gConstants.renderIndex].highlightColor;
+@@ -290,8 +304,12 @@ void PSMain(
+ #if defined(DYNAMIC_RENDER_PARAMS)
+     , bool isFrontFace : SV_IsFrontFace
+ #endif
++#if defined(NO_DUAL_SRC_BLEND)
++    , [[vk::location(0)]] out float4 pixelColor : SV_TARGET0
++#else
+     , [[vk::location(0)]] [[vk::index(0)]] out float4 pixelColor : SV_TARGET0
+     , [[vk::location(0)]] [[vk::index(1)]] out float4 pixelAlpha : SV_TARGET1
++#endif
+ )
+ {
+ #if !defined(DYNAMIC_RENDER_PARAMS)
+@@ -308,6 +326,8 @@ void PSMain(
+     }
+ 
+     pixelColor = resultColor;
++#if !defined(NO_DUAL_SRC_BLEND)
+     pixelAlpha = resultAlpha;
++#endif
+ }
+ #endif
+\ No newline at end of file
+diff --git a/src/shaders/TextureSampler.hlsli b/src/shaders/TextureSampler.hlsli
+index c2ac03b4477a888656eb67e4d93ad96cfa82b24d..24877ab59619d14061537642af8aa732fc432eb2 100644
+--- a/src/shaders/TextureSampler.hlsli
++++ b/src/shaders/TextureSampler.hlsli
+@@ -71,7 +71,11 @@ void computeLOD(OtherMode otherMode, uint rdpTileCount, float2 primLOD, float re
+     }
+ }
+ 
+-float4 clampWrapMirrorSample(const RDPTile rdpTile, const GPUTile gpuTile, float2 tcScale, int2 texelInt, uint tlut, bool gpuTileUsesTMEM, uint mipLevel) {
++float4 clampWrapMirrorSample(const RDPTile rdpTile, const GPUTile gpuTile, float2 tcScale, int2 texelInt, uint tlut, bool gpuTileUsesTMEM, uint mipLevel
++#ifdef NO_DESCRIPTOR_INDEXING
++    , uint texSlot
++#endif
++) {
+     if (rdpTile.cms & G_TX_CLAMP) {
+         texelInt.x = clamp(texelInt.x, 0, (round(tcScale.x * rdpTile.lrs) / 4) - (round(tcScale.x * rdpTile.uls) / 4) + round(tcScale.x - 1.0f));
+     }
+@@ -100,6 +104,24 @@ float4 clampWrapMirrorSample(const RDPTile rdpTile, const GPUTile gpuTile, float
+     texelInt = (texelInt & gpuTile.texelMask) + gpuTile.texelShift;
+ 
+     // Check if tile requires TMEM decoding and sample using dynamic decoding.
++#ifdef NO_DESCRIPTOR_INDEXING
++    if (gpuTileUsesTMEM) {
++        if (texSlot == 0) {
++            return sampleTMEM(texelInt, rdpTile.siz, rdpTile.fmt, rdpTile.address, rdpTile.stride, tlut, rdpTile.palette, gTmem0);
++        }
++        else {
++            return sampleTMEM(texelInt, rdpTile.siz, rdpTile.fmt, rdpTile.address, rdpTile.stride, tlut, rdpTile.palette, gTmem1);
++        }
++    }
++    else {
++        if (texSlot == 0) {
++            return gTex0.Load(int3(texelInt, mipLevel));
++        }
++        else {
++            return gTex1.Load(int3(texelInt, mipLevel));
++        }
++    }
++#else
+     if (gpuTileUsesTMEM) {
+         return sampleTMEM(texelInt, rdpTile.siz, rdpTile.fmt, rdpTile.address, rdpTile.stride, tlut, rdpTile.palette, gTMEM[NonUniformResourceIndex(gpuTile.textureIndex)]);
+     }
+@@ -107,6 +129,7 @@ float4 clampWrapMirrorSample(const RDPTile rdpTile, const GPUTile gpuTile, float
+     else {
+         return gTextures[NonUniformResourceIndex(gpuTile.textureIndex)].Load(int3(texelInt, mipLevel));
+     }
++#endif
+ }
+ 
+ static const float LowPrecision = 128.0f;
+@@ -139,7 +162,11 @@ float4 sampleTextureNative(Texture2D texture, uint nativeSampler, int2 texelBase
+     }
+ }
+ 
+-float4 sampleTextureLevel(const RDPTile rdpTile, const GPUTile gpuTile, bool filterBilerp, bool filterAverage, bool linearFiltering, float2 uvCoord, uint tlut, bool canDecodeTMEM, uint mipLevel, bool usesHDR) {
++float4 sampleTextureLevel(const RDPTile rdpTile, const GPUTile gpuTile, bool filterBilerp, bool filterAverage, bool linearFiltering, float2 uvCoord, uint tlut, bool canDecodeTMEM, uint mipLevel, bool usesHDR
++#ifdef NO_DESCRIPTOR_INDEXING
++    , uint texSlot
++#endif
++) {
+     float2 tcScale = gpuTile.tcScale;
+     float mipScale = float(1U << mipLevel);
+     uvCoord /= mipScale;
+@@ -151,6 +178,23 @@ float4 sampleTextureLevel(const RDPTile rdpTile, const GPUTile gpuTile, bool fil
+     const uint nativeSampler = rdpTile.nativeSampler;
+     bool gpuTileUsesTMEM = canDecodeTMEM && gpuTileFlagRawTMEM(gpuTile.flags);
+     if ((nativeSampler == NATIVE_SAMPLER_NONE) || gpuTileUsesTMEM) {
++#ifdef NO_DESCRIPTOR_INDEXING
++#if USE_FOR_LOOPS
++        int numSamples = select_uint(filtering, 4, 1);
++        [unroll]
++        for (int i = 0; i < numSamples; i++) {
++            samples[i] = clampWrapMirrorSample(rdpTile, gpuTile, tcScale, texelBaseInt + int2(i >> 1, i & 1), tlut, gpuTileUsesTMEM, mipLevel, texSlot);
++        }
++#else
++        samples[0] = clampWrapMirrorSample(rdpTile, gpuTile, tcScale, texelBaseInt, tlut, gpuTileUsesTMEM, mipLevel, texSlot);
++        
++        if (filtering) {
++            samples[1] = clampWrapMirrorSample(rdpTile, gpuTile, tcScale, texelBaseInt + int2(0, 1), tlut, gpuTileUsesTMEM, mipLevel, texSlot);
++            samples[2] = clampWrapMirrorSample(rdpTile, gpuTile, tcScale, texelBaseInt + int2(1, 0), tlut, gpuTileUsesTMEM, mipLevel, texSlot);
++            samples[3] = clampWrapMirrorSample(rdpTile, gpuTile, tcScale, texelBaseInt + int2(1, 1), tlut, gpuTileUsesTMEM, mipLevel, texSlot);
++        }
++#endif
++#else
+ #if USE_FOR_LOOPS
+         int numSamples = select_uint(filtering, 4, 1);
+         [unroll]
+@@ -165,9 +209,44 @@ float4 sampleTextureLevel(const RDPTile rdpTile, const GPUTile gpuTile, bool fil
+             samples[2] = clampWrapMirrorSample(rdpTile, gpuTile, tcScale, texelBaseInt + int2(1, 0), tlut, gpuTileUsesTMEM, mipLevel);
+             samples[3] = clampWrapMirrorSample(rdpTile, gpuTile, tcScale, texelBaseInt + int2(1, 1), tlut, gpuTileUsesTMEM, mipLevel);
+         }
++#endif
+ #endif
+     }
+     else {
++#ifdef NO_DESCRIPTOR_INDEXING
++        if (texSlot == 0) {
++#if USE_FOR_LOOPS
++            int numSamples = select_uint(filtering, 4, 1);
++            [unroll]
++            for (int i = 0; i < numSamples; i++) {
++                samples[i] = sampleTextureNative(gTex0, nativeSampler, texelBaseInt + int2(i >> 1, i & 1), gpuTile.textureDimensions.xy);
++            }
++#else
++            samples[0] = sampleTextureNative(gTex0, nativeSampler, texelBaseInt, gpuTile.textureDimensions.xy);
++            if (filtering) {
++                samples[1] = sampleTextureNative(gTex0, nativeSampler, texelBaseInt + int2(0, 1), gpuTile.textureDimensions.xy);
++                samples[2] = sampleTextureNative(gTex0, nativeSampler, texelBaseInt + int2(1, 0), gpuTile.textureDimensions.xy);
++                samples[3] = sampleTextureNative(gTex0, nativeSampler, texelBaseInt + int2(1, 1), gpuTile.textureDimensions.xy);
++            }
++#endif
++        }
++        else {
++#if USE_FOR_LOOPS
++            int numSamples = select_uint(filtering, 4, 1);
++            [unroll]
++            for (int i = 0; i < numSamples; i++) {
++                samples[i] = sampleTextureNative(gTex1, nativeSampler, texelBaseInt + int2(i >> 1, i & 1), gpuTile.textureDimensions.xy);
++            }
++#else
++            samples[0] = sampleTextureNative(gTex1, nativeSampler, texelBaseInt, gpuTile.textureDimensions.xy);
++            if (filtering) {
++                samples[1] = sampleTextureNative(gTex1, nativeSampler, texelBaseInt + int2(0, 1), gpuTile.textureDimensions.xy);
++                samples[2] = sampleTextureNative(gTex1, nativeSampler, texelBaseInt + int2(1, 0), gpuTile.textureDimensions.xy);
++                samples[3] = sampleTextureNative(gTex1, nativeSampler, texelBaseInt + int2(1, 1), gpuTile.textureDimensions.xy);
++            }
++#endif
++        }
++#else
+         Texture2D texture = gTextures[NonUniformResourceIndex(gpuTile.textureIndex)];
+ #if USE_FOR_LOOPS
+         int numSamples = select_uint(filtering, 4, 1);
+@@ -183,6 +262,7 @@ float4 sampleTextureLevel(const RDPTile rdpTile, const GPUTile gpuTile, bool fil
+             samples[2] = sampleTextureNative(texture, nativeSampler, texelBaseInt + int2(1, 0), gpuTile.textureDimensions.xy);
+             samples[3] = sampleTextureNative(texture, nativeSampler, texelBaseInt + int2(1, 1), gpuTile.textureDimensions.xy);
+         }
++#endif
+ #endif
+     }
+     
+@@ -214,7 +294,11 @@ float4 sampleTextureLevel(const RDPTile rdpTile, const GPUTile gpuTile, bool fil
+     }
+ }
+ 
+-float4 sampleTexture(OtherMode otherMode, RenderFlags renderFlags, float2 inputUV, float2 ddxUV, float2 ddyUV, const RDPTile rdpTile, const GPUTile gpuTile, bool nextPixelBug) {
++float4 sampleTexture(OtherMode otherMode, RenderFlags renderFlags, float2 inputUV, float2 ddxUV, float2 ddyUV, const RDPTile rdpTile, const GPUTile gpuTile, bool nextPixelBug
++#ifdef NO_DESCRIPTOR_INDEXING
++    , uint texSlot
++#endif
++) {
+     const bool texturePerspective = (otherMode.textPersp() == G_TP_PERSP);
+     const bool applyCorrection = (!texturePerspective && !renderFlagRect(renderFlags));
+ 
+@@ -272,6 +356,53 @@ float4 sampleTexture(OtherMode otherMode, RenderFlags renderFlags, float2 inputU
+ 
+     // Determine the RDP sample count and mip levels.
+     if (flagHasMipmaps) {
++#ifdef NO_DESCRIPTOR_INDEXING
++        if (nativeSampler == NATIVE_SAMPLER_NONE) {
++            float2 ddxUVScaled = ddxUV * gpuTile.tcScale;
++            float2 ddyUVScaled = ddyUV * gpuTile.tcScale;
++            float ddMax = max(dot(ddxUVScaled, ddxUVScaled), dot(ddyUVScaled, ddyUVScaled));
++            float mipBias = -0.25f;
++            mip = 0.5 * log2(ddMax) + mipBias;
++            float maxMip = float(gpuTile.textureDimensions.z - 1);
++            RDPMipLevels[0] = min(floor(mip), maxMip);
++            RDPMipLevels[1] = min(floor(mip) + 1, maxMip);
++            numRDPSamples = 2;
++        }
++        else {
++            float2 nativeUVCoord = uvCoord / gpuTile.textureDimensions.xy;
++            float2 originalSize = gpuTile.textureDimensions.xy / gpuTile.tcScale;
++            float2 ddxUVNorm = ddxUV / originalSize;
++            float2 ddyUVNorm = ddyUV / originalSize;
++            if (texSlot == 0) {
++                switch (nativeSampler) {
++                    case NATIVE_SAMPLER_WRAP_WRAP: return gTex0.SampleGrad(gLinearWrapWrapSampler, nativeUVCoord, ddxUVNorm, ddyUVNorm);
++                    case NATIVE_SAMPLER_WRAP_MIRROR: return gTex0.SampleGrad(gLinearWrapMirrorSampler, nativeUVCoord, ddxUVNorm, ddyUVNorm);
++                    case NATIVE_SAMPLER_WRAP_CLAMP: return gTex0.SampleGrad(gLinearWrapClampSampler, nativeUVCoord, ddxUVNorm, ddyUVNorm);
++                    case NATIVE_SAMPLER_MIRROR_WRAP: return gTex0.SampleGrad(gLinearMirrorWrapSampler, nativeUVCoord, ddxUVNorm, ddyUVNorm);
++                    case NATIVE_SAMPLER_MIRROR_MIRROR: return gTex0.SampleGrad(gLinearMirrorMirrorSampler, nativeUVCoord, ddxUVNorm, ddyUVNorm);
++                    case NATIVE_SAMPLER_MIRROR_CLAMP: return gTex0.SampleGrad(gLinearMirrorClampSampler, nativeUVCoord, ddxUVNorm, ddyUVNorm);
++                    case NATIVE_SAMPLER_CLAMP_WRAP: return gTex0.SampleGrad(gLinearClampWrapSampler, nativeUVCoord, ddxUVNorm, ddyUVNorm);
++                    case NATIVE_SAMPLER_CLAMP_MIRROR: return gTex0.SampleGrad(gLinearClampMirrorSampler, nativeUVCoord, ddxUVNorm, ddyUVNorm);
++                    case NATIVE_SAMPLER_CLAMP_CLAMP:
++                    default: return gTex0.SampleGrad(gLinearClampClampSampler, nativeUVCoord, ddxUVNorm, ddyUVNorm);
++                }
++            }
++            else {
++                switch (nativeSampler) {
++                    case NATIVE_SAMPLER_WRAP_WRAP: return gTex1.SampleGrad(gLinearWrapWrapSampler, nativeUVCoord, ddxUVNorm, ddyUVNorm);
++                    case NATIVE_SAMPLER_WRAP_MIRROR: return gTex1.SampleGrad(gLinearWrapMirrorSampler, nativeUVCoord, ddxUVNorm, ddyUVNorm);
++                    case NATIVE_SAMPLER_WRAP_CLAMP: return gTex1.SampleGrad(gLinearWrapClampSampler, nativeUVCoord, ddxUVNorm, ddyUVNorm);
++                    case NATIVE_SAMPLER_MIRROR_WRAP: return gTex1.SampleGrad(gLinearMirrorWrapSampler, nativeUVCoord, ddxUVNorm, ddyUVNorm);
++                    case NATIVE_SAMPLER_MIRROR_MIRROR: return gTex1.SampleGrad(gLinearMirrorMirrorSampler, nativeUVCoord, ddxUVNorm, ddyUVNorm);
++                    case NATIVE_SAMPLER_MIRROR_CLAMP: return gTex1.SampleGrad(gLinearMirrorClampSampler, nativeUVCoord, ddxUVNorm, ddyUVNorm);
++                    case NATIVE_SAMPLER_CLAMP_WRAP: return gTex1.SampleGrad(gLinearClampWrapSampler, nativeUVCoord, ddxUVNorm, ddyUVNorm);
++                    case NATIVE_SAMPLER_CLAMP_MIRROR: return gTex1.SampleGrad(gLinearClampMirrorSampler, nativeUVCoord, ddxUVNorm, ddyUVNorm);
++                    case NATIVE_SAMPLER_CLAMP_CLAMP:
++                    default: return gTex1.SampleGrad(gLinearClampClampSampler, nativeUVCoord, ddxUVNorm, ddyUVNorm);
++                }
++            }
++        }
++#else
+         // Retrieve the dimensions of the texture for either type of sampler.
+         Texture2D texture = gTextures[NonUniformResourceIndex(gpuTile.textureIndex)];
+         if (nativeSampler == NATIVE_SAMPLER_NONE) {
+@@ -315,6 +446,7 @@ float4 sampleTexture(OtherMode otherMode, RenderFlags renderFlags, float2 inputU
+                     return texture.SampleGrad(gLinearClampClampSampler, nativeUVCoord, ddxUVNorm, ddyUVNorm);
+             }
+         }
++#endif
+     }
+     else {
+         numRDPSamples = 1;
+@@ -323,6 +455,20 @@ float4 sampleTexture(OtherMode otherMode, RenderFlags renderFlags, float2 inputU
+     float4 textureSamples[2];
+ 
+     // Perform the RDP sampling.
++#ifdef NO_DESCRIPTOR_INDEXING
++#if USE_FOR_LOOPS
++    [unroll]
++    for (uint i = 0; i < numRDPSamples; i++) {
++        textureSamples[i] = sampleTextureLevel(rdpTile, gpuTile, filterBilerp, filterAverage, linearFiltering, uvCoord, tlut, canDecodeTMEM, RDPMipLevels[i], usesHDR, texSlot);
++    }
++#else
++    textureSamples[0] = sampleTextureLevel(rdpTile, gpuTile, filterBilerp, filterAverage, linearFiltering, uvCoord, tlut, canDecodeTMEM, RDPMipLevels[0], usesHDR, texSlot);
++    
++    if (numRDPSamples > 1) {
++        textureSamples[1] = sampleTextureLevel(rdpTile, gpuTile, filterBilerp, filterAverage, linearFiltering, uvCoord, tlut, canDecodeTMEM, RDPMipLevels[1], usesHDR, texSlot);
++    }
++#endif
++#else
+ #if USE_FOR_LOOPS
+     [unroll]
+     for (uint i = 0; i < numRDPSamples; i++) {
+@@ -334,6 +480,7 @@ float4 sampleTexture(OtherMode otherMode, RenderFlags renderFlags, float2 inputU
+     if (numRDPSamples > 1) {
+         textureSamples[1] = sampleTextureLevel(rdpTile, gpuTile, filterBilerp, filterAverage, linearFiltering, uvCoord, tlut, canDecodeTMEM, RDPMipLevels[1], usesHDR);
+     }
++#endif
+ #endif
+ 
+     // Compute the result from the RDP samples.
+diff --git a/src/shaders/VideoInterfacePS.hlsl b/src/shaders/VideoInterfacePS.hlsl
+index 3f33475abd224897dc44d4db108a2302f7ed8d61..e11a620be1d6a45d3cc2ef497772ac82305f83bf 100644
+--- a/src/shaders/VideoInterfacePS.hlsl
++++ b/src/shaders/VideoInterfacePS.hlsl
+@@ -13,7 +13,9 @@ SamplerState gSampler : register(s2);
+ float4 SampleInput(float2 uv) {
+     const float2 LowerRight = gConstants.videoResolution / gConstants.textureResolution;
+     const float2 HalfPixel = float2(0.5f, 0.5f) / gConstants.textureResolution;
+-    float2 outsideBorder = step(LowerRight, uv);
++    // Pixel antialiasing can land exactly on the last texel's outer edge.
++    // Clamp that sample to its center instead of drawing a black scanline.
++    float2 outsideBorder = step(LowerRight + HalfPixel, uv);
+     float4 sampledColor = gInput.SampleLevel(gSampler, clamp(uv, HalfPixel, LowerRight - HalfPixel), 0);
+     float4 gammaCorrectedColor = pow(sampledColor, gConstants.gamma);
+     gammaCorrectedColor.rgb *= max(1.0f - outsideBorder.x - outsideBorder.y, 0.0f);
+@@ -38,4 +40,4 @@ float4 PSMain(in float4 pos : SV_Position, in float2 uv : TEXCOORD0) : SV_TARGET
+ #else
+     return SampleInput((uv / gConstants.textureResolution) * gConstants.videoResolution);
+ #endif
+-}
+\ No newline at end of file
++}
+diff --git a/src/shared/rt64_blender.h b/src/shared/rt64_blender.h
+index a88c431f82e78bc8b23b99051b97fdba09f54369..353c9be9108f172ec520753180949bb87bbdd5c3 100644
+--- a/src/shared/rt64_blender.h
++++ b/src/shared/rt64_blender.h
+@@ -133,6 +133,22 @@ namespace interop {
+             return false;
+         }
+ 
++        static bool usesAdditiveBlend(const OtherMode otherMode) {
++            if (!otherMode.forceBlend()) {
++                return false;
++            }
++            const uint ccCount = combineCycleCount(otherMode);
++            if (ccCount == 0) {
++                return false;
++            }
++            const bool secondCycle = (ccCount >= 2);
++            const uint blenderInputs = otherMode.blenderInputs();
++            const InputPM M = decodeInputM(blenderInputs, secondCycle);
++            const InputA A = decodeInputA(blenderInputs, secondCycle);
++            const InputB B = decodeInputB(blenderInputs, secondCycle);
++            return (M == PM_FRAMEBUFFER_COLOR) && (A != A_ZERO) && (B == B_ONE);
++        }
++
+         static bool usesStandardFogCycle(uint blenderInputs, uint cycleIndex) {
+             const bool secondCycle = (cycleIndex > 0);
+             const InputPM P = decodeInputP(blenderInputs, secondCycle);
+diff --git a/src/shared/rt64_texture_decoder.h b/src/shared/rt64_texture_decoder.h
+index 36c9e83b79e33b51d06c14ed079dfee8a63be5f8..4c5192703cb0e968636c1f6ffe70c2eb8a27334e 100644
+--- a/src/shared/rt64_texture_decoder.h
++++ b/src/shared/rt64_texture_decoder.h
+@@ -110,6 +110,18 @@ static float4 sampleTMEMI16(uint pixelValue0, uint pixelValue1) {
+     return float4(intensity / 255.0f, alpha / 255.0f, intensity / 255.0f, alpha / 255.0f);
+ }
+ 
++static float4 sampleTMEMYUV16(uint uByte, uint vByte, uint yByte) {
++    // N64 RDP Texture Filter (TF) YUV -> pre-CC RGB conversion using standard BT.601 K0..K3 (175, -43, -89, 222).
++    // The Color Combiner (G_CC_YUV2RGB) subsequently applies K4/K5 studio-swing expansion.
++    const float y = float(yByte);
++    const float u = float(uByte) - 128.0f;
++    const float v = float(vByte) - 128.0f;
++    const float r = clamp((y + (175.0f / 128.0f) * v) / 255.0f, 0.0f, 1.0f);
++    const float g = clamp((y + (-43.0f / 128.0f) * u + (-89.0f / 128.0f) * v) / 255.0f, 0.0f, 1.0f);
++    const float b = clamp((y + (222.0f / 128.0f) * u) / 255.0f, 0.0f, 1.0f);
++    return float4(r, g, b, 1.0f);
++}
++
+ static float4 sampleTMEM16b(uint pixelValue0, uint pixelValue1, uint fmt) {
+     uint pixelValue16bit = pixelValue1 | (pixelValue0 << 8);
+     switch (fmt) {
+@@ -164,8 +176,18 @@ static float4 sampleTMEM(int2 texelInt, uint siz, uint fmt, uint address, uint s
+     const bool oddRow = (texelInt.y & 1);
+     const bool oddColumn = (texelInt.x & 1);
+     const bool isRgba32 = HLSL_AND(fmt == G_IM_FMT_RGBA, siz == G_IM_SIZ_32b);
++    const bool isYuv16 = HLSL_AND(fmt == G_IM_FMT_YUV, siz == G_IM_SIZ_16b);
+     const bool usesTlut = tlut > 0;
+ 
++    if (isYuv16) {
++        const uint yAddress = texelInt.y * stride + texelInt.x;
++        const uint uvAddress = yAddress & ~1U;
++        const uint uByte = TMEM_LOAD_MASKED(uvAddress + 0, TMEM_RDP_MASK16, 0x0);
++        const uint vByte = TMEM_LOAD_MASKED(uvAddress + 1, TMEM_RDP_MASK16, 0x0);
++        const uint yByte = TMEM_LOAD_MASKED(yAddress, TMEM_RDP_MASK16, TMEM_RDP_BYTES >> 1);
++        return sampleTMEMYUV16(uByte, vByte, yByte);
++    }
++
+     // Determine the left shift to use to calculate the TMEM address. Effectively log2 of the pixel stride in half-bytes.
+     //   4-bit (siz 0) -> 0
+     //   8-bit (siz 1) -> 1

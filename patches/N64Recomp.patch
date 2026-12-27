@@ -1,0 +1,22 @@
+diff --git a/src/cgenerator.cpp b/src/cgenerator.cpp
+index 94f85c50c7375b5906b9ecfc9648c225ed7c88bf..385fab6b76389b635a1bdfecff896cd4603a9757 100644
+--- a/src/cgenerator.cpp
++++ b/src/cgenerator.cpp
+@@ -524,14 +524,14 @@ void N64Recomp::CGenerator::emit_muldiv(InstrId instr_id, int reg1, int reg2) co
+             fmt::print(output_file, "DMULTU(U64({}), U64({}), &lo, &hi);\n", gpr_to_string(reg1), gpr_to_string(reg2));
+             break;
+         case InstrId::cpu_div:
+-            // Cast to 64-bits before division to prevent artihmetic exception for s32(0x80000000) / -1
+-            fmt::print(output_file, "lo = S32(S64(S32({0})) / S64(S32({1}))); hi = S32(S64(S32({0})) % S64(S32({1})));\n", gpr_to_string(reg1), gpr_to_string(reg2));
++            // Cast to 64-bits before division to prevent arithmetic exception for s32(0x80000000) / -1, and guard divisor == 0 (R4300i does not trap)
++            fmt::print(output_file, "if (S32({1}) != 0) {{ lo = S32(S64(S32({0})) / S64(S32({1}))); hi = S32(S64(S32({0})) % S64(S32({1}))); }} else {{ lo = S32({0}) < 0 ? 1 : -1; hi = S32({0}); }}\n", gpr_to_string(reg1), gpr_to_string(reg2));
+             break;
+         case InstrId::cpu_ddiv:
+             fmt::print(output_file, "DDIV(S64({}), S64({}), &lo, &hi);\n", gpr_to_string(reg1), gpr_to_string(reg2));
+             break;
+         case InstrId::cpu_divu:
+-            fmt::print(output_file, "lo = S32(U32({0}) / U32({1})); hi = S32(U32({0}) % U32({1}));\n", gpr_to_string(reg1), gpr_to_string(reg2));
++            fmt::print(output_file, "if (U32({1}) != 0) {{ lo = S32(U32({0}) / U32({1})); hi = S32(U32({0}) % U32({1})); }} else {{ lo = S32(0xFFFFFFFFu); hi = S32({0}); }}\n", gpr_to_string(reg1), gpr_to_string(reg2));
+             break;
+         case InstrId::cpu_ddivu:
+             fmt::print(output_file, "DDIVU(U64({}), U64({}), &lo, &hi);\n", gpr_to_string(reg1), gpr_to_string(reg2));
