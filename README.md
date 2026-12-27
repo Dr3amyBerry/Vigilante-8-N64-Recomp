@@ -1,0 +1,62 @@
+# Vigilante 8 N64 Recomp
+
+Proyecto independiente de recompilación estática de **Vigilante 8 (USA) para Nintendo 64**. El objetivo es ejecutar el juego en Windows y Android ARM64 con un motor común, controles adaptados a cada plataforma y opciones de pantalla e idioma.
+
+**Estado del repositorio** — Esta publicación contiene el launcher de Android, la integración nativa de ambas plataformas y los scripts de compilación. Para construir el juego completo hace falta preparar los componentes locales descritos abajo. El proyecto está en desarrollo y todavía no hay releases.
+
+## Créditos
+
+Gracias al equipo de [N64Recomp](https://github.com/N64Recomp/N64Recomp). Su herramienta ha sido de gran ayuda para convertir las funciones MIPS de la ROM en código C que se puede compilar para ambas plataformas. El proyecto también se apoya en [N64ModernRuntime](https://github.com/N64Recomp/N64ModernRuntime) para los servicios de la consola y en [RT64](https://github.com/rt64/rt64) para los gráficos.
+
+Vigilante 8 y sus recursos pertenecen a sus respectivos titulares. Este proyecto es independiente y requiere una copia propia del juego.
+
+## Android
+
+El [launcher](android/app/src/main/java/com/v8recomp/launcher/LauncherActivity.java) permite elegir una ROM estadounidense en formato Z64. Verifica el tamaño y el SHA-256 antes de guardar una copia en el almacenamiento privado de la aplicación. También puede reutilizar una copia válida de una instalación anterior.
+
+- Español e inglés, pantalla 4:3 o 16:9 y resolución interna 1× o 2×.
+- Controles táctiles automáticos, siempre visibles u ocultos. En modo automático se ocultan al conectar un mando.
+- Con un mando, usa la cruceta para elegir una opción, A para activarla y START para iniciar el juego.
+
+## Integración
+
+| Ruta | Función |
+| --- | --- |
+| `android/app/src/main/` | Launcher, preferencias, entrada táctil y mandos |
+| `src/android_main.cpp` | Puente JNI, ventana nativa y audio AAudio |
+| `src/main.cpp` | Ventana, audio y entrada en Windows mediante SDL2 |
+| `src/rt64_render_context.cpp` | Configuración gráfica y presentación de cuadros |
+| `src/v8_hooks.cpp` y `src/register_overlays.cpp` | Registro de módulos del juego al cargarlos en memoria |
+
+## Compilación local
+
+Una clonación de este repositorio por sí sola es insuficiente para construir el juego. La preparación de la ROM, los símbolos, las tablas de módulos y la generación del código se realizan fuera del repositorio público. Los siguientes archivos son necesarios para la compilación completa.
+
+- `lib/N64ModernRuntime/` con sus dependencias y `lib/rt64/` con los cambios locales de compatibilidad. Las revisiones base son `e4342ae` y `d9817c6`, respectivamente. Las versiones originales por sí solas carecen de los ajustes de esta compilación.
+- `RecompiledFuncs/` con las funciones C generadas localmente, `lookup.cpp` y `recomp_overlays.inl`.
+- `include/v8_dlls.h`, `src/n_aspMain_rsp.cpp` y `src/v8_i18n.cpp`, que contienen la tabla de módulos, el código del procesador de señal y los textos para la traducción.
+
+Con esos componentes preparados, usa CMake 3.20 o posterior y un compilador C++20. En Windows, desde una consola de desarrollo de Visual Studio para x64 con Ninja disponible:
+
+```powershell
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build
+.\build\Vigilante8Recomp.exe "ruta\a\Vigilante 8 (USA).z64"
+```
+
+Para Android, el script de empaquetado usa el SDK en `%LOCALAPPDATA%\Android\Sdk`, la plataforma 35, Build Tools 35.0.0, NDK 27.1.12297006 y un JDK con `javac` y `keytool` en el PATH.
+
+```powershell
+$ndk = "$env:LOCALAPPDATA\Android\Sdk\ndk\27.1.12297006"
+cmake -S . -B build-android-arm64 -G Ninja -DCMAKE_BUILD_TYPE=Release `
+  "-DCMAKE_TOOLCHAIN_FILE=$ndk\build\cmake\android.toolchain.cmake" `
+  -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-28 -DANDROID_STL=c++_shared
+cmake --build build-android-arm64
+.\android\build_apk.ps1
+```
+
+El APK de desarrollo se firma con una clave local y se guarda en `android/build/`. Para instalarlo por ADB, añade `-Install` al script. La selección de la ROM se hace en el dispositivo.
+
+## Contribuciones
+
+Mantén las ROM, los recursos del juego, el código decompilado o recompilado, los símbolos extraídos, las claves de firma y los binarios fuera de las contribuciones. Para informar de un fallo, indica la plataforma, el dispositivo, los ajustes gráficos y los pasos para reproducirlo.

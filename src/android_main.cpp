@@ -1,0 +1,496 @@
+#ifdef __ANDROID__
+
+#include <aaudio/AAudio.h>
+#include <android/log.h>
+#include <android/native_window.h>
+#include <android/native_window_jni.h>
+#include <jni.h>
+#include <unistd.h>
+
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include "librecomp/game.hpp"
+#include "librecomp/overlays.hpp"
+#include "librecomp/rsp.hpp"
+#include "ultramodern/config.hpp"
+#include "ultramodern/error_handling.hpp"
+#include "ultramodern/events.hpp"
+#include "ultramodern/input.hpp"
+#include "ultramodern/renderer_context.hpp"
+#include "ultramodern/ultramodern.hpp"
+#include "v8_i18n.h"
+#include "xxHash/xxh3.h"
+
+#define LOG_TAG "V8Recomp"
+#define LOGI(...) __android_log_print(ANDROID_LOG_INFO, LOG_TAG, __VA_ARGS__)
+#define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, LOG_TAG, __VA_ARGS__)
+
+extern "C" void recomp_entrypoint(uint8_t* rdram, recomp_context* ctx);
+RspExitReason n_aspMain_rsp(uint8_t* rdram, uint32_t ucode_addr);
+
+namespace v8 {
+    bool g_dump_dl_only = false;
+    bool g_headless_cpu_test = false;
+    void register_overlays();
+    std::unique_ptr<ultramodern::renderer::RendererContext> create_render_context(
+        uint8_t* rdram, ultramodern::renderer::WindowHandle window_handle, bool developer_mode);
+}
+
+// ---------- Low-Latency AAudio 48 kHz Ring Buffer + Smooth Resampler ----------
+namespace {
+    constexpr uint32_t kOutRate = 48000;
+    constexpr size_t kRingCapacity = 32768;
+
+    AAudioStream* g_audio_stream = nullptr;
+    uint32_t g_audio_freq = 22050;
+    std::mutex g_audio_mutex;
+
+    int16_t g_ring[kRingCapacity * 2] = {};
+    size_t g_ring_read = 0;
+    size_t g_ring_write = 0;
+    size_t g_ring_count = 0;
+    double g_resample_pos = 0.0;
+    float g_last_l = 0.0f;
+    float g_last_r = 0.0f;
+    bool g_audio_primed = false;
+    uint64_t g_audio_underruns = 0;
+    uint64_t g_audio_overflows = 0;
+
+    aaudio_data_callback_result_t aaudio_data_callback(
+        AAudioStream* /*stream*/, void* /*userData*/, void* audioData, int32_t numFrames) {
+        auto* out = reinterpret_cast<int16_t*>(audioData);
+        size_t out_frames = static_cast<size_t>(std::max(numFrames, 0));
+        std::lock_guard<std::mutex> lock(g_audio_mutex);
+
+        const uint32_t in_rate = (g_audio_freq >= 8000 && g_audio_freq <= 96000) ? g_audio_freq : 22050;
+        const double step = static_cast<double>(in_rate) / static_cast<double>(kOutRate);
+        const size_t prime_threshold = (in_rate * 25) / 1000;
+
+        if (!g_audio_primed) {
+            if (g_ring_count < prime_threshold) {
+                std::memset(out, 0, out_frames * 2 * sizeof(int16_t));
+                return AAUDIO_CALLBACK_RESULT_CONTINUE;
+            }
+            g_audio_primed = true;
+        }
+
+        bool had_underrun = false;
+        for (size_t i = 0; i < out_frames; i++) {
+            if (g_ring_count >= 2) {
+                size_t idx0 = g_ring_read;
+                size_t idx1 = (g_ring_read + 1) % kRingCapacity;
+                float frac = static_cast<float>(g_resample_pos);
+                float l0 = static_cast<float>(g_ring[idx0 * 2 + 0]);
+                float r0 = static_cast<float>(g_ring[idx0 * 2 + 1]);
+                float l1 = static_cast<float>(g_ring[idx1 * 2 + 0]);
+                float r1 = static_cast<float>(g_ring[idx1 * 2 + 1]);
+                g_last_l = l0 + (l1 - l0) * frac;
+                g_last_r = r0 + (r1 - r0) * frac;
+                out[i * 2 + 0] = static_cast<int16_t>(std::clamp(g_last_l, -32768.0f, 32767.0f));
+                out[i * 2 + 1] = static_cast<int16_t>(std::clamp(g_last_r, -32768.0f, 32767.0f));
+
+                g_resample_pos += step;
+                while (g_resample_pos >= 1.0 && g_ring_count > 1) {
+                    g_resample_pos -= 1.0;
+                    g_ring_read = (g_ring_read + 1) % kRingCapacity;
+                    g_ring_count--;
+                }
+            } else {
+                had_underrun = true;
+                g_last_l *= 0.96f;
+                g_last_r *= 0.96f;
+                out[i * 2 + 0] = static_cast<int16_t>(g_last_l);
+                out[i * 2 + 1] = static_cast<int16_t>(g_last_r);
+            }
+        }
+        if (had_underrun) g_audio_underruns++;
+        return AAUDIO_CALLBACK_RESULT_CONTINUE;
+    }
+
+    void audio_open(uint32_t freq) {
+        std::lock_guard<std::mutex> lock(g_audio_mutex);
+        uint32_t clamped = (freq >= 8000 && freq <= 96000) ? freq : 22050;
+        g_audio_freq = clamped;
+        if (g_audio_stream != nullptr) {
+            LOGI("Updated N64 sample rate -> %u Hz (resampling to %u Hz)", g_audio_freq, kOutRate);
+            return;
+        }
+        AAudioStreamBuilder* builder = nullptr;
+        if (AAudio_createStreamBuilder(&builder) != AAUDIO_OK || !builder) {
+            LOGE("AAudio_createStreamBuilder failed");
+            return;
+        }
+        AAudioStreamBuilder_setDirection(builder, AAUDIO_DIRECTION_OUTPUT);
+        AAudioStreamBuilder_setSharingMode(builder, AAUDIO_SHARING_MODE_SHARED);
+        AAudioStreamBuilder_setSampleRate(builder, static_cast<int32_t>(kOutRate));
+        AAudioStreamBuilder_setChannelCount(builder, 2);
+        AAudioStreamBuilder_setFormat(builder, AAUDIO_FORMAT_PCM_I16);
+        AAudioStreamBuilder_setPerformanceMode(builder, AAUDIO_PERFORMANCE_MODE_LOW_LATENCY);
+        AAudioStreamBuilder_setFramesPerDataCallback(builder, 256);
+        AAudioStreamBuilder_setDataCallback(builder, aaudio_data_callback, nullptr);
+
+        aaudio_result_t res = AAudioStreamBuilder_openStream(builder, &g_audio_stream);
+        AAudioStreamBuilder_delete(builder);
+        if (res == AAUDIO_OK && g_audio_stream) {
+            AAudioStream_requestStart(g_audio_stream);
+            LOGI("AAudio opened @ %d Hz (N64=%u Hz)", AAudioStream_getSampleRate(g_audio_stream), g_audio_freq);
+        } else {
+            LOGE("AAudio openStream failed: %d", static_cast<int>(res));
+            g_audio_stream = nullptr;
+        }
+    }
+
+    void audio_close() {
+        std::lock_guard<std::mutex> lock(g_audio_mutex);
+        if (g_audio_stream) {
+            AAudioStream_requestStop(g_audio_stream);
+            AAudioStream_close(g_audio_stream);
+            g_audio_stream = nullptr;
+        }
+        g_ring_read = g_ring_write = g_ring_count = 0;
+        g_resample_pos = 0.0;
+        g_audio_primed = false;
+    }
+
+    void audio_set_frequency(uint32_t freq) {
+        audio_open(freq);
+    }
+
+    void audio_queue_samples(int16_t* samples, size_t sample_count) {
+        std::lock_guard<std::mutex> lock(g_audio_mutex);
+        if (!g_audio_stream || !samples || sample_count < 2) return;
+        size_t num_frames = sample_count / 2;
+
+        const size_t max_frames = (g_audio_freq * 220) / 1000;
+        const size_t trim_target = (g_audio_freq * 60) / 1000;
+        if (g_ring_count + num_frames > max_frames && g_ring_count > trim_target) {
+            size_t drop = g_ring_count - trim_target;
+            g_ring_read = (g_ring_read + drop) % kRingCapacity;
+            g_ring_count -= drop;
+            g_audio_overflows++;
+        }
+
+        for (size_t i = 0; i < num_frames; i++) {
+            if (g_ring_count >= kRingCapacity) {
+                g_ring_read = (g_ring_read + 1) % kRingCapacity;
+                g_ring_count--;
+            }
+            g_ring[g_ring_write * 2 + 0] = samples[i * 2 + 1];
+            g_ring[g_ring_write * 2 + 1] = samples[i * 2 + 0];
+            g_ring_write = (g_ring_write + 1) % kRingCapacity;
+            g_ring_count++;
+        }
+    }
+
+    size_t audio_get_frames_remaining() {
+        std::lock_guard<std::mutex> lock(g_audio_mutex);
+        if (!g_audio_stream) return 0;
+        const size_t cushion_frames = (g_audio_freq * 45) / 1000;
+        return (g_ring_count > cushion_frames) ? (g_ring_count - cushion_frames) : 0;
+    }
+}
+
+namespace v8 {
+    void log_audio_stats() {
+        std::lock_guard<std::mutex> lock(g_audio_mutex);
+        double ms = (g_audio_freq > 0) ? (1000.0 * g_ring_count / g_audio_freq) : 0.0;
+        LOGI("[Audio] buf=%zu frames (%.1f ms @ %u Hz), underruns=%llu, overflows=%llu",
+             g_ring_count, ms, g_audio_freq,
+             (unsigned long long)g_audio_underruns, (unsigned long long)g_audio_overflows);
+    }
+}
+
+// ---------- Lock-Free Primitive Input (Zero-GC JNI) ----------
+namespace {
+    std::atomic<uint32_t> g_input_buttons{ 0 };
+    std::atomic<float> g_input_x{ 0.0f };
+    std::atomic<float> g_input_y{ 0.0f };
+
+    void input_poll() {}
+
+    bool input_get(int controller_num, uint16_t* buttons, float* x, float* y) {
+        if (controller_num != 0) return false;
+        *buttons = static_cast<uint16_t>(g_input_buttons.load(std::memory_order_relaxed));
+        *x = g_input_x.load(std::memory_order_relaxed);
+        *y = g_input_y.load(std::memory_order_relaxed);
+        return true;
+    }
+
+    void input_set_rumble(int /*controller_num*/, bool /*rumble*/) {}
+
+    ultramodern::input::connected_device_info_t input_device_info(int controller_num) {
+        if (controller_num == 0) {
+            return { ultramodern::input::Device::Controller, ultramodern::input::Pak::RumblePak };
+        }
+        return { ultramodern::input::Device::None, ultramodern::input::Pak::None };
+    }
+
+    RspUcodeFunc* get_rsp_microcode(const OSTask* task) {
+        if (task && task->t.type == M_AUDTASK) {
+            return n_aspMain_rsp;
+        }
+        LOGE("[RSP] Unhandled task type=%u ucode=0x%08X", task ? task->t.type : 0, task ? task->t.ucode : 0);
+        return nullptr;
+    }
+
+    // ---------- Runtime State ----------
+    std::atomic<bool> g_running{ false };
+    std::thread g_runtime_thread;
+    ANativeWindow* g_native_window = nullptr;
+
+    void* create_gfx() {
+        audio_open(22050);
+        return nullptr;
+    }
+
+    ultramodern::renderer::WindowHandle create_window(void*) {
+        return g_native_window;
+    }
+
+    void update_gfx(void*) {}
+    void on_vi() {}
+
+    void on_gfx_init() {
+        LOGI("Graphics initialized (Android Vulkan), starting Vigilante 8!");
+        recomp::start_game(u8"v8_us", "");
+    }
+
+    void show_message_box(const char* msg) {
+        LOGE("[ERROR] %s", msg ? msg : "(null)");
+    }
+
+    std::string get_thread_name(const OSThread* t) {
+        return "V8Thread_" + std::to_string(t ? t->id : 0);
+    }
+
+    bool compute_file_xxh3(const std::filesystem::path& path, uint64_t& hash_out) {
+        std::ifstream f(path, std::ios::binary | std::ios::ate);
+        if (!f) return false;
+        auto sz = f.tellg();
+        if (sz <= 0) return false;
+        f.seekg(0);
+        std::vector<uint8_t> buf(static_cast<size_t>(sz));
+        if (!f.read(reinterpret_cast<char*>(buf.data()), sz)) return false;
+        hash_out = XXH3_64bits(buf.data(), buf.size());
+        return true;
+    }
+
+    void start_stdio_logcat_redirect() {
+        static std::atomic<bool> started{ false };
+        if (started.exchange(true)) return;
+        int pipefd[2];
+        if (pipe(pipefd) != 0) return;
+        setvbuf(stderr, nullptr, _IOLBF, 0);
+        setvbuf(stdout, nullptr, _IOLBF, 0);
+        dup2(pipefd[1], STDERR_FILENO);
+        dup2(pipefd[1], STDOUT_FILENO);
+        close(pipefd[1]);
+        int read_fd = pipefd[0];
+        std::thread([read_fd]() {
+            char buf[512];
+            std::string line;
+            ssize_t n;
+            while ((n = read(read_fd, buf, sizeof(buf) - 1)) > 0) {
+                buf[n] = '\0';
+                for (ssize_t i = 0; i < n; i++) {
+                    if (buf[i] == '\n') {
+                        if (!line.empty()) {
+                            __android_log_print(ANDROID_LOG_INFO, "V8Stdio", "%s", line.c_str());
+                            line.clear();
+                        }
+                    } else if (buf[i] != '\r') {
+                        line.push_back(buf[i]);
+                    }
+                }
+            }
+            if (!line.empty()) {
+                __android_log_print(ANDROID_LOG_INFO, "V8Stdio", "%s", line.c_str());
+            }
+            close(read_fd);
+        }).detach();
+    }
+
+    void run_v8_engine(std::string rom_str, std::string user_dir_str, int lang_code, bool widescreen, bool hd2x) {
+        start_stdio_logcat_redirect();
+        LOGI("Starting V8 engine: rom=%s dir=%s lang=%d widescreen=%d hd2x=%d",
+             rom_str.c_str(), user_dir_str.c_str(), lang_code, widescreen ? 1 : 0, hd2x ? 1 : 0);
+
+        v8::set_language(lang_code == 1 ? v8::Language::Spanish : v8::Language::English);
+
+        std::filesystem::path rom_path(rom_str);
+        uint64_t rom_hash = 0;
+        if (!compute_file_xxh3(rom_path, rom_hash)) {
+            LOGE("Failed to read ROM: %s", rom_str.c_str());
+            g_running.store(false);
+            return;
+        }
+        LOGI("ROM XXH3-64: 0x%016llX", (unsigned long long)rom_hash);
+
+        std::filesystem::path cfg_dir(user_dir_str);
+        std::filesystem::create_directories(cfg_dir);
+        setenv("HOME", user_dir_str.c_str(), 1);
+        setenv("XDG_DATA_HOME", user_dir_str.c_str(), 1);
+        recomp::register_config_path(cfg_dir);
+
+        static bool overlays_registered = false;
+        if (!overlays_registered) {
+            v8::register_overlays();
+            overlays_registered = true;
+        }
+
+        recomp::GameEntry entry{};
+        entry.rom_hash = rom_hash;
+        entry.internal_name = "VIGILANTE 8";
+        entry.display_name = "Vigilante 8 (USA)";
+        entry.game_id = u8"v8_us";
+        entry.mod_game_id = "v8_us";
+        entry.save_type = recomp::SaveType::AllowAll;
+        entry.is_enabled = true;
+        entry.entrypoint_address = static_cast<gpr>(static_cast<int32_t>(0x80125800));
+        entry.entrypoint = recomp_entrypoint;
+        recomp::register_game(entry);
+
+        if (!recomp::is_rom_valid(u8"v8_us")) {
+            auto res = recomp::select_rom(rom_path, u8"v8_us");
+            if (res != recomp::RomValidationError::Good) {
+                LOGE("select_rom failed: %d", static_cast<int>(res));
+                g_running.store(false);
+                return;
+            }
+        }
+
+        ultramodern::renderer::GraphicsConfig gfx_cfg{};
+        gfx_cfg.res_option = hd2x ? ultramodern::renderer::Resolution::Original2x
+                                  : ultramodern::renderer::Resolution::Original;
+        gfx_cfg.wm_option = ultramodern::renderer::WindowMode::Fullscreen;
+        gfx_cfg.ar_option = widescreen ? ultramodern::renderer::AspectRatio::Expand
+                                       : ultramodern::renderer::AspectRatio::Original;
+        gfx_cfg.hr_option = ultramodern::renderer::HUDRatioMode::Original;
+        gfx_cfg.api_option = ultramodern::renderer::GraphicsApi::Vulkan;
+        gfx_cfg.msaa_option = ultramodern::renderer::Antialiasing::None;
+        gfx_cfg.rr_option = ultramodern::renderer::RefreshRate::Manual;
+        gfx_cfg.rr_manual_value = 60;
+        gfx_cfg.hpfb_option = ultramodern::renderer::HighPrecisionFramebuffer::Off;
+        gfx_cfg.ds_option = 1;
+        ultramodern::renderer::set_graphics_config(gfx_cfg);
+
+        static char arg0[] = "Vigilante8Recomp";
+        static char* argv_dummy[] = { arg0, nullptr };
+
+        recomp::Configuration cfg{};
+        cfg.argc = 1;
+        cfg.argv = argv_dummy;
+        cfg.project_version = recomp::Version(1, 0, 0);
+        cfg.rsp_callbacks = { .get_rsp_microcode = get_rsp_microcode };
+        cfg.renderer_callbacks = { .create_render_context = v8::create_render_context };
+        cfg.audio_callbacks = {
+            .queue_samples = audio_queue_samples,
+            .get_frames_remaining = audio_get_frames_remaining,
+            .set_frequency = audio_set_frequency,
+        };
+        cfg.input_callbacks = {
+            .poll_input = input_poll,
+            .get_input = input_get,
+            .set_rumble = input_set_rumble,
+            .get_connected_device_info = input_device_info,
+        };
+        cfg.gfx_callbacks = {
+            .create_gfx = create_gfx,
+            .create_window = create_window,
+            .update_gfx = update_gfx,
+        };
+        cfg.events_callbacks = {
+            .vi_callback = on_vi,
+            .gfx_init_callback = on_gfx_init,
+        };
+        cfg.error_handling_callbacks = { .message_box = show_message_box };
+        cfg.threads_callbacks = { .get_game_thread_name = get_thread_name };
+
+        recomp::start(cfg);
+        audio_close();
+        if (g_native_window) {
+            ANativeWindow_release(g_native_window);
+            g_native_window = nullptr;
+        }
+        g_running.store(false);
+        LOGI("V8 engine exited cleanly.");
+    }
+}
+
+extern "C" {
+
+JNIEXPORT void JNICALL
+Java_com_v8recomp_launcher_NativeBridge_nativeSetInput(
+    JNIEnv*, jclass, jint buttons, jfloat stickX, jfloat stickY) {
+    g_input_buttons.store(static_cast<uint32_t>(buttons), std::memory_order_relaxed);
+    g_input_x.store(stickX, std::memory_order_relaxed);
+    g_input_y.store(stickY, std::memory_order_relaxed);
+}
+
+JNIEXPORT void JNICALL
+Java_com_v8recomp_launcher_NativeBridge_nativeSetLanguage(
+    JNIEnv*, jclass, jint langCode) {
+    v8::set_language(langCode == 1 ? v8::Language::Spanish : v8::Language::English);
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_v8recomp_launcher_NativeBridge_nativeStartGame(
+    JNIEnv* env, jclass, jobject surface, jstring jRomPath, jstring jUserDir,
+    jint langCode, jboolean widescreen, jboolean hd2x) {
+    if (g_running.exchange(true)) {
+        LOGI("V8 engine already running");
+        return JNI_FALSE;
+    }
+    ANativeWindow* win = ANativeWindow_fromSurface(env, surface);
+    if (!win) {
+        LOGE("ANativeWindow_fromSurface returned null");
+        g_running.store(false);
+        return JNI_FALSE;
+    }
+    g_native_window = win;
+
+    const char* rom_c = env->GetStringUTFChars(jRomPath, nullptr);
+    const char* dir_c = env->GetStringUTFChars(jUserDir, nullptr);
+    std::string rom_str(rom_c ? rom_c : "");
+    std::string dir_str(dir_c ? dir_c : "");
+    if (rom_c) env->ReleaseStringUTFChars(jRomPath, rom_c);
+    if (dir_c) env->ReleaseStringUTFChars(jUserDir, dir_c);
+
+    if (g_runtime_thread.joinable()) {
+        g_runtime_thread.join();
+    }
+    g_runtime_thread = std::thread(run_v8_engine, rom_str, dir_str,
+                                   static_cast<int>(langCode),
+                                   widescreen == JNI_TRUE,
+                                   hd2x == JNI_TRUE);
+    return JNI_TRUE;
+}
+
+JNIEXPORT void JNICALL
+Java_com_v8recomp_launcher_NativeBridge_nativeStopGame(JNIEnv*, jclass) {
+    if (g_running.load()) {
+        LOGI("Stopping V8 engine...");
+        ultramodern::quit();
+    }
+    if (g_runtime_thread.joinable()) {
+        g_runtime_thread.join();
+    }
+}
+
+} // extern "C"
+
+#endif // __ANDROID__
