@@ -39,6 +39,7 @@ namespace v8 {
     bool g_headless_cpu_test = false;
     bool g_auto_options_test = false;
     bool g_auto_gameplay_test = false;
+    bool g_widescreen = true;
     void register_overlays();
     std::unique_ptr<ultramodern::renderer::RendererContext> create_render_context(
         uint8_t* rdram, ultramodern::renderer::WindowHandle window_handle, bool developer_mode);
@@ -224,6 +225,12 @@ namespace {
     SDL_GameController* g_pad = nullptr;
 
     void input_poll() {
+        if (std::getenv("V8_DEMO_CAPTURE")) {
+            static int tick = 0;
+            std::lock_guard<std::mutex> lock(g_input_mutex);
+            g_p1_buttons = (++tick >= 20 && tick <= 28) ? N64_A : 0;
+            return;
+        }
         if (v8::g_auto_gameplay_test) {
             static int poll_tick = 0;
             poll_tick++;
@@ -410,8 +417,8 @@ namespace {
         g_window = SDL_CreateWindow(
             "Vigilante 8: Recompiled (N64)",
             SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
-            640, 480,
-            SDL_WINDOW_RESIZABLE | SDL_WINDOW_SHOWN
+            v8::g_widescreen ? 854 : 640, 480,
+            SDL_WINDOW_RESIZABLE | (std::getenv("V8_DEMO_CAPTURE") ? SDL_WINDOW_HIDDEN : SDL_WINDOW_SHOWN)
         );
         if (!g_window) {
             fprintf(stderr, "[SDL] CreateWindow failed: %s\n", SDL_GetError());
@@ -444,7 +451,15 @@ namespace {
                     ultramodern::quit();
                     break;
                 case SDL_KEYDOWN:
-                    if (ev.key.keysym.sym == SDLK_F11 ||
+                    if (ev.key.keysym.sym == SDLK_F10 && !ev.key.repeat) {
+                        auto cfg = ultramodern::renderer::get_graphics_config();
+                        const bool classic = cfg.rr_option != ultramodern::renderer::RefreshRate::Original;
+                        cfg.rr_option = classic ? ultramodern::renderer::RefreshRate::Original
+                                                : ultramodern::renderer::RefreshRate::Manual;
+                        ultramodern::renderer::set_graphics_config(cfg);
+                        SDL_SetWindowTitle(g_window, classic ? "Vigilante 8: Recompiled (N64) - Classic"
+                                                           : "Vigilante 8: Recompiled (N64) - 60 FPS");
+                    } else if (ev.key.keysym.sym == SDLK_F11 ||
                         (ev.key.keysym.sym == SDLK_RETURN && (ev.key.keysym.mod & KMOD_ALT))) {
                         g_fullscreen = !g_fullscreen;
                         auto cfg = ultramodern::renderer::get_graphics_config();
@@ -621,7 +636,7 @@ int main(int argc, char** argv) {
     ultramodern::renderer::GraphicsConfig gfx_cfg{};
     gfx_cfg.res_option = ultramodern::renderer::Resolution::Original;
     gfx_cfg.wm_option = ultramodern::renderer::WindowMode::Windowed;
-    gfx_cfg.ar_option = ultramodern::renderer::AspectRatio::Original;
+    gfx_cfg.rr_option = ultramodern::renderer::RefreshRate::Manual;
     gfx_cfg.hr_option = ultramodern::renderer::HUDRatioMode::Original;
     gfx_cfg.api_option = ultramodern::renderer::GraphicsApi::Vulkan;
     for (int i = 1; i < argc; i++) {
@@ -634,6 +649,10 @@ int main(int argc, char** argv) {
             v8::g_auto_options_test = true;
         } else if (std::strcmp(argv[i], "--test-gameplay") == 0) {
             v8::g_auto_gameplay_test = true;
+        } else if (std::strcmp(argv[i], "--classic") == 0) {
+            gfx_cfg.rr_option = ultramodern::renderer::RefreshRate::Original;
+        } else if (std::strcmp(argv[i], "--4:3") == 0) {
+            v8::g_widescreen = false;
         } else if (std::strcmp(argv[i], "--api") == 0 && i + 1 < argc) {
             if (std::strcmp(argv[i + 1], "vulkan") == 0) gfx_cfg.api_option = ultramodern::renderer::GraphicsApi::Vulkan;
             else if (std::strcmp(argv[i + 1], "d3d12") == 0) gfx_cfg.api_option = ultramodern::renderer::GraphicsApi::D3D12;
@@ -641,7 +660,8 @@ int main(int argc, char** argv) {
         }
     }
     gfx_cfg.msaa_option = ultramodern::renderer::Antialiasing::None;
-    gfx_cfg.rr_option = ultramodern::renderer::RefreshRate::Manual;
+    gfx_cfg.ar_option = v8::g_widescreen ? ultramodern::renderer::AspectRatio::Expand
+                                        : ultramodern::renderer::AspectRatio::Original;
     gfx_cfg.rr_manual_value = 60;
     gfx_cfg.hpfb_option = ultramodern::renderer::HighPrecisionFramebuffer::Off;
     gfx_cfg.ds_option = 1;

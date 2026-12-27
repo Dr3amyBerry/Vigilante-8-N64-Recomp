@@ -95,11 +95,9 @@ static void apply_config(RT64::Application* app, const ultramodern::renderer::Gr
     app->userConfig.refreshRate = to_rt64(config.rr_option);
     app->userConfig.refreshRateTarget = config.rr_manual_value;
     app->userConfig.internalColorFormat = to_rt64(config.hpfb_option);
-#ifdef __ANDROID__
     app->userConfig.displayBuffering = RT64::UserConfiguration::DisplayBuffering::Triple;
-#else
-    app->userConfig.displayBuffering = RT64::UserConfiguration::DisplayBuffering::Double;
-#endif
+    app->userConfig.idleWorkActive = false;
+    app->userConfig.presentWait = RT64::UserConfiguration::PresentWait::Disabled;
 }
 
 static ultramodern::renderer::SetupResult map_setup_result(RT64::Application::SetupResult r) {
@@ -222,7 +220,9 @@ namespace v8 {
                 return;
             }
             app->setFullScreen(cur_cfg.wm_option == ultramodern::renderer::WindowMode::Fullscreen);
-            app->enhancementConfig.presentation.mode = RT64::EnhancementConfiguration::Presentation::Mode::SkipBuffering;
+            app->enhancementConfig.presentation.mode = RT64::EnhancementConfiguration::Presentation::Mode::Console;
+            app->emulatorConfig.framebuffer.copyWithGPU = false;
+            app->updateEmulatorConfig();
             app->updateEnhancementConfig();
             std::string devName = app->device ? app->device->getDescription().name : "(unknown)";
             RT64_LOGI("[RT64] initialized successfully (API=%s, Device=%s)",
@@ -236,7 +236,17 @@ namespace v8 {
         bool update_config(const ultramodern::renderer::GraphicsConfig& old_cfg,
                            const ultramodern::renderer::GraphicsConfig& new_cfg) override {
             if (!app) return false;
-            (void)old_cfg;
+            if (old_cfg.rr_option != new_cfg.rr_option || old_cfg.rr_manual_value != new_cfg.rr_manual_value) {
+                auto rate_only = old_cfg;
+                rate_only.rr_option = new_cfg.rr_option;
+                rate_only.rr_manual_value = new_cfg.rr_manual_value;
+                if (rate_only == new_cfg) {
+                    app->userConfig.refreshRate = to_rt64(new_cfg.rr_option);
+                    app->userConfig.refreshRateTarget = new_cfg.rr_manual_value;
+                    app->updateUserConfig(false);
+                    return true;
+                }
+            }
             apply_config(app.get(), new_cfg);
             app->updateUserConfig(true);
             app->setFullScreen(new_cfg.wm_option == ultramodern::renderer::WindowMode::Fullscreen);
@@ -279,10 +289,11 @@ namespace v8 {
             } else {
                 double elapsed = std::chrono::duration<double>(now - last_fps_log).count();
                 if (elapsed >= 2.0) {
-                    double avg_ms = app->presentQueue ? app->presentQueue->presentProfiler.average() : 0.0;
-                    double pres_fps = (avg_ms > 0.001) ? (1000.0 / avg_ms) : 0.0;
-                    RT64_LOGI("[RT64] Perf: %.1f DL/s, %.1f VI/s, %.1f PresentFPS (%.2f ms)",
-                            dl_frames / elapsed, vi_frames / elapsed, pres_fps, avg_ms);
+                    const uint64_t submitted = app->presentQueue->submittedFrames.load(std::memory_order_relaxed);
+                    const double fps = (submitted - last_submitted) / elapsed;
+                    last_submitted = submitted;
+                    RT64_LOGI("[RT64] Perf: %.1f DL/s, %.1f VI/s, %.1f presents/s",
+                            dl_frames / elapsed, vi_frames / elapsed, fps);
                     v8::log_audio_stats();
                     dl_frames = 0;
                     vi_frames = 0;
@@ -309,6 +320,7 @@ namespace v8 {
         std::unique_ptr<RT64::Application> app;
         uint64_t dl_frames = 0;
         uint64_t vi_frames = 0;
+        uint64_t last_submitted = 0;
         std::chrono::steady_clock::time_point last_fps_log{};
     };
 
