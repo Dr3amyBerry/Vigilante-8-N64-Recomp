@@ -508,7 +508,7 @@ index 73f822286dd74be06fd34b9d184e0a918cf6be45..3cd208cda0d5eb185a49027f2ebe195e
  // Remove macros defined by x11 from a header included by SDL_syswm.h.
  #undef None
 diff --git a/src/hle/rt64_present_queue.cpp b/src/hle/rt64_present_queue.cpp
-index 2afdfe2510585cdc18d2e67952118e42939e34cc..d06cf0377abee42fd994e4c6bca28ccc1257fa25 100644
+index 2afdfe2510585cdc18d2e67952118e42939e34cc..ecf2f1d44bfe381ba69961d33cfc6229eb69f7a6 100644
 --- a/src/hle/rt64_present_queue.cpp
 +++ b/src/hle/rt64_present_queue.cpp
 @@ -4,10 +4,13 @@
@@ -544,15 +544,91 @@ index 2afdfe2510585cdc18d2e67952118e42939e34cc..d06cf0377abee42fd994e4c6bca28ccc
              writeCursor = nextWriteCursor;
          }
  
-@@ -115,6 +113,7 @@ namespace RT64 {
+@@ -92,6 +90,63 @@ namespace RT64 {
+         presentThread = new std::thread(&PresentQueue::threadLoop, this);
+     }
+ 
++    bool PresentQueue::shouldHoldPresent(const Present &present) {
++        // The menus reuse the same memory for screens of different sizes. For a few frames, the selected address has either parts of another
++        // framebuffer or nothing drawn with the new size yet. The previous picture is kept during that time.
++        const uint32_t MaxHeldPresents = 15;
++        if (!present.screenVI.visible() || present.debuggerFramebuffer.view || viewRDRAM) {
++            return false;
++        }
++
++        // The workload queue only has the lock at this point if it's drawing interpolated frames, which means the framebuffer is valid.
++        std::unique_lock<std::mutex> workloadLock(ext.sharedResources->workloadMutex, std::try_to_lock);
++        if (!workloadLock.owns_lock()) {
++            return false;
++        }
++
++        const FramebufferManager &fbManager = ext.sharedResources->framebufferManager;
++        const hlslpp::uint2 size = present.screenVI.fbSize();
++        const uint32_t width = size.x;
++        const uint32_t height = size.y;
++        const uint32_t addressStart = present.screenVI.fbAddress();
++        const uint32_t addressEnd = addressStart + ((width * height) << present.screenVI.fbSiz() >> 1);
++        const Framebuffer *shownFb = fbManager.find(addressStart);
++        const bool sameWidth = (shownFb != nullptr) && (shownFb->width == width);
++        const uint64_t shownTimestamp = sameWidth ? shownFb->lastWriteTimestamp : 0;
++        if ((uint32_t(shownSize.x) != width) || (uint32_t(shownSize.y) != height)) {
++            // The first frame of the page animation is skipped as well, since the game draws it with no brightness.
++            newSizeFrames = 2;
++            shownSize = size;
++        }
++
++        if ((newSizeFrames > 0) && (shownTimestamp > shownWriteTimestamp)) {
++            newSizeFrames--;
++            shownWriteTimestamp = shownTimestamp;
++        }
++
++        bool overwritten = false;
++        for (const auto &it : fbManager.framebuffers) {
++            const Framebuffer &fb = it.second;
++            const bool otherFb = (&fb != shownFb) || !sameWidth;
++            overwritten = overwritten || (otherFb && (fb.lastWriteTimestamp > shownTimestamp) && fb.overlaps(addressStart, addressEnd));
++        }
++
++        // Always give up after a few frames in case the picture isn't going to be drawn by the GPU.
++        const bool invalid = (newSizeFrames > 0) || overwritten;
++        if (invalid && (heldPresents < MaxHeldPresents)) {
++            heldPresents++;
++            return true;
++        }
++
++        if (!invalid) {
++            heldPresents = 0;
++        }
++
++        newSizeFrames = 0;
++        shownWriteTimestamp = fbManager.writeTimestamp;
++        return false;
++    }
++
+     void PresentQueue::threadPresent(const Present &present, bool &swapChainValid) {
+         FramebufferManager &fbManager = ext.sharedResources->framebufferManager;
+         RenderTargetManager &targetManager = ext.sharedResources->renderTargetManager;
+@@ -114,7 +169,19 @@ namespace RT64 {
+             targetRate = ext.sharedResources->targetRate;
          }
  
++        if (blackBoxEnabled()) {
++            const hlslpp::uint2 size = present.screenVI.visible() ? present.screenVI.fbSize() : hlslpp::uint2();
++            RT64_BLACK_BOX_LOG("  show w=%llu visible=%d address=%06X size=%ux%u siz=%u", (unsigned long long)(present.workloadId), int(present.screenVI.visible()),
++                present.screenVI.fbAddress(), uint32_t(size.x), uint32_t(size.y), present.screenVI.fbSiz());
++        }
++
++        const bool holdPresent = shouldHoldPresent(present);
++        if (holdPresent && blackBoxEnabled()) {
++            RT64_BLACK_BOX_LOG("  hold w=%llu", (unsigned long long)(present.workloadId));
++        }
++
          RenderTarget *colorTarget = nullptr;
 +        uint32_t writtenHeight = 0;
          int32_t framesToPresent = 1;
          bool lockedWorkloadMutex = false;
          InterpolatedFrameCounters &frameCounters = ext.sharedResources->interpolatedFrames[ext.sharedResources->interpolatedFramesIndex];
-@@ -198,19 +197,12 @@ namespace RT64 {
+@@ -198,19 +265,12 @@ namespace RT64 {
  
                  RenderTargetKey colorTargetKey(presentFb->addressStart, presentFb->width, presentFb->siz, Framebuffer::Type::Color);
                  colorTarget = &targetManager.get(colorTargetKey, true);
@@ -577,7 +653,16 @@ index 2afdfe2510585cdc18d2e67952118e42939e34cc..d06cf0377abee42fd994e4c6bca28ccc
                      colorTarget = nullptr;
                  }
  
-@@ -324,6 +316,7 @@ namespace RT64 {
+@@ -299,7 +359,7 @@ namespace RT64 {
+             }
+ 
+             uint32_t swapChainIndex = 0;
+-            const bool presentFrame = (i < framesToPresent) && swapChainValid;
++            const bool presentFrame = (i < framesToPresent) && swapChainValid && !holdPresent;
+             if (presentFrame) {
+                 swapChainValid = ext.swapChain->acquireTexture(acquiredSemaphore.get(), &swapChainIndex);
+             }
+@@ -324,6 +384,7 @@ namespace RT64 {
                      renderParams.filtering = filtering;
                      renderParams.vi = &present.screenVI;
                      renderParams.removeBlackBorders = removeBlackBorders;
@@ -585,7 +670,7 @@ index 2afdfe2510585cdc18d2e67952118e42939e34cc..d06cf0377abee42fd994e4c6bca28ccc
  
                      const bool useDownsampling = (colorTarget->downsampleMultiplier > 1);
                      if (useDownsampling) {
-@@ -354,19 +347,73 @@ namespace RT64 {
+@@ -354,19 +415,73 @@ namespace RT64 {
                      drawHook(commandList, swapChainFramebuffer);
                  }
  
@@ -659,7 +744,7 @@ index 2afdfe2510585cdc18d2e67952118e42939e34cc..d06cf0377abee42fd994e4c6bca28ccc
                  }
              }
  
-@@ -389,21 +436,6 @@ namespace RT64 {
+@@ -389,21 +504,6 @@ namespace RT64 {
                  notifyPresentId(present);
              }
  
@@ -681,7 +766,7 @@ index 2afdfe2510585cdc18d2e67952118e42939e34cc..d06cf0377abee42fd994e4c6bca28ccc
          }
      }
  
-@@ -427,8 +459,11 @@ namespace RT64 {
+@@ -427,8 +527,11 @@ namespace RT64 {
      }
      
      void PresentQueue::threadAdvanceBarrier() {
@@ -695,7 +780,7 @@ index 2afdfe2510585cdc18d2e67952118e42939e34cc..d06cf0377abee42fd994e4c6bca28ccc
      }
  
      void PresentQueue::threadLoop() {
-@@ -457,7 +492,11 @@ namespace RT64 {
+@@ -457,7 +560,11 @@ namespace RT64 {
                  if (presentThreadRunning) {
                      processCursor = threadCursor;
                      threadCursor = (threadCursor + 1) % presents.size();
@@ -709,18 +794,30 @@ index 2afdfe2510585cdc18d2e67952118e42939e34cc..d06cf0377abee42fd994e4c6bca28ccc
              }
  
 diff --git a/src/hle/rt64_present_queue.h b/src/hle/rt64_present_queue.h
-index d4b64c452cf649c6c0e2b85c47e8d2caac6db493..2087a4bb6b777d8162e528ebd6908100b71bd3f0 100644
+index d4b64c452cf649c6c0e2b85c47e8d2caac6db493..6c1f47ddb4cc43ba7d44bcd4f722cd2b6d26aca5 100644
 --- a/src/hle/rt64_present_queue.h
 +++ b/src/hle/rt64_present_queue.h
-@@ -55,6 +55,7 @@ namespace RT64 {
+@@ -55,8 +55,13 @@ namespace RT64 {
          std::unique_ptr<VIRenderer> viRenderer;
          std::unique_ptr<Inspector> inspector;
          ProfilingTimer presentProfiler = ProfilingTimer(120);
 +        std::atomic<uint64_t> submittedFrames{0};
          Timestamp presentTimestamp;
          VIHistory viHistory;
++        hlslpp::uint2 shownSize = { 0, 0 };
++        uint64_t shownWriteTimestamp = 0;
++        uint32_t heldPresents = 0;
++        uint32_t newSizeFrames = 0;
  
-@@ -73,4 +74,4 @@ namespace RT64 {
+         PresentQueue();
+         ~PresentQueue();
+@@ -68,9 +73,10 @@ namespace RT64 {
+         void waitForPresentId(uint64_t waitId);
+         void setup(const External &ext);
+         void threadPresent(const Present &present, bool &swapChainValid);
++        bool shouldHoldPresent(const Present &present);
+         void skipInterpolation();
+         void notifyPresentId(const Present &present);
          void threadAdvanceBarrier();
          void threadLoop();
      };
@@ -952,7 +1049,7 @@ index 4f10425d1279e725437a818752fed5c2f1e1ac8d..538aeab03b37d0f9a2a7253500473298
 \ No newline at end of file
 +};
 diff --git a/src/hle/rt64_workload_queue.cpp b/src/hle/rt64_workload_queue.cpp
-index 5a331aaa8c80148ec467f3d3a511a5b1344bb922..6bbdc93773cd888185aa60aa5fff92b198fd8498 100644
+index 5a331aaa8c80148ec467f3d3a511a5b1344bb922..9dbdeba7cfe85227b1d301e0c7d04293460afd17 100644
 --- a/src/hle/rt64_workload_queue.cpp
 +++ b/src/hle/rt64_workload_queue.cpp
 @@ -4,6 +4,7 @@
@@ -1084,7 +1181,7 @@ index 5a331aaa8c80148ec467f3d3a511a5b1344bb922..6bbdc93773cd888185aa60aa5fff92b1
                      generateInterpolatedFrames = !workload.paused && displayRateAboveOriginal && !interpolationTargetKey.isEmpty();
  
                      const bool resetTicks = !generateInterpolatedFrames || (originalRateForTicks != workload.viOriginalRate) || (displayRateForTicks != workloadConfig.targetRate) || !displayRateAboveOriginal;
-@@ -1116,9 +1155,36 @@ namespace RT64 {
+@@ -1116,9 +1155,44 @@ namespace RT64 {
                          ext.workloadExtrasUploader->submit(ext.workloadGraphicsWorker, { extrasUpload });
                      }
  
@@ -1098,6 +1195,14 @@ index 5a331aaa8c80148ec467f3d3a511a5b1344bb922..6bbdc93773cd888185aa60aa5fff92b1
 +                                for (uint32_t d = 0; d < fbPair.projections[p].gameCallCount; d++) {
 +                                    triangles += fbPair.projections[p].gameCalls[d].callDesc.triangleCount;
 +                                }
++                            }
++
++                            if (frame == 0) {
++                                const FixedRect &r = fbPair.drawColorRect;
++                                const bool drawn = !r.isEmpty();
++                                RT64_BLACK_BOX_LOG("  draw w=%llu pair=%u color=%06X width=%u siz=%u depth=%06X rect=%d,%d-%d,%d calls=%u", (unsigned long long)(workload.workloadId), f,
++                                    fbPair.colorImage.address, fbPair.colorImage.width, fbPair.colorImage.siz, fbPair.depthImage.address,
++                                    drawn ? r.left(false) : 0, drawn ? r.top(false) : 0, drawn ? r.right(true) : 0, drawn ? r.bottom(true) : 0, fbPair.gameCallCount);
 +                            }
 +                        }
 +
@@ -1122,7 +1227,7 @@ index 5a331aaa8c80148ec467f3d3a511a5b1344bb922..6bbdc93773cd888185aa60aa5fff92b1
  
                      // Add total time the frame took to render.
                      renderTimeTotalMicro += workloadTimer.elapsedMicroseconds() - renderTimeMicro;
-@@ -1221,4 +1287,4 @@ namespace RT64 {
+@@ -1221,4 +1295,4 @@ namespace RT64 {
              }
          }
      }

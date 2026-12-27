@@ -34,8 +34,6 @@ Los escenarios y menús de Vigilante 8 son 13 módulos DLL comprimidos que el ju
 | Copia a RAM en Android | Omitirla subió el TECNO de unos 16 a 26 FPS, pero rompe el icono del coche: el juego lee parte de esas imágenes. Hay que omitir solo lo que no lee. Con la versión normal el icono, el terreno y las explosiones se ven bien en 15 s de vídeo |
 | Datos de música corruptos | Una vez el juego se cerró al leer un comando de música imposible. `v8_hook_music_invalid` detiene esa pista en lugar de cerrar el juego, pero no se sabe qué estropea los datos ni se ha visto actuar a la protección |
 | El coche atraviesa a otro coche | Visto por el usuario en el TECNO, sin reproducir. En las partidas medidas los choques se detectan en ambos equipos, y la simulación avanza siempre a 1/60 s, sin depender de los FPS |
-| Tira de restos al salir de «Elige piloto» | Dura un cuadro, sobre los textos de abajo. Visto en el TECNO, causa sin buscar |
-| HUD sobre negro al empezar | Uno o varios cuadros antes de la primera escena, en Windows y en el TECNO. No se sabe si el juego original también lo hace |
 | HUD agrupado en el centro | Conserva su posición 4:3. Falta llevarlo a los lados sin que lo tapen los botones |
 | Idioma | Cambiarlo con el juego abierto no restaura los textos ya traducidos en memoria |
 | Fidelidad 1:1 | Sin comparar con una consola real |
@@ -127,6 +125,7 @@ En Windows, una prueba con la ventana oculta dio entre 59 y 60,5 presentaciones 
 | Durante un cuadro desaparece el terreno y los objetos salen en el sitio de otros: rueda gigante, árbol negro, coche enterrado, vista cambiada | Con el ritmo irregular, RT64 deja cuadros sin emparejar con el anterior, pero subía igualmente las posiciones mezcladas, que eran restos de un cuadro viejo. A 60 FPS fijos no ocurre, y por eso no se veía en Windows | Subir las posiciones mezcladas solo si el cuadro se emparejó | `rt64.patch` |
 | Restos del logo o de la nieve de colores parpadeando en los menús | Los menús solo redibujan lo que cambia, y los cuadros intermedios se pintaban sobre una imagen vieja | Guardar la imagen de partida y empezar cada cuadro intermedio desde ella | `rt64.patch` |
 | Imagen verde y morada al empezar la partida | La memoria de profundidad ocupa la de la última pantalla del menú, que aún se está mostrando | Mostrar negro en lugar de convertir la profundidad en color | `rt64.patch` |
+| Al cambiar de menú: tira de restos, imagen ampliada o rayada y un cuadro negro. HUD sobre negro al empezar la partida | Los menús usan la misma memoria para imágenes de distinto tamaño, y se mostraba antes de dibujar la nueva. El cuadro negro es del juego: el primero de cada giro se dibuja con brillo 0 | `shouldHoldPresent` mantiene la imagen anterior mientras la nueva no es válida, 15 refrescos como máximo | `rt64.patch` |
 | Recuadros negros en explosiones, humo y destellos | Se perdía la mezcla aditiva de la N64 | Detectarla y usar `dstBlend = ONE` | `rt64.patch` |
 | Colores incorrectos en texturas YUV de 16 bits | La N64 guarda color y brillo en mitades distintas de su memoria de texturas | Carga, hash y lectura específicos para ese formato | `rt64.patch` |
 | Pantalla negra al cambiar de modo de vídeo | `osViSetMode` conservaba el estado «negro» anterior | Limpiar ese estado | `N64ModernRuntime.patch` |
@@ -200,7 +199,7 @@ Graba 5 segundos de cada 10 a resolución completa y guarda cada vídeo, una hoj
 python tools/cuadros_rotos.py carpeta
 ```
 
-Lista los cuadros sueltos que no encajan con sus vecinos, cada uno con su línea del registro. Hay que grabar desde antes de abrir el juego. En 80 segundos de Ski Resort en el TECNO, la versión sin arreglar marcó 25 cuadros, y la arreglada 6, todos antes de la partida: el arranque y cambios de menú normales.
+Lista los cuadros sueltos que no encajan con sus vecinos, cada uno con su línea del registro. Hay que grabar desde antes de abrir el juego. En 80 segundos de Ski Resort en el TECNO, la versión sin arreglar marcó 25 cuadros, y la actual ninguno en 60 segundos, incluidos los menús. El registro también indica qué memoria se dibuja (`draw`), cuál se muestra (`show`) y qué imágenes se retienen (`hold`).
 
 Para que el teléfono juegue solo, ejecuta `adb shell setprop debug.v8.autoplay 1` y vuelve a abrir el juego. Con `0` se desactiva. Con `2` solo recorre los menús y luego deja el control a la pantalla táctil, para probar los botones. Es el mismo piloto que `--test-gameplay`, en `include/v8_autopilot.h`. El anterior solo subía la montaña del borde, sin combate: sus cifras no se pueden comparar con las nuevas.
 
