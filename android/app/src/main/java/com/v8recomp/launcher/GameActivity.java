@@ -155,7 +155,9 @@ public final class GameActivity extends Activity
 
     @Override
     public void surfaceCreated(SurfaceHolder holder) {
-        if (!gameStarted && romPath != null && userDir != null) {
+        if (gameStarted) {
+            NativeBridge.nativeSurfaceCreated(holder.getSurface());
+        } else if (romPath != null && userDir != null) {
             gameStarted = NativeBridge.nativeStartGame(
                     holder.getSurface(), romPath, userDir, langCode, widescreen, hd2x, classic);
         }
@@ -172,6 +174,13 @@ public final class GameActivity extends Activity
         if (isFinishing()) {
             NativeBridge.nativeStopGame();
             gameStarted = false;
+        } else if (gameStarted) {
+            // The buttons held when leaving would never be released.
+            touchButtons = 0;
+            touchX = 0.0f;
+            touchY = 0.0f;
+            NativeBridge.nativeSetInput(0, 0.0f, 0.0f);
+            NativeBridge.nativeSurfaceDestroyed();
         }
     }
 

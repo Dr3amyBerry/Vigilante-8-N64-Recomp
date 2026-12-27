@@ -265,8 +265,22 @@ index 2cdcf18f3b2e1729c2ff63684329c9c26770748c..6a074206d7df15fd8e61885a5feb471d
  #   endif
  
          HRESULT res = CreateDXGIFactory2(dxgiFactoryFlags, IID_PPV_ARGS(&dxgiFactory));
+diff --git a/plume_render_interface.h b/plume_render_interface.h
+index 20485570540adaf0d97c50a67c8acfb13cfc8645..1bf3651dc52b6bbbb49720f5c13f532b9c9584ee 100644
+--- a/plume_render_interface.h
++++ b/plume_render_interface.h
+@@ -91,6 +91,9 @@ namespace plume {
+         virtual void wait() = 0;
+         virtual bool resize() = 0;
+         virtual bool needsResize() const = 0;
++
++        // Replaces the window when the system has destroyed the original one. The GPU can't be using the swap chain. Must be resized afterwards.
++        virtual bool setWindow(RenderWindow renderWindow) { return false; }
+         virtual void setVsyncEnabled(bool vsyncEnabled) = 0;
+         virtual bool isVsyncEnabled() const = 0;
+         virtual uint32_t getWidth() const = 0;
 diff --git a/plume_vulkan.cpp b/plume_vulkan.cpp
-index f1dd5032706fe9396c42b1a25075b11ffb308a3d..ff2c4118ebc2713796db618ec7977d8992a74b9f 100644
+index f1dd5032706fe9396c42b1a25075b11ffb308a3d..ed93aebbe39944e9077796244fff1fe1645b4e52 100644
 --- a/plume_vulkan.cpp
 +++ b/plume_vulkan.cpp
 @@ -1195,7 +1195,7 @@ namespace plume {
@@ -434,7 +448,62 @@ index f1dd5032706fe9396c42b1a25075b11ffb308a3d..ff2c4118ebc2713796db618ec7977d89
          createInfo.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
          createInfo.preTransform = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
          createInfo.compositeAlpha = pickedAlphaFlag;
-@@ -2946,12 +3004,16 @@ namespace plume {
+@@ -2349,6 +2407,7 @@ namespace plume {
+         VkResult res = vkCreateSwapchainKHR(commandQueue->device->vk, &createInfo, nullptr, &vk);
+         if (res != VK_SUCCESS) {
+             fprintf(stderr, "vkCreateSwapchainKHR failed with error code 0x%X.\n", res);
++            vk = createInfo.oldSwapchain;
+             return false;
+         }
+ 
+@@ -2400,6 +2459,46 @@ namespace plume {
+         return true;
+     }
+ 
++    bool VulkanSwapChain::setWindow(RenderWindow renderWindow) {
++#   if defined(__ANDROID__) && !defined(PLUME_SDL_VULKAN_ENABLED)
++        assert(renderWindow != nullptr);
++
++        // The images can still be waiting to be shown.
++        {
++            const std::scoped_lock queueLock(*commandQueue->queue->mutex);
++            vkQueueWaitIdle(commandQueue->queue->vk);
++        }
++
++        releaseImageViews();
++        releaseSwapChain();
++
++        VulkanInterface *renderInterface = commandQueue->device->renderInterface;
++        if (surface != VK_NULL_HANDLE) {
++            vkDestroySurfaceKHR(renderInterface->instance, surface, nullptr);
++            surface = VK_NULL_HANDLE;
++        }
++
++        desc.renderWindow = renderWindow;
++
++        VkAndroidSurfaceCreateInfoKHR surfaceCreateInfo = {};
++        surfaceCreateInfo.sType = VK_STRUCTURE_TYPE_ANDROID_SURFACE_CREATE_INFO_KHR;
++        surfaceCreateInfo.window = desc.renderWindow;
++
++        VkResult res = vkCreateAndroidSurfaceKHR(renderInterface->instance, &surfaceCreateInfo, nullptr, &surface);
++        if (res != VK_SUCCESS) {
++            fprintf(stderr, "vkCreateAndroidSurfaceKHR failed with error code 0x%X.\n", res);
++            return false;
++        }
++
++        // Required before creating a swap chain. The result can't change, as it's the same device and queue.
++        VkBool32 presentSupported = false;
++        res = vkGetPhysicalDeviceSurfaceSupportKHR(commandQueue->device->physicalDevice, commandQueue->familyIndex, surface, &presentSupported);
++        return (res == VK_SUCCESS) && presentSupported;
++#   else
++        return false;
++#   endif
++    }
++
+     bool VulkanSwapChain::needsResize() const {
+         uint32_t windowWidth, windowHeight;
+         getWindowSize(windowWidth, windowHeight);
+@@ -2946,12 +3045,16 @@ namespace plume {
          switch (interfacePipeline->type) {
          case VulkanPipeline::Type::Compute: {
              const VulkanComputePipeline *computePipeline = static_cast<const VulkanComputePipeline *>(interfacePipeline);
@@ -453,7 +522,7 @@ index f1dd5032706fe9396c42b1a25075b11ffb308a3d..ff2c4118ebc2713796db618ec7977d89
              break;
          }
          case VulkanPipeline::Type::Raytracing: {
-@@ -3208,7 +3270,15 @@ namespace plume {
+@@ -3208,7 +3311,15 @@ namespace plume {
          const VulkanTexture *srcTexture = static_cast<const VulkanTexture *>(srcLocation.texture);
          const VulkanBuffer *dstBuffer = static_cast<const VulkanBuffer *>(dstLocation.buffer);
          const VulkanBuffer *srcBuffer = static_cast<const VulkanBuffer *>(srcLocation.buffer);
@@ -470,7 +539,7 @@ index f1dd5032706fe9396c42b1a25075b11ffb308a3d..ff2c4118ebc2713796db618ec7977d89
              assert(dstTexture != nullptr);
              assert(srcBuffer != nullptr);
  
-@@ -3627,6 +3697,11 @@ namespace plume {
+@@ -3627,6 +3738,11 @@ namespace plume {
  
          if (res != VK_SUCCESS) {
              fprintf(stderr, "vkQueueSubmit failed with error code 0x%X.\n", res);
@@ -482,7 +551,7 @@ index f1dd5032706fe9396c42b1a25075b11ffb308a3d..ff2c4118ebc2713796db618ec7977d89
              return;
          }
      }
-@@ -3635,9 +3710,29 @@ namespace plume {
+@@ -3635,9 +3751,29 @@ namespace plume {
          assert(fence != nullptr);
  
          VulkanCommandFence *interfaceFence = static_cast<VulkanCommandFence *>(fence);
@@ -513,7 +582,7 @@ index f1dd5032706fe9396c42b1a25075b11ffb308a3d..ff2c4118ebc2713796db618ec7977d89
              return;
          }
  
-@@ -3900,6 +3995,39 @@ namespace plume {
+@@ -3900,6 +4036,39 @@ namespace plume {
          deviceFeatures.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
          deviceFeatures.pNext = featuresChain;
          vkGetPhysicalDeviceFeatures2(physicalDevice, &deviceFeatures);
@@ -553,7 +622,7 @@ index f1dd5032706fe9396c42b1a25075b11ffb308a3d..ff2c4118ebc2713796db618ec7977d89
  
          // Check for properties.
          if (rayTracingFound) {
-@@ -4154,6 +4282,38 @@ namespace plume {
+@@ -4154,6 +4323,38 @@ namespace plume {
          if (!nullDescriptorSupported) {
              nullBuffer = createBuffer(RenderBufferDesc::DefaultBuffer(16, RenderBufferFlag::VERTEX));
          }
@@ -592,7 +661,7 @@ index f1dd5032706fe9396c42b1a25075b11ffb308a3d..ff2c4118ebc2713796db618ec7977d89
      }
  
      VulkanDevice::~VulkanDevice() {
-@@ -4429,7 +4589,31 @@ namespace plume {
+@@ -4429,7 +4630,31 @@ namespace plume {
          }
      }
  
@@ -625,10 +694,18 @@ index f1dd5032706fe9396c42b1a25075b11ffb308a3d..ff2c4118ebc2713796db618ec7977d89
  
          if (allocator != VK_NULL_HANDLE) {
 diff --git a/plume_vulkan.h b/plume_vulkan.h
-index 0a1edbe31df57f614314d0d076c1c6051074de60..b0b43d2f27b630addc6bdd3c1971dee03de9491c 100644
+index 0a1edbe31df57f614314d0d076c1c6051074de60..0e5919bf384c9d850673af2e04560116c4ca3764 100644
 --- a/plume_vulkan.h
 +++ b/plume_vulkan.h
-@@ -407,6 +407,7 @@ namespace plume {
+@@ -248,6 +248,7 @@ namespace plume {
+         void wait() override;
+         bool resize() override;
+         bool needsResize() const override;
++        bool setWindow(RenderWindow renderWindow) override;
+         void setVsyncEnabled(bool vsyncEnabled) override;
+         bool isVsyncEnabled() const override;
+         uint32_t getWidth() const override;
+@@ -407,6 +408,7 @@ namespace plume {
          VulkanInterface *renderInterface = nullptr;
          VkPhysicalDevice physicalDevice = VK_NULL_HANDLE;
          VkPhysicalDeviceProperties physicalDeviceProperties = {};
@@ -636,7 +713,7 @@ index 0a1edbe31df57f614314d0d076c1c6051074de60..b0b43d2f27b630addc6bdd3c1971dee0
          VmaAllocator allocator = VK_NULL_HANDLE;
          uint32_t queueFamilyIndices[3] = {};
          std::vector<VulkanQueueFamily> queueFamilies;
-@@ -417,6 +418,13 @@ namespace plume {
+@@ -417,6 +419,13 @@ namespace plume {
          std::unique_ptr<RenderBuffer> nullBuffer;
          bool loadStoreOpNoneSupported = false;
          bool nullDescriptorSupported = false;

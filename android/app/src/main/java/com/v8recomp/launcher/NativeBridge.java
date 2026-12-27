@@ -39,6 +39,10 @@ public final class NativeBridge {
 
     public static native void nativeStopGame();
 
+    /** The game stays frozen between these two calls. */
+    public static native void nativeSurfaceDestroyed();
+    public static native void nativeSurfaceCreated(Surface surface);
+
     public static native void nativeSetInput(int buttons, float stickX, float stickY);
 
     public static native void nativeSetLanguage(int langCode);

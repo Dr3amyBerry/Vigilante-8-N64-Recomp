@@ -12,7 +12,8 @@ El detalle técnico de cada punto está en [docs/ESTADO.md](docs/ESTADO.md).
 6. **HUD en pantalla ancha**: aprovechar los lados sin quedar debajo de los botones táctiles. Después, que el usuario pueda recolocarlo.
 7. **Texto legal en el menú principal**: al pulsar START muy pronto, a veces queda un recuadro negro con el texto del título debajo de las opciones. Visto en el TECNO.
 8. **Configurar los controles desde el launcher**: sensibilidad, asignación de botones y posición de los botones táctiles, para mando, teclado y pantalla táctil.
-9. **Volver al juego en Android** después de salir a inicio o contestar una llamada: la partida sigue, pero la imagen no vuelve. Hay que entregar la superficie nueva al motor.
+9. **Perfiles de ajustes gráficos** en el launcher.
+10. **Cierre con fallo al salir con MENU** en Android: visto una vez, no se ha repetido en dos intentos. El hilo del juego seguía en marcha mientras se liberaba su memoria.
 
 ## Pruebas que faltan
 

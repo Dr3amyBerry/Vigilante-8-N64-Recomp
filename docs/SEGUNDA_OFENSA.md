@@ -62,6 +62,8 @@ Direcciones del primer juego, para saber qué se busca y cómo reconocerlo.
 - **La Mali-G52 no tiene `descriptor_indexing`** y D3D12 cuelga la AMD de pruebas: usar Vulkan en los dos equipos.
 - **RT64 podía escribir fuera de la memoria de texturas** al saltar filas en una carga. Ya está corregido en `rt64.patch`; si se parte de un RT64 limpio, hay que llevarse ese arreglo.
 - **Una prueba necesita una referencia fiable.** La de texturas daba diferencias porque el código original también fallaba. Se vio al compararlo con una versión sencilla, sin atajos.
+- **Hay pantallas que el juego dibuja una sola vez.** Cualquier regla que espere «al siguiente cuadro» necesita una salida por tiempo, o la pantalla se queda en negro.
+- **Al volver a una app de Android la superficie es otra.** Hay que cambiarla y repintar. El juego cuenta refrescos y no tiempo real, así que basta con parar los refrescos para pausarlo sin saltos.
 - **No todo es un fallo.** El coche aplastado con las ruedas torcidas es del juego original. Conviene mirar la consola o un vídeo antes de arreglar.
 
 ## Rendimiento

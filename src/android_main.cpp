@@ -24,6 +24,7 @@
 #include <thread>
 #include <vector>
 
+#include "hle/rt64_android_window.h"
 #include "librecomp/game.hpp"
 #include "librecomp/overlays.hpp"
 #include "librecomp/rsp.hpp"
@@ -60,6 +61,7 @@ namespace {
     AAudioStream* g_audio_stream = nullptr;
     uint32_t g_audio_freq = 22050;
     std::mutex g_audio_mutex;
+    bool g_audio_paused = false;
 
     int16_t g_ring[kRingCapacity * 2] = {};
     size_t g_ring_read = 0;
@@ -81,6 +83,11 @@ namespace {
         const uint32_t in_rate = (g_audio_freq >= 8000 && g_audio_freq <= 96000) ? g_audio_freq : 22050;
         const double step = static_cast<double>(in_rate) / static_cast<double>(kOutRate);
         const size_t prime_threshold = (in_rate * 25) / 1000;
+
+        if (g_audio_paused) {
+            std::memset(out, 0, out_frames * 2 * sizeof(int16_t));
+            return AAUDIO_CALLBACK_RESULT_CONTINUE;
+        }
 
         if (!g_audio_primed) {
             if (g_ring_count < prime_threshold) {
@@ -166,6 +173,18 @@ namespace {
         g_ring_read = g_ring_write = g_ring_count = 0;
         g_resample_pos = 0.0;
         g_audio_primed = false;
+    }
+
+    void audio_set_paused(bool paused) {
+        std::lock_guard<std::mutex> lock(g_audio_mutex);
+        g_audio_paused = paused;
+        g_audio_primed = false;
+        if (!g_audio_stream) return;
+        if (paused) {
+            AAudioStream_requestPause(g_audio_stream);
+        } else {
+            AAudioStream_requestStart(g_audio_stream);
+        }
     }
 
     void audio_set_frequency(uint32_t freq) {
@@ -277,7 +296,11 @@ namespace {
     }
 
     void update_gfx(void*) {}
-    void on_vi() {}
+    // The game counts screen refreshes to know how much time has passed, so holding them freezes the match while the
+    // application is in the background and it continues from the same instant.
+    void on_vi() {
+        RT64::androidWindow.waitUntilAvailable();
+    }
 
     void on_gfx_init() {
         LOGI("Graphics initialized (Android Vulkan), starting Vigilante 8!");
@@ -438,10 +461,9 @@ namespace {
 
         recomp::start(cfg);
         audio_close();
-        if (g_native_window) {
-            ANativeWindow_release(g_native_window);
-            g_native_window = nullptr;
-        }
+        // The renderer keeps the only reference to the window, as it can replace it. It's not needed anymore, but the process
+        // ends right after this.
+        g_native_window = nullptr;
         g_running.store(false);
         LOGI("V8 engine exited cleanly.");
     }
@@ -478,6 +500,7 @@ Java_com_v8recomp_launcher_NativeBridge_nativeStartGame(
         return JNI_FALSE;
     }
     g_native_window = win;
+    RT64::androidWindow.reset();
 
     const char* rom_c = env->GetStringUTFChars(jRomPath, nullptr);
     const char* dir_c = env->GetStringUTFChars(jUserDir, nullptr);
@@ -498,7 +521,29 @@ Java_com_v8recomp_launcher_NativeBridge_nativeStartGame(
 }
 
 JNIEXPORT void JNICALL
+Java_com_v8recomp_launcher_NativeBridge_nativeSurfaceDestroyed(JNIEnv*, jclass) {
+    if (!g_running.load()) return;
+    LOGI("Surface destroyed, pausing the game");
+    audio_set_paused(true);
+    RT64::androidWindow.surfaceDestroyed();
+}
+
+JNIEXPORT void JNICALL
+Java_com_v8recomp_launcher_NativeBridge_nativeSurfaceCreated(JNIEnv* env, jclass, jobject surface) {
+    if (!g_running.load()) return;
+    ANativeWindow* win = ANativeWindow_fromSurface(env, surface);
+    if (!win) {
+        LOGE("ANativeWindow_fromSurface returned null");
+        return;
+    }
+    LOGI("Surface created, resuming the game");
+    RT64::androidWindow.surfaceCreated(win);
+    audio_set_paused(false);
+}
+
+JNIEXPORT void JNICALL
 Java_com_v8recomp_launcher_NativeBridge_nativeStopGame(JNIEnv*, jclass) {
+    RT64::androidWindow.stop();
     if (g_running.load()) {
         LOGI("Stopping V8 engine...");
         ultramodern::quit();
