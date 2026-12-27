@@ -27,7 +27,7 @@ Los escenarios y menús de Vigilante 8 son 13 módulos DLL comprimidos que el ju
 
 | Problema | Qué se sabe |
 | --- | --- |
-| 60 FPS sostenidos en Android | El juego dibujaba el doble de cuadros de los que se veían. Ya está corregido, pero falta medirlo en el TECNO. Ver [Rendimiento](#rendimiento) |
+| 60 FPS sostenidos en Android | El juego dibujaba el doble de cuadros de los que se veían. Ya está corregido. El TECNO va de 14 a 26 FPS en partida. Ver [Rendimiento](#rendimiento) |
 | Pantalla ancha en Android | Corregida y comprobada en Windows en las 11 arenas. Falta probarla en el TECNO |
 | Parpadeo de texturas y z-fighting | Una causa probable, ya corregida: el juego dibujaba sobre la imagen que se estaba mostrando. En 60 cuadros seguidos de Oil Field no hay parpadeo; en Ski Resort solo queda el de los bordes finos de árboles y huellas. Falta confirmarlo en el TECNO |
 | Logo al volver de la demo | Confirmado en Windows con una captura del título. Falta verlo en el TECNO |
@@ -81,6 +81,34 @@ Este ajuste es distinto de la opción HD 2× del launcher, que multiplica la res
 **Los FPS reales no son las imágenes presentadas.** Cada cuadro del juego envía dos listas de dibujo, y las demos están fijadas a 30 FPS por el propio juego (repiten una partida grabada). La línea `Perf` del registro termina en `game/s`, que cuenta los cuadros reales. Para medir 60 FPS hay que jugar una partida o usar `--test-gameplay`.
 
 En partida el juego no esperaba al refresco: en Windows dibujaba 120 cuadros por segundo para mostrar 60. `v8_hook_wait_tick` (en `0x8012B8B8`) espera al siguiente refresco. Medido en Ski Resort, con la ventana oculta a 1200 × 540: 60 cuadros por segundo, y 60 imágenes distintas en 60 capturas seguidas. Se mantiene en 60 con el terreno ampliado y con rivales cerca.
+
+### Qué limita al TECNO en partida
+
+Medido el 27 de diciembre de 2026 en la primera arena de la partida automática, en Ultra y 60 FPS. Empieza en una zona ligera (unos 25 FPS) y pasa a una pesada (14 a 19). El hilo gráfico (`Gfx Thread`) está ocupado o esperando a la GPU el 98 % del tiempo, y el resto del juego lo espera a él.
+
+En la zona pesada, a unos 16 FPS, cada cuadro dura unos 62 ms. Ese hilo los reparte así:
+
+| Parte | ms por cuadro |
+| --- | --- |
+| Esperar a la GPU mientras dibuja la copia para la memoria del juego | 27 |
+| Preparar texturas, sobre todo calcular su huella para reconocerlas | 7 |
+| Leer e interpretar la lista de dibujo, preparar los dibujos y otros | 15 |
+| Comprobar si el juego cambió la memoria (`checkRDRAM`) | 4 |
+| Actualizar la pantalla, repitiendo huellas y copias | 4 |
+| Escribir la copia en la memoria del juego | 2 |
+
+RT64 dibuja cada escena **dos veces**: una para la memoria del juego y otra para la pantalla. Se alternaron las dos variantes dentro de la misma partida para medir cuánto cuesta la primera:
+
+| Zona | Normal | Sin la copia |
+| --- | --- | --- |
+| Ligera | 24 a 26 FPS | 56 a 58 FPS |
+| Pesada | 15 a 17 FPS | 23 a 27 FPS |
+
+Es un techo, no una mejora lista: sin la copia se rompen el icono del coche y otros efectos. Hay que conservar solo lo que el juego lee.
+
+**Descartado con datos:** el emparejado de cuadros no llega al 1 %, y fijar el hilo gráfico a los núcleos grandes no dio una mejora clara (sin la copia, ninguna). El sonido usa el 20 % de un núcleo, pero va en paralelo y no frena.
+
+Para repetirlo, el APK permite usar `simpleperf` por USB sin root.
 
 **Las tablas siguientes son anteriores a ese cambio y se tomaron en demos.** Sirven para comparar modos entre sí, pero no indican los FPS en partida. Hay que repetirlas.
 

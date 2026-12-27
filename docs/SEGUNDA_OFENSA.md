@@ -1,0 +1,63 @@
+# Notas para Vigilante 8: 2nd Offense
+
+Lo aprendido con el primer juego, ordenado para no repetir el camino. Todo lo que aparece como **comprobado** se refiere a Vigilante 8 (USA). De 2nd Offense todavía no se ha abierto la ROM: que comparta motor, módulos y formatos es una suposición razonable, no un dato.
+
+## Qué se aprovecha
+
+| Parte | ¿Sirve tal cual? |
+| --- | --- |
+| Parches de RT64, plume y zstd | Sí, son del renderizador. Conviene repasar los que se ajustaron mirando este juego: profundidad suave, recortes a pantalla completa y `shouldHoldPresent` |
+| Parches de N64Recomp y N64ModernRuntime | Sí |
+| Launcher de Android, controles, audio, medición y caja negra | Sí. Cambian el SHA-256 de la ROM, el nombre y el identificador del paquete |
+| `src/v8_hooks.cpp` | La lógica sí, si el motor es el mismo. **Ninguna dirección** |
+| Traducción | El mecanismo sí, los textos no |
+| Símbolos, configuración local y tablas de módulos | No. Se generan de la ROM nueva |
+
+## Orden de trabajo
+
+1. **Comprobar la ROM.** Anotar región, SHA-256, punto de entrada y microcódigos de gráficos y audio. RT64 escribe el gráfico detectado: `matched GBI`.
+2. **Separar código y datos** del binario principal y buscar los módulos comprimidos.
+3. **Encontrar las funciones de libultra** antes que las del juego. Las que tocan hardware directamente se sustituyen; las del Controller Pak deben responder «sin memoria conectada» o los menús se bloquean.
+4. **Enganchar la carga y descarga de módulos.** Sin eso, la primera llamada a una arena cierra el juego.
+5. **Arrancar en Windows** hasta los menús. Después una partida, y solo entonces Android.
+6. **Montar las herramientas** antes de arreglar nada visual: partida automática, elección de arena, caja negra y `cuadros_rotos.py`. Sin ellas se perdió mucho tiempo mirando vídeos.
+7. **Limitar a un cuadro por refresco** y medir los FPS reales con el contador del bucle.
+8. **Pantalla ancha**, siempre a la vez que los búferes ampliados.
+9. **Rendimiento**, con un perfil delante.
+
+## Qué hay que volver a localizar
+
+Direcciones del primer juego, para saber qué se busca y cómo reconocerlo.
+
+| Qué | Vigilante 8 | Cómo reconocerlo |
+| --- | --- | --- |
+| Carga y descarga de módulos | `0x80128F5C`, `0x80129078` | Recibe una ruta `TERRAIN\...` o `SHELL.DLL` y devuelve la dirección base |
+| Lectura del mando con espera activa | `0x80128A3C` | Bucle que compara dos índices del búfer de mandos. Sin ceder el turno, el audio se queda sin tiempo |
+| Contador del bucle principal | `0x80190ACC` | Sube uno por cuadro real. Es la única medida de FPS fiable |
+| Espera del refresco | `0x8012B8B8` | Resta dos contadores de refrescos, `0x80181740` y `0x8018152C` |
+| Tamaño de la vista | `0x801981C4`, `0x80198230` | Ancho y alto de la cámara, 640 en Ultra |
+| Matriz de la cámara | `0x80198238` | Enteros de 16 bits divididos entre 4096 |
+| Modo de juego y pantalla dividida | `0x80181561`, `0x80181530` | 0 aventura, 1 arcade |
+| Resolución del Expansion Pak | `0x80190158` | 0, 1 o 2 |
+| Descarte por ancho de cámara | Ver [Pantalla ancha](ESTADO.md#pantalla-ancha) | Comparaciones con el ancho de la vista |
+| Búferes de terreno y listas de dibujo | Ver [Pantalla ancha](ESTADO.md#pantalla-ancha) | Dos copias seguidas que se alternan por cuadro |
+| Lectura de la profundidad por la CPU | `0x80142224` | Los destellos miran si algo tapa la luz. Es el único lector de profundidad encontrado |
+| Reproductor de música | `0x80162440`, `0x80162470` | Tabla de 45 comandos |
+
+## Trampas que costaron tiempo
+
+- **Las imágenes presentadas no son FPS.** Cada cuadro envía dos listas de dibujo (escena y HUD) y las demos van fijas a 30.
+- **El ensamblador escrito a mano** de `realloc` y `calloc` vuelve por un registro que no es el habitual y necesita un arreglo manual.
+- **Dividir entre cero** no detiene una N64, pero sí un PC.
+- **El juego lee la imagen que dibuja.** El icono del coche sale de ahí. Quitar la copia a RAM da FPS y rompe el icono.
+- **Los menús comparten memoria** entre imágenes de distinto tamaño, y también con la profundidad de la partida.
+- **Más terreno a la vista desborda los búferes.** Ampliar la vista sin moverlos corrompe memoria y el fallo sale en otro sitio.
+- **Un fallo que solo sale en el móvil puede ser de ritmo.** Las posiciones viejas aparecían solo con FPS irregulares. En Windows se reproducen forzando el desajuste.
+- **Comparar dos versiones exige la misma escena.** La primera arena pasa de 25 a 15 FPS al cambiar de zona. Es mejor alternar las dos variantes dentro de una partida.
+- **Comprobar que la prueba prueba algo.** Un interruptor mal colocado dio dos resultados idénticos y casi una conclusión falsa.
+- **La Mali-G52 no tiene `descriptor_indexing`** y D3D12 cuelga la AMD de pruebas: usar Vulkan en los dos equipos.
+- **No todo es un fallo.** El coche aplastado con las ruedas torcidas es del juego original. Conviene mirar la consola o un vídeo antes de arreglar.
+
+## Rendimiento
+
+Lo medido en el primer juego está en [Rendimiento](ESTADO.md#rendimiento). La regla que sirve para el segundo: primero mirar qué hilo está ocupado todo el tiempo y separar su trabajo de sus esperas. Optimizar cualquier otro hilo no sube los FPS.
