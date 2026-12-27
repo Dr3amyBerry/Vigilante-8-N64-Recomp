@@ -9,8 +9,8 @@ Analizada la versión USA el 27 de diciembre de 2026 (SHA-256 `46bc15e6fa247275c
 - **Es el mismo motor.** De 1.113 funciones del binario principal de Vigilante 8, 573 aparecen idénticas si no se cuentan las direcciones. Otras 258 se parecen mucho.
 - **Mismos formatos:** compresión LZSS, árbol de archivos (raíz en `0x80195040`) y módulos reubicables. Los 28 módulos se descomprimen y sus reubicaciones terminan bien.
 - **Microcódigos:** gráficos F3DEX 2.08 (el primero usa 2.06) y audio `n_aspMain` idéntico, en `0x442E0` de la ROM.
-- **8 arenas** en `LEVELS\\`: Harbor, Steel Mill, Bayou, Olympic, Nuclear, Launch, Route 66 y Oilfield.
-- **Novedad:** 18 módulos pequeños en `SHARED\\`, con nombres que parecen de vehículos. Habrá varios cargados a la vez junto a la arena, y el registro de módulos tiene que admitirlo.
+- **8 arenas** en `LEVELS`: Harbor, Steel Mill, Bayou, Olympic, Nuclear, Launch, Route 66 y Oilfield.
+- **Novedad:** 18 módulos pequeños en `SHARED`, con nombres que parecen de vehículos. Habrá varios cargados a la vez junto a la arena, y el registro de módulos tiene que admitirlo.
 - **Traducción:** N64Recomp procesa 1.643 funciones y solo rechaza 21. Casi todas son rutinas del sistema, que sustituye el runtime.
 
 Lo siguiente es identificar esas 21 y las funciones de libultra que han cambiado, y después arrancar en Windows.
