@@ -4,12 +4,11 @@ El detalle técnico de cada punto está en [docs/ESTADO.md](docs/ESTADO.md).
 
 ## Prioridad actual: 60 FPS, pantalla ancha y fidelidad visual
 
-1. **60 FPS sostenidos** en Windows y Android, también en combate y transiciones, con la resolución alta del Expansion Pak.
-2. **Resolución del Expansion Pak por defecto.** El juego ya detecta 8 MB. Falta que arranque en High o Ultra en lugar de Normal.
-3. **Pantalla ancha sin cortar el coche.** Hoy se recorta la vista vertical para llenar el ancho.
-4. **Efectos que siguen en 4:3**, texturas que parpadean o se superponen y z-fighting.
-5. **Logo de «PULSA START»** al volver de la demo: hay un arreglo, falta confirmarlo.
-6. **HUD en pantalla ancha**: aprovechar los lados sin quedar debajo de los botones táctiles. Después, que el usuario pueda recolocarlo.
+1. **60 FPS sostenidos** en Windows y Android, también en combate y transiciones, con el modo Ultra del Expansion Pak, que ya es el predeterminado. En el TECNO va a 47.
+2. **Pantalla ancha sin cortar el coche.** Hoy se recorta la vista vertical para llenar el ancho.
+3. **Efectos que siguen en 4:3**, texturas que parpadean o se superponen y z-fighting.
+4. **Logo de «PULSA START»** al volver de la demo: hay un arreglo, falta confirmarlo.
+5. **HUD en pantalla ancha**: aprovechar los lados sin quedar debajo de los botones táctiles. Después, que el usuario pueda recolocarlo.
 
 ## Pruebas que faltan
 

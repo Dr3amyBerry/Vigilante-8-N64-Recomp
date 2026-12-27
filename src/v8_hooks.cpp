@@ -9,9 +9,13 @@ extern "C" void yield_self_1ms(uint8_t* rdram);
 #include <algorithm>
 #include <cctype>
 #include <cstdio>
+#include <cstdlib>
 #include <mutex>
 #include <string>
 #include <unordered_map>
+#ifdef __ANDROID__
+#include <sys/system_properties.h>
+#endif
 
 namespace {
     std::mutex g_dll_mutex;
@@ -66,12 +70,43 @@ namespace {
         }
         return nullptr;
     }
+
+    // Expansion Pak video mode shown as "Resolution" in the pause menu:
+    // 0 = Normal (320 wide), 1 = High (480), 2 = Ultra (640).
+    constexpr uint32_t kResolutionAddr = 0x190158u;
+
+    int default_resolution() {
+        const char* value = std::getenv("V8_RESOLUTION");
+#ifdef __ANDROID__
+        char prop[PROP_VALUE_MAX] = {};
+        if (__system_property_get("debug.v8.resolution", prop) > 0) value = prop;
+#endif
+        return (value && value[0] >= '0' && value[0] <= '2') ? value[0] - '0' : 2;
+    }
+
+    // The shell resets the mode to Normal every time it starts. Apply our default when an
+    // arena loads, and keep whatever the player picked in the pause menu for the next one.
+    void sync_resolution(uint8_t* rdram, const std::string& path) {
+        static int resolution = default_resolution();
+        static bool arena_loaded = false;
+        const std::string dll = to_upper_ascii(path);
+        uint8_t& mode = rdram[kResolutionAddr ^ 3u];
+        if (dll.find("TERRAIN\\") != std::string::npos) {
+            mode = static_cast<uint8_t>(resolution);
+            arena_loaded = true;
+            fprintf(stderr, "[V8] Resolution mode %d\n", resolution);
+        } else if (arena_loaded && dll.find("SHELL.DLL") != std::string::npos) {
+            if (mode <= 2) resolution = mode;
+            arena_loaded = false;
+        }
+    }
 }
 
 extern "C" void v8_hook_load_dll_begin(uint8_t* rdram, recomp_context* ctx) {
     uint32_t path_addr = static_cast<uint32_t>(ctx->r4);
     g_pending_dll_path = read_n64_cstring(rdram, path_addr);
     fprintf(stderr, "[V8] LoadDLL(\"%s\")\n", g_pending_dll_path.c_str());
+    sync_resolution(rdram, g_pending_dll_path);
     fflush(stderr);
 }
 

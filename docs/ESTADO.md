@@ -27,7 +27,7 @@ Los escenarios y menús de Vigilante 8 son 13 módulos DLL comprimidos que el ju
 
 | Problema | Qué se sabe |
 | --- | --- |
-| 60 FPS sostenidos | El TECNO presenta 56,6 imágenes por segundo de media en las demos. Ver [Rendimiento](#rendimiento) |
+| 60 FPS sostenidos | En Ultra, el TECNO presenta 47 imágenes por segundo de media en la demo de prueba; en Normal, 57,8. Ver [Rendimiento](#rendimiento) |
 | El coche se corta en pantalla ancha | El juego no envía el terreno que queda fuera de su cámara 4:3. Para no mostrar huecos se amplía la imagen y se recorta la vista vertical, con un desplazamiento fijo (`cameraOffset`, en `rt64_framebuffer_renderer.cpp`). La solución de fondo es ampliar el descarte del propio juego y dejar de recortar |
 | Efectos en 4:3 | Los efectos se distinguen del HUD con una regla aproximada (`worldEffect`: usan profundidad o mezcla aditiva). Los que no la cumplen se quedan en 4:3 |
 | Explosiones con el borde inferior recto | Visible en el TECNO. Falta comparar con el juego original para saber si es un fallo |
@@ -46,13 +46,31 @@ Tampoco se ha jugado una partida completa con un mando real ni se ha importado l
 
 Ya está activo: el runtime informa al juego de 8 MB. Con más de 6,3 MB, el juego añade **Resolution** al menú de pausa, con las opciones Normal, High y Ultra.
 
-El valor se guarda en un byte en `0x80190158` (0 Normal, 1 High, 2 Ultra) y el juego lo pone a 0 al arrancar. Para que la resolución alta sea la predeterminada hay que cambiar ese valor inicial y volver a medir el rendimiento. Todas las mediciones de este documento son en Normal.
+**Cada arena empieza en Ultra.** El valor se guarda en un byte en `0x80190158` (0 Normal, 320 píxeles de ancho; 1 High, 480; 2 Ultra, 640) y los menús lo ponen a 0 cada vez que se abren. `sync_resolution`, en `src/v8_hooks.cpp`, lo fija al cargar la arena y conserva para la siguiente lo que el jugador elija en pausa. Esa conservación no se ha probado a mano todavía.
+
+Para comparar modos sin recompilar, usa la variable `V8_RESOLUTION=0|1|2` en Windows o `adb shell setprop debug.v8.resolution 0|1|2` en Android y vuelve a abrir el juego.
 
 Este ajuste es distinto de la opción HD 2× del launcher, que multiplica la resolución interna de RT64.
 
 ## Rendimiento
 
-Medido con `tools/medir_android.py` en el TECNO, con pantalla completa, 60 FPS y resolución 1×. Son 3 minutos del bucle de demos, incluidas Canyonlands y Oil Field. Los menús estáticos no cuentan.
+Todo se midió con `tools/medir_android.py` en el TECNO, con pantalla completa, 60 FPS y resolución 1×.
+
+### Por resolución del juego
+
+Primera arena de la demo, 30 segundos por modo:
+
+| Modo | Presentadas por segundo | Generadas por el juego | Cuadros de más de 20 ms |
+| --- | --- | --- | --- |
+| Normal | 57,8 | 52,4 | 4,8 % |
+| High | 50,1 | 42,8 | 20,9 % |
+| Ultra (predeterminado) | 47,0 | 39,1 | 26,1 % |
+
+El rendimiento baja al subir la resolución, lo que apunta a la GPU como límite principal. Aun así, Normal tampoco llega a 60 fijos, así que hay otro coste que no depende de los píxeles.
+
+### Sesión de 3 minutos en Normal
+
+Son 3 minutos del bucle de demos, incluidas Canyonlands y Oil Field. Los menús estáticos no cuentan.
 
 | Medida | Resultado |
 | --- | --- |
@@ -65,7 +83,7 @@ Medido con `tools/medir_android.py` en el TECNO, con pantalla completa, 60 FPS y
 
 - La temperatura exterior se mantuvo estable, así que en esta prueba las caídas no parecen deberse al calor. Falta una sesión larga.
 - La mayoría de los cuadros tardíos duran 33 ms: el cuadro pierde un refresco completo de la pantalla.
-- El juego genera menos cuadros de los que se presentan. Hay que averiguar si el límite está en la CPU, en la GPU o en la espera entre ambas.
+- El juego genera menos cuadros de los que se presentan. El siguiente paso es medir por separado el tiempo de CPU y de GPU.
 
 En Windows, una prueba con la ventana oculta dio entre 59 y 60,5 presentaciones por segundo en Oil Field, Valley Farms y Wild West. Es anterior a los últimos cambios y falta repetirla.
 
