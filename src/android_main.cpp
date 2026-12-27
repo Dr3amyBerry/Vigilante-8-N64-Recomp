@@ -230,14 +230,16 @@ namespace {
         *x = g_input_x.load(std::memory_order_relaxed);
         *y = g_input_y.load(std::memory_order_relaxed);
         // Test driver: adb shell setprop debug.v8.autoplay 1, then reopen the game.
-        static const bool autoplay = [] {
+        // 2 only walks through the menus and then leaves the controls to the touch screen.
+        static const char autoplay = [] {
             char value[PROP_VALUE_MAX] = {};
-            return __system_property_get("debug.v8.autoplay", value) > 0 && value[0] == '1';
+            return __system_property_get("debug.v8.autoplay", value) > 0 ? value[0] : '0';
         }();
-        if (autoplay) {
+        if (autoplay == '1' || autoplay == '2') {
             static const auto start = std::chrono::steady_clock::now();
             const std::chrono::duration<double> elapsed = std::chrono::steady_clock::now() - start;
-            v8::autopilot(static_cast<int>(elapsed.count() * 60.0), *buttons, *x);
+            const int tick = static_cast<int>(elapsed.count() * 60.0);
+            if (autoplay == '1' || tick < 950) v8::autopilot(tick, *buttons, *x);
             *y = 0.0f;
         }
         return true;

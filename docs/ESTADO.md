@@ -19,7 +19,7 @@ Los escenarios y menús de Vigilante 8 son 13 módulos DLL comprimidos que el ju
 
 - Arranque, menús, demos y audio en Windows y Android.
 - Launcher de Android a pantalla completa, con selección de ROM verificada por SHA-256.
-- Controles táctiles y mandos. Traducción al español de menús y pantallas de carga.
+- Controles táctiles y mandos. C▲ mira hacia atrás mientras se mantiene, como en el original. Un dedo que se desliza desde otro botón ya no lo activa. Traducción al español de menús y pantallas de carga.
 - Modos 60 FPS y Clásico. En Windows se alternan con `F10`; en Android, desde el launcher.
 - Detección del Expansion Pak (ver más abajo).
 
@@ -33,6 +33,7 @@ Los escenarios y menús de Vigilante 8 son 13 módulos DLL comprimidos que el ju
 | Logo al volver de la demo | Confirmado en Windows con una captura del título. Falta verlo en el TECNO |
 | Copia a RAM en Android | Omitirla subió el TECNO de unos 16 a 26 FPS, pero rompe el icono del coche: el juego lee parte de esas imágenes. Hay que omitir solo lo que no lee. Con la versión normal el icono, el terreno y las explosiones se ven bien en 15 s de vídeo |
 | Datos de música corruptos | Una vez el juego se cerró al leer un comando de música imposible. `v8_hook_music_invalid` detiene esa pista en lugar de cerrar el juego, pero no se sabe qué estropea los datos ni se ha visto actuar a la protección |
+| El coche atraviesa a otro coche | Visto por el usuario en el TECNO, sin reproducir. En las partidas medidas los choques se detectan en ambos equipos, y la simulación avanza siempre a 1/60 s, sin depender de los FPS |
 | HUD agrupado en el centro | Conserva su posición 4:3. Falta llevarlo a los lados sin que lo tapen los botones |
 | Idioma | Cambiarlo con el juego abierto no restaura los textos ya traducidos en memoria |
 | Fidelidad 1:1 | Sin comparar con una consola real |
@@ -186,7 +187,7 @@ python tools/vigilar_android.py --minutos 2 --salida vigilancia
 
 Graba 5 segundos de cada 10 a resolución completa y guarda cada vídeo, una hoja de resumen y los cuadros que cambian de golpe. Necesita `opencv-python` y `numpy`. Grabar baja los FPS, así que no se debe usar a la vez que `medir_android.py`.
 
-Para que el teléfono juegue solo, ejecuta `adb shell setprop debug.v8.autoplay 1` y vuelve a abrir el juego. Con `0` se desactiva. Es el mismo piloto que `--test-gameplay`, en `include/v8_autopilot.h`. El anterior solo subía la montaña del borde, sin combate: sus cifras no se pueden comparar con las nuevas.
+Para que el teléfono juegue solo, ejecuta `adb shell setprop debug.v8.autoplay 1` y vuelve a abrir el juego. Con `0` se desactiva. Con `2` solo recorre los menús y luego deja el control a la pantalla táctil, para probar los botones. Es el mismo piloto que `--test-gameplay`, en `include/v8_autopilot.h`. El anterior solo subía la montaña del borde, sin combate: sus cifras no se pueden comparar con las nuevas.
 
 Para ver los registros, usa `adb logcat -s V8Recomp V8Stdio`.
 

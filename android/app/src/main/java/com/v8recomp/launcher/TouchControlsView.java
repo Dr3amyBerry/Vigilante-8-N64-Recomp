@@ -234,9 +234,9 @@ public final class TouchControlsView extends View {
         btnY[BTN_R] = marginY + medR * 1.05f;
         btnR[BTN_R] = medR;
 
-        // START centered at bottom
-        btnX[BTN_START] = w * 0.50f;
-        btnY[BTN_START] = h - marginY * 0.72f;
+        // START at the top, between the weapon panel and the armor bar, so it doesn't cover the car
+        btnX[BTN_START] = w * 0.62f;
+        btnY[BTN_START] = marginY + medR * 1.05f;
         btnR[BTN_START] = medR * 1.02f;
 
         // Compact C-button diamond above left-side of right cluster
@@ -311,16 +311,34 @@ public final class TouchControlsView extends View {
         }
     }
 
+    // The touch areas are larger than the drawings and overlap: the closest button wins.
     private int hitTestButton(float x, float y) {
+        int best = ROLE_NONE;
+        float bestDist = 1.22f * 1.22f;
         for (int i = 0; i < NUM_BUTTONS; i++) {
-            float dx = x - btnX[i];
-            float dy = y - btnY[i];
-            float hitR = btnR[i] * 1.22f;
-            if (dx * dx + dy * dy <= hitR * hitR) {
-                return i;
+            float dist = relativeDistSq(i, x, y);
+            if (dist <= bestDist) {
+                bestDist = dist;
+                best = i;
             }
         }
-        return ROLE_NONE;
+        return best;
+    }
+
+    private float relativeDistSq(int button, float x, float y) {
+        float dx = x - btnX[button];
+        float dy = y - btnY[button];
+        return (dx * dx + dy * dy) / (btnR[button] * btnR[button]);
+    }
+
+    // A finger can slide between A, B and Z. It never slides into the other buttons: C-Up looks
+    // behind the car, and it used to trigger by accident while firing.
+    private int slideButton(int current, float x, float y) {
+        int hit = hitTestButton(x, y);
+        if (hit == current || hit == BTN_A || hit == BTN_B || hit == BTN_Z) {
+            return hit;
+        }
+        return relativeDistSq(current, x, y) <= 2.0f * 2.0f ? current : ROLE_NONE;
     }
 
     private void updateStick(float x, float y) {
@@ -407,7 +425,7 @@ public final class TouchControlsView extends View {
                         updateStick(x, y);
                         dirty = true;
                     } else if (pointerRole[slot] >= 0) {
-                        int hit = hitTestButton(x, y);
+                        int hit = slideButton(pointerRole[slot], x, y);
                         if (hit != pointerRole[slot]) {
                             pointerRole[slot] = hit;
                             dirty = true;
