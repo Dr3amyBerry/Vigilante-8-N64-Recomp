@@ -31,7 +31,7 @@ Los escenarios y menús de Vigilante 8 son 13 módulos DLL comprimidos que el ju
 | Pantalla ancha en Android | Corregida y comprobada en Windows en las 11 arenas. Falta probarla en el TECNO |
 | Parpadeo de texturas y z-fighting | Una causa probable, ya corregida: el juego dibujaba sobre la imagen que se estaba mostrando. En 60 cuadros seguidos de Oil Field no hay parpadeo; en Ski Resort solo queda el de los bordes finos de árboles y huellas. Falta confirmarlo en el TECNO |
 | Logo al volver de la demo | Confirmado en Windows con una captura del título. Falta verlo en el TECNO |
-| Errores vistos en el TECNO y nunca en Windows | Textura corrupta sobre el destello de lente, icono del coche ausente en su panel y un cuadro suelto sin terreno. Se vieron en una compilación experimental, así que falta comprobar si ocurren en la normal. Causa desconocida |
+| Copia a RAM en Android | Omitirla subió el TECNO de unos 16 a 26 FPS, pero rompe el icono del coche: el juego lee parte de esas imágenes. Hay que omitir solo lo que no lee. Con la versión normal el icono, el terreno y las explosiones se ven bien en 15 s de vídeo |
 | Datos de música corruptos | Una vez el juego se cerró al leer un comando de música imposible. `v8_hook_music_invalid` detiene esa pista en lugar de cerrar el juego, pero no se sabe qué estropea los datos ni se ha visto actuar a la protección |
 | HUD agrupado en el centro | Conserva su posición 4:3. Falta llevarlo a los lados sin que lo tapen los botones |
 | Idioma | Cambiarlo con el juego abierto no restaura los textos ya traducidos en memoria |
