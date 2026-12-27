@@ -5,6 +5,7 @@
 #include <android/native_window.h>
 #include <android/native_window_jni.h>
 #include <jni.h>
+#include <sys/system_properties.h>
 #include <unistd.h>
 
 #include <algorithm>
@@ -32,6 +33,7 @@
 #include "ultramodern/input.hpp"
 #include "ultramodern/renderer_context.hpp"
 #include "ultramodern/ultramodern.hpp"
+#include "v8_autopilot.h"
 #include "v8_i18n.h"
 #include "xxHash/xxh3.h"
 
@@ -227,6 +229,17 @@ namespace {
         *buttons = static_cast<uint16_t>(g_input_buttons.load(std::memory_order_relaxed));
         *x = g_input_x.load(std::memory_order_relaxed);
         *y = g_input_y.load(std::memory_order_relaxed);
+        // Test driver: adb shell setprop debug.v8.autoplay 1, then reopen the game.
+        static const bool autoplay = [] {
+            char value[PROP_VALUE_MAX] = {};
+            return __system_property_get("debug.v8.autoplay", value) > 0 && value[0] == '1';
+        }();
+        if (autoplay) {
+            static const auto start = std::chrono::steady_clock::now();
+            const std::chrono::duration<double> elapsed = std::chrono::steady_clock::now() - start;
+            v8::autopilot(static_cast<int>(elapsed.count() * 60.0), *buttons, *x);
+            *y = 0.0f;
+        }
         return true;
     }
 

@@ -15,9 +15,11 @@
 /tools/*
 !/tools/preparar_libs.py
 !/tools/medir_android.py
+!/tools/vigilar_android.py
 !/CMakeLists.txt
 !/include/
 /include/*
+!/include/v8_autopilot.h
 !/include/v8_hooks.h
 !/include/v8_i18n.h
 !/src/

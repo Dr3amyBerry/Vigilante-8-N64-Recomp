@@ -31,6 +31,8 @@ Los escenarios y menús de Vigilante 8 son 13 módulos DLL comprimidos que el ju
 | Pantalla ancha en Android y en el resto de arenas | Corregida y comprobada en Windows, en Oil Field, Valley Farms y Ski Resort. Falta probarla en el TECNO |
 | Parpadeo de texturas y z-fighting | Una causa probable, ya corregida: el juego dibujaba sobre la imagen que se estaba mostrando. En 60 cuadros seguidos de Oil Field no hay parpadeo; en Ski Resort solo queda el de los bordes finos de árboles y huellas. Falta confirmarlo en el TECNO |
 | Logo al volver de la demo | Confirmado en Windows con una captura del título. Falta verlo en el TECNO |
+| Errores vistos en el TECNO y nunca en Windows | Textura corrupta sobre el destello de lente, icono del coche ausente en su panel y un cuadro suelto sin terreno. Se vieron en una compilación experimental, así que falta comprobar si ocurren en la normal. Causa desconocida |
+| Datos de música corruptos | Una vez el juego se cerró al leer un comando de música imposible. `v8_hook_music_invalid` detiene esa pista en lugar de cerrar el juego, pero no se sabe qué estropea los datos ni se ha visto actuar a la protección |
 | HUD agrupado en el centro | Conserva su posición 4:3. Falta llevarlo a los lados sin que lo tapen los botones |
 | Idioma | Cambiarlo con el juego abierto no restaura los textos ya traducidos en memoria |
 | Fidelidad 1:1 | Sin comparar con una consola real |
@@ -49,9 +51,17 @@ El juego decide qué dibujar según el ancho de su cámara 4:3 (`0x801981C4`). R
 | Franja del horizonte | `0x80141E48` |
 | Cielo: copias extra del panorama a los lados | `0x80142018`, `v8_hook_sky_panels` |
 | Destellos de lente | `0x80142748`; la profundidad se lee dentro del 4:3 (`0x80142228`) |
+| Esquinas lejanas del terreno | `0x80141728`, `v8_hook_terrain_corners` |
 | Última columna y última fila de la vista | Instrucciones `0x80137978` y `0x801379B4`: el recorte era un píxel menor |
 
 Estos enganches van en la configuración local de N64Recomp, que no se publica. En pantalla dividida vertical o de cuatro jugadores no se amplía nada.
+
+**Búferes más grandes.** Con más terreno a la vista, los búferes originales se quedan cortos: los vértices del terreno llegaron a 0x28E00 bytes de 0x14000 disponibles. Por eso se mueven por encima de los 8 MB, una zona que el juego no usa:
+
+| Búfer | Dirección nueva | Tamaño de cada uno | Instrucciones cambiadas |
+| --- | --- | --- | --- |
+| Vértices del terreno | `0x80800000` | 0x50000 | `0x8014193C`, `0x80141940`, `0x80141944` |
+| Listas de dibujo | `0x80A04000` | 0x40000 | `0x801282A4`, `0x801282AC`, `0x80128474`, `0x80128478`, `0x8012D1C8` |
 
 ## Expansion Pak
 
@@ -67,7 +77,7 @@ Este ajuste es distinto de la opción HD 2× del launcher, que multiplica la res
 
 **Los FPS reales no son las imágenes presentadas.** Cada cuadro del juego envía dos listas de dibujo, y las demos están fijadas a 30 FPS por el propio juego (repiten una partida grabada). La línea `Perf` del registro termina en `game/s`, que cuenta los cuadros reales. Para medir 60 FPS hay que jugar una partida o usar `--test-gameplay`.
 
-En partida el juego no esperaba al refresco: en Windows dibujaba 120 cuadros por segundo para mostrar 60. `v8_hook_wait_tick` (en `0x8012B8B8`) espera al siguiente refresco. Medido en Ski Resort, con la ventana oculta a 1200 × 540: 60 cuadros por segundo, y 60 imágenes distintas en 60 capturas seguidas.
+En partida el juego no esperaba al refresco: en Windows dibujaba 120 cuadros por segundo para mostrar 60. `v8_hook_wait_tick` (en `0x8012B8B8`) espera al siguiente refresco. Medido en Ski Resort, con la ventana oculta a 1200 × 540: 60 cuadros por segundo, y 60 imágenes distintas en 60 capturas seguidas. Se mantiene en 60 con el terreno ampliado y con rivales cerca.
 
 **Las tablas siguientes son anteriores a ese cambio y se tomaron en demos.** Sirven para comparar modos entre sí, pero no indican los FPS en partida. Hay que repetirlas.
 
@@ -150,7 +160,7 @@ En Windows, una prueba con la ventana oculta dio entre 59 y 60,5 presentaciones 
 | --- | --- |
 | `--4:3` | Formato original en lugar de pantalla ancha |
 | `--classic` | Cadencia del juego, sin objetivo de 60 FPS |
-| `--test-gameplay` | Entra solo en una partida y conduce |
+| `--test-gameplay` | Entra solo en una partida, gira cerca de los rivales y dispara |
 | `--size 1200x540` | Tamaño de la ventana, para probar otras proporciones |
 
 Con `V8_DEMO_CAPTURE=primero:largo:paso` la ventana queda oculta y se guardan imágenes `captura-NNNNNN-ANCHOxALTO.raw` (BGRA) en la carpeta actual. Por ejemplo, `700:60:1` guarda 60 cuadros seguidos desde el 700. Llega solo al título y a las demos o, con `--test-gameplay`, a una partida. Hay que cerrar el proceso a mano.
@@ -163,6 +173,18 @@ Con `V8_DEMO_CAPTURE=primero:largo:paso` la ventana queda oculta y se guardan im
 python tools/medir_android.py --minutos 3 --salida medicion.csv
 ```
 
-Solo observa: no toca la pantalla ni reinicia el juego. Para ver los registros, usa `adb logcat -s V8Recomp V8Stdio`.
+Solo observa: no toca la pantalla ni reinicia el juego.
+
+Para buscar errores visuales, ejecuta esto durante la partida:
+
+```powershell
+python tools/vigilar_android.py --minutos 2 --salida vigilancia
+```
+
+Graba 5 segundos de cada 10 a resolución completa y guarda cada vídeo, una hoja de resumen y los cuadros que cambian de golpe. Necesita `opencv-python` y `numpy`. Grabar baja los FPS, así que no se debe usar a la vez que `medir_android.py`.
+
+Para que el teléfono juegue solo, ejecuta `adb shell setprop debug.v8.autoplay 1` y vuelve a abrir el juego. Con `0` se desactiva. Es el mismo piloto que `--test-gameplay`, en `include/v8_autopilot.h`. El anterior solo subía la montaña del borde, sin combate: sus cifras no se pueden comparar con las nuevas.
+
+Para ver los registros, usa `adb logcat -s V8Recomp V8Stdio`.
 
 **Qué revisar en cada cambio.** Regreso de la demo al título, humo y explosiones, bordes laterales e inferior, HUD completo y tiempo de cuadro antes y después.

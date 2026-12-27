@@ -29,6 +29,7 @@
 #include "ultramodern/input.hpp"
 #include "ultramodern/renderer_context.hpp"
 #include "ultramodern/ultramodern.hpp"
+#include "v8_autopilot.h"
 #include "xxHash/xxh3.h"
 
 extern "C" void recomp_entrypoint(uint8_t* rdram, recomp_context* ctx);
@@ -237,22 +238,8 @@ namespace {
             static int poll_tick = 0;
             poll_tick++;
             std::lock_guard<std::mutex> lock(g_input_mutex);
-            uint16_t b = 0;
-            float x = 0.0f, y = 0.0f;
-            if (poll_tick < 950) {
-                // Advance cleanly through Controller Pak -> Logos -> Title -> 1P -> Arcade -> Car Select -> Map -> Loading
-                if ((poll_tick % 45) >= 20 && (poll_tick % 45) < 26) b |= N64_A;
-                if ((poll_tick % 90) >= 60 && (poll_tick % 90) < 66) b |= N64_START;
-            } else {
-                // Live 3D Gameplay: drive forward (A), weave left/right, fire weapons (Z) periodically!
-                b |= N64_A;
-                int t = poll_tick - 950;
-                x = ((t / 90) % 2 == 0) ? 0.55f : -0.55f;
-                if ((t % 60) < 10) b |= N64_Z;
-            }
-            g_p1_buttons = b;
-            g_p1_x = x;
-            g_p1_y = y;
+            v8::autopilot(poll_tick, g_p1_buttons, g_p1_x);
+            g_p1_y = 0.0f;
             return;
         }
         if (v8::g_auto_options_test) {

@@ -32,6 +32,7 @@ El [launcher](android/app/src/main/java/com/v8recomp/launcher/LauncherActivity.j
 | `patches/` | Cambios propios sobre N64Recomp, N64ModernRuntime, RT64, plume y zstd |
 | `tools/preparar_libs.py` | Descarga las librerías en su revisión base y aplica los parches |
 | `tools/medir_android.py` | Registra FPS, tiempo de cuadro y temperatura por ADB |
+| `tools/vigilar_android.py` | Graba 5 segundos de cada 10 por ADB y separa los cuadros con saltos sospechosos |
 | `src/v8_hooks.cpp` y `src/register_overlays.cpp` | Registro de módulos del juego al cargarlos en memoria |
 
 ## Compilación local

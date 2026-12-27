@@ -199,6 +199,51 @@ extern "C" gpr v8_hook_flare_depth_x(uint8_t* rdram, gpr x) {
     return (gpr)(int32_t)std::max(-center, std::min((int32_t)x, width - 1 - center));
 }
 
+// The game picks the terrain cells inside the triangle formed by the camera and two far points,
+// stored at sp+0x10 (x, z) and sp+0x18 (x, z). It takes them from one corner of the view per side,
+// which leaves gaps when a wide view tilts. Use the most open corner of each side.
+extern "C" void v8_hook_terrain_corners(uint8_t* rdram, recomp_context* ctx) {
+    const gpr matrix = (gpr)(int32_t)0x80198238;
+    const gpr sp = ctx->r29;
+    const auto m = [&](int i) { return MEM_H(i * 2, matrix) / 4096.0f; };
+
+    const int32_t width = MEM_W(0, (gpr)(int32_t)0x801981C4);
+    const int32_t wide = (int32_t)v8_hook_cull_width(rdram, width);
+    const float focal = static_cast<float>(MEM_W(0, (gpr)(int32_t)0x801981C0));
+    const float forward = std::hypot(m(2), m(8));
+    if (wide <= width || focal <= 0.0f || forward < 0.2f) return;
+
+    const float fx = m(2) / forward;
+    const float fz = m(8) / forward;
+    const float x = (wide * 0.5f + 16.0f) / focal;
+    const float y = MEM_W(0, (gpr)(int32_t)0x80198230) * 0.5f / focal;
+    constexpr float kMaxOpening = 3.0f;
+    float opening[2] = { 0.0f, 0.0f };   // Tangent of the angle at each side of the heading
+    for (int corner = 0; corner < 4; corner++) {
+        const float cx = (corner & 1) ? x : -x;
+        const float cy = (corner & 2) ? y : -y;
+        const float wx = m(0) * cx + m(1) * cy + m(2);
+        const float wz = m(6) * cx + m(7) * cy + m(8);
+        const float depth = wx * fx + wz * fz;
+        const float side = wx * fz - wz * fx;
+        const float open = (depth > 0.05f) ? std::fabs(side) / depth : kMaxOpening;
+        float& widest = opening[side < 0.0f];
+        widest = std::max(widest, std::min(open, kMaxOpening));
+    }
+
+    // Keep the depth that the game chose, in cells.
+    const auto ahead = [&](int offset) { return MEM_H(offset, sp) * fx + MEM_H(offset + 4, sp) * fz; };
+    const float distance = std::max(ahead(0x10), ahead(0x18));
+    if (distance <= 0.0f) return;
+    for (int point = 0; point < 2; point++) {
+        const int offset = 0x10 + point * 8;
+        const bool negative = MEM_H(offset, sp) * fz - MEM_H(offset + 4, sp) * fx < 0.0f;
+        const float side = (negative ? -opening[1] : opening[0]) * distance;
+        MEM_H(offset, sp) = static_cast<int16_t>(std::lround(fx * distance + fz * side));
+        MEM_H(offset + 4, sp) = static_cast<int16_t>(std::lround(fz * distance - fx * side));
+    }
+}
+
 // The sky is one picture repeated sideways. The game draws two copies, just enough to cover a
 // 4:3 view at any heading. Add the copies that a wider view needs. Runs at the end of
 // func_80141CC0, where $v1 + 0x20 is the end of the display list.
@@ -246,6 +291,27 @@ extern "C" void v8_hook_sky_panels(uint8_t* rdram, recomp_context* ctx) {
         MEM_W(0xC, list) = 0x801D2160;
         ctx->r3 += 0x10;
     }
+}
+
+namespace {
+    thread_local int g_music_commands = 0;
+}
+
+extern "C" void v8_hook_music_begin(void) {
+    g_music_commands = 0;
+}
+
+extern "C" int v8_hook_music_invalid(uint8_t* rdram, recomp_context* ctx) {
+    // A track runs a handful of commands between two notes, out of a table of 45.
+    constexpr uint32_t kCommands = 45;
+    constexpr int kMaxPerNote = 4096;
+    (void)rdram;
+    const uint32_t command = static_cast<uint32_t>(ctx->r6) & 0x7F;
+    if (command < kCommands && ++g_music_commands < kMaxPerNote) return 0;
+    fprintf(stderr, "[V8] Invalid music data (command %u at 0x%08X): track stopped\n",
+            command, static_cast<uint32_t>(ctx->r5));
+    fflush(stderr);
+    return 1;
 }
 
 extern "C" gpr v8_hook_wait_tick(uint8_t* rdram, gpr elapsed) {
