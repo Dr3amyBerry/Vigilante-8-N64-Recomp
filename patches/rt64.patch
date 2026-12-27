@@ -141,6 +141,51 @@ index 55b5d671b7ccd44cb21012018a8599f58317296f..5b77e9c1b53106aae0d0493064647edc
  
  # Add any Apple-specific source files and libraries
  if (APPLE)
+diff --git a/src/common/rt64_black_box.h b/src/common/rt64_black_box.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..0e6e30a5459c428933cd8329c44a9de10f8c5e0c
+--- /dev/null
++++ b/src/common/rt64_black_box.h
+@@ -0,0 +1,39 @@
++//
++// RT64
++//
++// Frame recorder to investigate visual bugs. Every presented frame carries its workload number as a row of squares on the
++// bottom left corner, and the log has one line for each rendered frame with the same number.
++// Enabled with V8_BLACKBOX=1, or with the property debug.v8.blackbox on Android.
++//
++
++#pragma once
++
++#include <cstdio>
++#include <cstdlib>
++
++#ifdef __ANDROID__
++#   include <android/log.h>
++#   include <sys/system_properties.h>
++#   define RT64_BLACK_BOX_LOG(...) __android_log_print(ANDROID_LOG_INFO, "V8Box", __VA_ARGS__)
++#else
++#   define RT64_BLACK_BOX_LOG(...) do { fprintf(stderr, "V8Box " __VA_ARGS__); fputc('\n', stderr); } while (0)
++#endif
++
++namespace RT64 {
++    inline int developerSwitch(const char *property, const char *variable) {
++#   ifdef __ANDROID__
++        (void)variable;
++        char value[PROP_VALUE_MAX] = {};
++        return (__system_property_get(property, value) > 0) ? atoi(value) : 0;
++#   else
++        (void)property;
++        const char *value = std::getenv(variable);
++        return (value != nullptr) ? atoi(value) : 0;
++#   endif
++    }
++
++    inline bool blackBoxEnabled() {
++        static const bool enabled = developerSwitch("debug.v8.blackbox", "V8_BLACKBOX") != 0;
++        return enabled;
++    }
++};
 diff --git a/src/common/rt64_tmem_hasher.h b/src/common/rt64_tmem_hasher.h
 index 8c6af2bfe2383506efb1d25fe9c03e7b3f0b9a58..c4093879addd688c8e718dd4d0accba6b95bf8ef 100644
 --- a/src/common/rt64_tmem_hasher.h
@@ -463,10 +508,15 @@ index 73f822286dd74be06fd34b9d184e0a918cf6be45..3cd208cda0d5eb185a49027f2ebe195e
  // Remove macros defined by x11 from a header included by SDL_syswm.h.
  #undef None
 diff --git a/src/hle/rt64_present_queue.cpp b/src/hle/rt64_present_queue.cpp
-index 2afdfe2510585cdc18d2e67952118e42939e34cc..2b44eaf5d2542e9c7a487eae2853e1a958ce954a 100644
+index 2afdfe2510585cdc18d2e67952118e42939e34cc..d06cf0377abee42fd994e4c6bca28ccc1257fa25 100644
 --- a/src/hle/rt64_present_queue.cpp
 +++ b/src/hle/rt64_present_queue.cpp
-@@ -8,6 +8,8 @@
+@@ -4,10 +4,13 @@
+ 
+ #include "rt64_present_queue.h"
+ 
++#include "common/rt64_black_box.h"
+ #include "common/rt64_thread.h"
  #include "rhi/rt64_render_hooks.h"
  
  #include "rt64_workload_queue.h"
@@ -475,7 +525,7 @@ index 2afdfe2510585cdc18d2e67952118e42939e34cc..2b44eaf5d2542e9c7a487eae2853e1a9
  
  namespace RT64 {
      // PresentQueue
-@@ -39,15 +41,10 @@ namespace RT64 {
+@@ -39,15 +42,10 @@ namespace RT64 {
          int nextWriteCursor = (writeCursor + 1) % presents.size();
  
          // Stall the thread until the barrier is lifted if we're trying to write on a present being used by the GPU.
@@ -494,7 +544,7 @@ index 2afdfe2510585cdc18d2e67952118e42939e34cc..2b44eaf5d2542e9c7a487eae2853e1a9
              writeCursor = nextWriteCursor;
          }
  
-@@ -115,6 +112,7 @@ namespace RT64 {
+@@ -115,6 +113,7 @@ namespace RT64 {
          }
  
          RenderTarget *colorTarget = nullptr;
@@ -502,17 +552,32 @@ index 2afdfe2510585cdc18d2e67952118e42939e34cc..2b44eaf5d2542e9c7a487eae2853e1a9
          int32_t framesToPresent = 1;
          bool lockedWorkloadMutex = false;
          InterpolatedFrameCounters &frameCounters = ext.sharedResources->interpolatedFrames[ext.sharedResources->interpolatedFramesIndex];
-@@ -198,6 +196,9 @@ namespace RT64 {
+@@ -198,19 +197,12 @@ namespace RT64 {
  
                  RenderTargetKey colorTargetKey(presentFb->addressStart, presentFb->width, presentFb->siz, Framebuffer::Type::Color);
                  colorTarget = &targetManager.get(colorTargetKey, true);
+-                if (!colorTarget->isEmpty()) {
+-                    // If a depth framebuffer is about to be shown, convert it to color.
+-                    if (presentFb->isLastWriteDifferent(Framebuffer::Type::Color)) {
+-                        RenderTargetKey otherColorTargetKey(presentFb->addressStart, presentFb->width, presentFb->siz, presentFb->lastWriteType);
+-                        RenderTarget &otherColorTarget = targetManager.get(otherColorTargetKey, true);
+-                        if (!otherColorTarget.isEmpty()) {
+-                            const FixedRect &r = presentFb->lastWriteRect;
+-                            RenderWorkerExecution workerExecution(ext.presentGraphicsWorker);
+-                            colorTarget->copyFromTarget(ext.presentGraphicsWorker, &otherColorTarget, r.left(false), r.top(false), r.width(false, true), r.height(false, true), ext.shaderLibrary);
+-                        }
+-                    }
 +                if (!presentFb->lastWriteRect.isEmpty()) {
 +                    writtenHeight = presentFb->lastWriteRect.bottom(true);
-+                }
-                 if (!colorTarget->isEmpty()) {
-                     // If a depth framebuffer is about to be shown, convert it to color.
-                     if (presentFb->isLastWriteDifferent(Framebuffer::Type::Color)) {
-@@ -324,6 +325,7 @@ namespace RT64 {
+                 }
+-                else {
++                // The depth buffer of a match uses the memory of the last menu screen, which is still selected while the first scene is
++                // drawn. The game is showing black at that point, so it's kept black instead of converting the depth to color.
++                if (colorTarget->isEmpty() || presentFb->isLastWriteDifferent(Framebuffer::Type::Color)) {
+                     colorTarget = nullptr;
+                 }
+ 
+@@ -324,6 +316,7 @@ namespace RT64 {
                      renderParams.filtering = filtering;
                      renderParams.vi = &present.screenVI;
                      renderParams.removeBlackBorders = removeBlackBorders;
@@ -520,7 +585,27 @@ index 2afdfe2510585cdc18d2e67952118e42939e34cc..2b44eaf5d2542e9c7a487eae2853e1a9
  
                      const bool useDownsampling = (colorTarget->downsampleMultiplier > 1);
                      if (useDownsampling) {
-@@ -360,13 +362,53 @@ namespace RT64 {
+@@ -354,19 +347,73 @@ namespace RT64 {
+                     drawHook(commandList, swapChainFramebuffer);
+                 }
+ 
++                if (blackBoxEnabled()) {
++                    // Magenta square, 16 bits of the workload number from the highest to the lowest and 2 bits for the interpolated frame.
++                    const int32_t size = std::max(int32_t(ext.swapChain->getHeight()) / 40, 4);
++                    const int32_t top = int32_t(ext.swapChain->getHeight()) - size;
++                    const uint32_t bits = (uint32_t(present.workloadId & 0xFFFF) << 2) | uint32_t(std::min(i, 3));
++                    commandList->setFramebuffer(swapChainFramebuffer);
++                    for (int32_t b = 0; b < 19; b++) {
++                        const bool on = (b > 0) && ((bits >> (18 - b)) & 1);
++                        const RenderColor color = (b == 0) ? RenderColor(1.0f, 0.0f, 1.0f, 1.0f) : (on ? RenderColor(1.0f, 1.0f, 1.0f, 1.0f) : RenderColor(0.0f, 0.0f, 0.0f, 1.0f));
++                        const RenderRect rect(b * size, top, (b + 1) * size, top + size);
++                        commandList->clearColor(0, color, &rect, 1);
++                    }
++                }
++
+                 {
+                     const std::scoped_lock lock(inspectorMutex);
+                     if (inspector != nullptr) {
                          inspector->draw(commandList);
                      }
                      
@@ -574,7 +659,7 @@ index 2afdfe2510585cdc18d2e67952118e42939e34cc..2b44eaf5d2542e9c7a487eae2853e1a9
                  }
              }
  
-@@ -389,21 +431,6 @@ namespace RT64 {
+@@ -389,21 +436,6 @@ namespace RT64 {
                  notifyPresentId(present);
              }
  
@@ -596,7 +681,7 @@ index 2afdfe2510585cdc18d2e67952118e42939e34cc..2b44eaf5d2542e9c7a487eae2853e1a9
          }
      }
  
-@@ -427,8 +454,11 @@ namespace RT64 {
+@@ -427,8 +459,11 @@ namespace RT64 {
      }
      
      void PresentQueue::threadAdvanceBarrier() {
@@ -610,7 +695,7 @@ index 2afdfe2510585cdc18d2e67952118e42939e34cc..2b44eaf5d2542e9c7a487eae2853e1a9
      }
  
      void PresentQueue::threadLoop() {
-@@ -457,7 +487,11 @@ namespace RT64 {
+@@ -457,7 +492,11 @@ namespace RT64 {
                  if (presentThreadRunning) {
                      processCursor = threadCursor;
                      threadCursor = (threadCursor + 1) % presents.size();
@@ -867,10 +952,18 @@ index 4f10425d1279e725437a818752fed5c2f1e1ac8d..538aeab03b37d0f9a2a7253500473298
 \ No newline at end of file
 +};
 diff --git a/src/hle/rt64_workload_queue.cpp b/src/hle/rt64_workload_queue.cpp
-index 5a331aaa8c80148ec467f3d3a511a5b1344bb922..288934f13b56c4e5859f7ab3dcd25ad4cf7ecbc5 100644
+index 5a331aaa8c80148ec467f3d3a511a5b1344bb922..6bbdc93773cd888185aa60aa5fff92b198fd8498 100644
 --- a/src/hle/rt64_workload_queue.cpp
 +++ b/src/hle/rt64_workload_queue.cpp
-@@ -51,15 +51,10 @@ namespace RT64 {
+@@ -4,6 +4,7 @@
+ 
+ #include "rt64_workload_queue.h"
+ 
++#include "common/rt64_black_box.h"
+ #include "common/rt64_thread.h"
+ 
+ #include "rt64_present_queue.h"
+@@ -51,15 +52,10 @@ namespace RT64 {
          int nextWriteCursor = (writeCursor + 1) % workloads.size();
  
          // Stall the thread until the barrier is lifted if we're trying to write on a workload being used by the GPU.
@@ -889,7 +982,16 @@ index 5a331aaa8c80148ec467f3d3a511a5b1344bb922..288934f13b56c4e5859f7ab3dcd25ad4
              writeCursor = nextWriteCursor;
          }
  
-@@ -424,6 +419,12 @@ namespace RT64 {
+@@ -292,7 +288,7 @@ namespace RT64 {
+     void WorkloadQueue::threadRenderFrame(GameFrame &curFrame, const GameFrame &prevFrame, const WorkloadConfiguration &workloadConfig,
+         const DebuggerRenderer &debuggerRenderer, const DebuggerCamera &debuggerCamera, float curFrameWeight, float prevFrameWeight,
+         float deltaTimeMs, RenderTargetKey overrideTargetKey, int32_t overrideTargetFbPairIndex, RenderTarget *overrideTarget,
+-        uint32_t overrideTargetModifier, bool uploadVelocity, bool uploadExtras, bool interpolateTiles, bool interpolateLookAts)
++        uint32_t overrideTargetModifier, bool uploadVelocity, bool uploadExtras, bool interpolateTiles, bool interpolateLookAts, bool storeBaseTarget)
+     {
+ #   if ENABLE_HIGH_RESOLUTION_RENDERER
+         std::scoped_lock<std::mutex> managerLock(ext.sharedResources->workloadMutex);
+@@ -424,6 +420,12 @@ namespace RT64 {
                      depthFb = nullptr;
                      nativeColorWidth = colorImg.width;
                      nativeColorHeight = fbPair.drawColorRect.bottom(true);
@@ -902,7 +1004,55 @@ index 5a331aaa8c80148ec467f3d3a511a5b1344bb922..288934f13b56c4e5859f7ab3dcd25ad4
  
                      // When the target is much bigger than the reference height, we reduce the resolution scaling (but clamped to 1.0).
                      const uint32_t heightThreshold = (workload.viFbSize[1] > 0) ? ((workload.viFbSize[1] * 3) / 2) : 360;
-@@ -865,8 +866,11 @@ namespace RT64 {
+@@ -507,6 +509,12 @@ namespace RT64 {
+             resizedTargets.clear();
+             colorDepthPairs.clear();
+ 
++            // The interpolated target must have the size of the whole screen, even if this workload only draws a part of it.
++            const bool restoreBaseTarget = !storeBaseTarget && (overrideTarget != nullptr) && !usingMSAA && (interpolationBaseTarget != nullptr) && !interpolationBaseTarget->isEmpty();
++            if (restoreBaseTarget && overrideTarget->resize(ext.workloadGraphicsWorker, interpolationBaseTarget->width, interpolationBaseTarget->height)) {
++                resizedTargets.emplace(overrideTarget);
++            }
++
+             const uint32_t fbPairCount = (debuggerRenderer.framebufferIndex >= 0) ? (debuggerRenderer.framebufferIndex + 1) : workload.fbPairCount;
+             for (uint32_t f = 0; f < fbPairCount; f++) {
+                 const FramebufferPair &fbPair = workload.fbPairs[f];
+@@ -704,6 +712,34 @@ namespace RT64 {
+             framebufferRenderer->endFramebuffers(ext.workloadGraphicsWorker, &workload.drawBuffers, &workload.outputBuffers, workloadConfig.raytracingEnabled);
+             framebufferRenderer->recordSetup(ext.workloadGraphicsWorker, bufferUploaders, processRSP ? rspProcessor.get() : nullptr, processWorldVertices ? vertexProcessor.get() : nullptr, &workload.outputBuffers, workloadConfig.raytracingEnabled);
+             
++            // Menus only redraw the parts of the screen that change. The interpolated targets don't have the rest of the picture, so the
++            // contents from before the first frame are stored and every interpolated frame starts from them.
++            auto copyColorTarget = [&](RenderTarget *dst, RenderTarget *src) {
++                RenderTextureBarrier copyBarriers[] = {
++                    RenderTextureBarrier(src->texture.get(), RenderTextureLayout::COPY_SOURCE),
++                    RenderTextureBarrier(dst->texture.get(), RenderTextureLayout::COPY_DEST)
++                };
++
++                const RenderBox copyBox(0, 0, int32_t(std::min(src->width, dst->width)), int32_t(std::min(src->height, dst->height)));
++                ext.workloadGraphicsWorker->commandList->barriers(RenderBarrierStage::COPY, copyBarriers, uint32_t(std::size(copyBarriers)));
++                ext.workloadGraphicsWorker->commandList->copyTextureRegion(RenderTextureCopyLocation::Subresource(dst->texture.get()), RenderTextureCopyLocation::Subresource(src->texture.get()), 0, 0, 0, &copyBox);
++            };
++
++            if (storeBaseTarget) {
++                RenderTarget &baseTarget = targetManager.get(overrideTargetKey, true);
++                if (!baseTarget.isEmpty()) {
++                    if (interpolationBaseTarget == nullptr) {
++                        interpolationBaseTarget = std::make_unique<RenderTarget>(0, Framebuffer::Type::Color, RenderMultisampling(), targetManager.usesHDR);
++                    }
++
++                    interpolationBaseTarget->resize(ext.workloadGraphicsWorker, baseTarget.width, baseTarget.height);
++                    copyColorTarget(interpolationBaseTarget.get(), &baseTarget);
++                }
++            }
++            else if (restoreBaseTarget) {
++                copyColorTarget(overrideTarget, interpolationBaseTarget.get());
++            }
++
+             // Record all framebuffer pairs.
+             uint32_t framebufferIndex = 0;
+             for (uint32_t f = 0; f < fbPairCount; f++) {
+@@ -865,8 +901,11 @@ namespace RT64 {
      }
  
      void WorkloadQueue::threadAdvanceBarrier() {
@@ -916,7 +1066,7 @@ index 5a331aaa8c80148ec467f3d3a511a5b1344bb922..288934f13b56c4e5859f7ab3dcd25ad4
      }
  
      void WorkloadQueue::threadAdvanceWorkloadId(uint64_t newWorkloadId) {
-@@ -973,7 +977,8 @@ namespace RT64 {
+@@ -973,7 +1012,8 @@ namespace RT64 {
                  float prevFrameWeight = 0.0f;
                  float curFrameWeight = 1.0f;
                  float deltaTimeMs = 1.0f / 30.0f;
@@ -926,7 +1076,7 @@ index 5a331aaa8c80148ec467f3d3a511a5b1344bb922..288934f13b56c4e5859f7ab3dcd25ad4
                  bool generateInterpolatedFrames = false;
                  bool velocityUploaderUsed = false;
                  bool tileInterpolationUsed = false;
-@@ -985,7 +990,6 @@ namespace RT64 {
+@@ -985,7 +1025,6 @@ namespace RT64 {
                      matchingProfiler.end();
                      matchingProfiler.log();
  
@@ -934,13 +1084,72 @@ index 5a331aaa8c80148ec467f3d3a511a5b1344bb922..288934f13b56c4e5859f7ab3dcd25ad4
                      generateInterpolatedFrames = !workload.paused && displayRateAboveOriginal && !interpolationTargetKey.isEmpty();
  
                      const bool resetTicks = !generateInterpolatedFrames || (originalRateForTicks != workload.viOriginalRate) || (displayRateForTicks != workloadConfig.targetRate) || !displayRateAboveOriginal;
-@@ -1221,4 +1225,4 @@ namespace RT64 {
+@@ -1116,9 +1155,36 @@ namespace RT64 {
+                         ext.workloadExtrasUploader->submit(ext.workloadGraphicsWorker, { extrasUpload });
+                     }
+ 
++                    const bool storeBaseTarget = generateInterpolatedFrames && !usingMSAA && (frame == 0) && (displayFrames > 1);
++                    if (blackBoxEnabled()) {
++                        uint32_t calls = 0, triangles = 0;
++                        for (uint32_t f = 0; f < workload.fbPairCount; f++) {
++                            const FramebufferPair &fbPair = workload.fbPairs[f];
++                            for (uint32_t p = 0; p < fbPair.projectionCount; p++) {
++                                calls += fbPair.projections[p].gameCallCount;
++                                for (uint32_t d = 0; d < fbPair.projections[p].gameCallCount; d++) {
++                                    triangles += fbPair.projections[p].gameCalls[d].callDesc.triangleCount;
++                                }
++                            }
++                        }
++
++                        const auto &map = curFrame.frameMap.workloads[workloadIndex];
++                        uint32_t transformsMapped = 0;
++                        for (const auto &transform : map.transforms) {
++                            transformsMapped += transform.mapped;
++                        }
++
++                        const auto &views = workload.drawData.viewTransforms;
++                        const interop::float4x4 view = views.empty() ? interop::float4x4() : views.back();
++                        RT64_BLACK_BOX_LOG("w=%llu bits=%u frame=%u/%u rate=%u weights=%.2f,%.2f matched=%d prev=%d mapped=%d transforms=%u/%u calls=%u tris=%u eye=%.1f,%.1f,%.1f dir=%.2f,%.2f,%.2f",
++                            (unsigned long long)(workload.workloadId), unsigned(workload.workloadId & 0xFFFF), frame, displayFrames, workload.viOriginalRate, prevFrameWeight, curFrameWeight,
++                            int(curFrame.matched), int(prevFrame.matched), int(map.mapped), transformsMapped, uint32_t(workload.drawData.worldTransforms.size()), calls, triangles,
++                            float(view[3][0]), float(view[3][1]), float(view[3][2]), float(view[0][2]), float(view[1][2]), float(view[2][2]));
++                    }
++
+                     int64_t renderTimeMicro = workloadTimer.elapsedMicroseconds();
+                     threadRenderFrame(curFrame, prevFrame, workloadConfig, workload.debuggerRenderer, workload.debuggerCamera, curFrameWeight, prevFrameWeight, deltaTimeMs,
+-                        interpolationTargetKey, interpolationTargetFbPairIndex, overrideTarget, overrideModifier, velocityUploaderUsed, uploadExtras, tileInterpolationUsed, lookAtInterpolationUsed);
++                        interpolationTargetKey, interpolationTargetFbPairIndex, overrideTarget, overrideModifier, velocityUploaderUsed, uploadExtras, tileInterpolationUsed, lookAtInterpolationUsed, storeBaseTarget);
+ 
+                     // Add total time the frame took to render.
+                     renderTimeTotalMicro += workloadTimer.elapsedMicroseconds() - renderTimeMicro;
+@@ -1221,4 +1287,4 @@ namespace RT64 {
              }
          }
      }
 -};
 \ No newline at end of file
 +};
+diff --git a/src/hle/rt64_workload_queue.h b/src/hle/rt64_workload_queue.h
+index bde2f03ccc65132cf349f8152d9089e3c901680b..d578d0603edc128abd2f4b2d3da929978e5effbe 100644
+--- a/src/hle/rt64_workload_queue.h
++++ b/src/hle/rt64_workload_queue.h
+@@ -91,6 +91,7 @@ namespace RT64 {
+         std::unique_ptr<RSPProcessor> rspProcessor;
+         std::unique_ptr<VertexProcessor> vertexProcessor;
+         std::unique_ptr<RenderTarget> dummyDepthTarget;
++        std::unique_ptr<RenderTarget> interpolationBaseTarget;
+         std::unique_ptr<RenderQueryPool> queryPool;
+         FramebufferChangePool scratchFbChangePool;
+         ProfilingTimer rendererCPUProfiler = ProfilingTimer(120);
+@@ -116,7 +117,7 @@ namespace RT64 {
+         void threadRenderFrame(GameFrame &curFrame, const GameFrame &prevFrame, const WorkloadConfiguration &workloadConfig,
+             const DebuggerRenderer &debuggerRenderer, const DebuggerCamera &debuggerCamera, float curFrameWeight, float prevFrameWeight,
+             float deltaTimeMs, RenderTargetKey overrideTargetKey, int32_t overrideTargetFbPairIndex, RenderTarget *overrideTarget,
+-            uint32_t overrideTargetModifier, bool uploadVelocity, bool uploadExtras, bool interpolateTiles, bool interpolateLookAts);
++            uint32_t overrideTargetModifier, bool uploadVelocity, bool uploadExtras, bool interpolateTiles, bool interpolateLookAts, bool storeBaseTarget);
+ 
+         void threadAdvanceBarrier();
+         void threadAdvanceWorkloadId(uint64_t newWorkloadId);
 diff --git a/src/render/rt64_descriptor_sets.h b/src/render/rt64_descriptor_sets.h
 index 69a82ac7b97e2a4ddbc6213e17415cb7437ca78e..89c6543d5af7b1bb94135451e5701db0a421f5d9 100644
 --- a/src/render/rt64_descriptor_sets.h
@@ -1534,6 +1743,20 @@ index 91316971c36beca149bbbc20977f0df980dc4297..c33cbb20a14eed21020875a0adf4b284
          ReplacementMap replacementMap;
          bool replacementMapEnabled;
  
+diff --git a/src/render/rt64_transform_processor.cpp b/src/render/rt64_transform_processor.cpp
+index cd8004d7ca85b3bc62f8c31af2d2607d6b636b5d..310dde8e5d1e054b33894778a915c2b5294f082c 100644
+--- a/src/render/rt64_transform_processor.cpp
++++ b/src/render/rt64_transform_processor.cpp
+@@ -74,7 +74,8 @@ namespace RT64 {
+         uploads.clear();
+ 
+         for (uint32_t w : p.curFrame->workloads) {
+-            const bool prevFrameValid = (p.prevFrame != nullptr);
++            // Must be the same condition as process(). The interpolated transforms are empty if the workload wasn't matched.
++            const bool prevFrameValid = (p.prevFrame != nullptr) && p.curFrame->frameMap.workloads[w].mapped;
+             Workload &workload = p.workloadQueue->workloads[w];
+             const DrawData &drawData = workload.drawData;
+             DrawBuffers &drawBuffers = workload.drawBuffers;
 diff --git a/src/render/rt64_vi_renderer.cpp b/src/render/rt64_vi_renderer.cpp
 index b4ff4e9da8be2c0a0c75a5c9cfe167999fec4db1..1184ead49912aaa17fe5187f74b69db450d7296b 100644
 --- a/src/render/rt64_vi_renderer.cpp
