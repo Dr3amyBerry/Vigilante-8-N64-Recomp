@@ -4,15 +4,15 @@ El detalle técnico de cada punto está en [docs/ESTADO.md](docs/ESTADO.md).
 
 ## Prioridad actual: 60 FPS, pantalla ancha y fidelidad visual
 
-1. **60 FPS sostenidos** en Windows y Android, también en combate y transiciones, con el modo Ultra del Expansion Pak, que ya es el predeterminado. En el TECNO va a 47.
-2. **Pantalla ancha sin cortar el coche.** Hoy se recorta la vista vertical para llenar el ancho.
-3. **Efectos que siguen en 4:3**, texturas que parpadean o se superponen y z-fighting.
+1. **60 FPS sostenidos en Android** en una partida, también en combate, con el modo Ultra. En Windows ya va a 60 reales en partida.
+2. **Confirmar en el TECNO** la pantalla ancha, los efectos y el parpadeo, ya corregidos en Windows.
+3. **Z-fighting** y destellos en bordes finos.
 4. **Logo de «PULSA START»** al volver de la demo: hay un arreglo, falta confirmarlo.
 5. **HUD en pantalla ancha**: aprovechar los lados sin quedar debajo de los botones táctiles. Después, que el usuario pueda recolocarlo.
 
 ## Pruebas que faltan
 
-- Las 8 arenas que no se han probado. Se han visto Oil Field, Valley Farms y Wild West, más Ski Resort en una prueba anterior a los últimos cambios.
+- Las arenas que no se han probado con los últimos cambios. En Windows se han visto Oil Field y Ski Resort.
 - Una partida completa con un mando real.
 - Importar la ROM desde cero en Android.
 

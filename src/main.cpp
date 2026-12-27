@@ -40,6 +40,8 @@ namespace v8 {
     bool g_auto_options_test = false;
     bool g_auto_gameplay_test = false;
     bool g_widescreen = true;
+    int g_window_width = 0;
+    int g_window_height = 480;
     void register_overlays();
     std::unique_ptr<ultramodern::renderer::RendererContext> create_render_context(
         uint8_t* rdram, ultramodern::renderer::WindowHandle window_handle, bool developer_mode);
@@ -225,7 +227,7 @@ namespace {
     SDL_GameController* g_pad = nullptr;
 
     void input_poll() {
-        if (std::getenv("V8_DEMO_CAPTURE")) {
+        if (std::getenv("V8_DEMO_CAPTURE") && !v8::g_auto_gameplay_test) {
             static int tick = 0;
             std::lock_guard<std::mutex> lock(g_input_mutex);
             g_p1_buttons = (++tick >= 20 && tick <= 28) ? N64_A : 0;
@@ -417,7 +419,7 @@ namespace {
         g_window = SDL_CreateWindow(
             "Vigilante 8: Recompiled (N64)",
             SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
-            v8::g_widescreen ? 854 : 640, 480,
+            v8::g_window_width > 0 ? v8::g_window_width : (v8::g_widescreen ? 854 : 640), v8::g_window_height,
             SDL_WINDOW_RESIZABLE | (std::getenv("V8_DEMO_CAPTURE") ? SDL_WINDOW_HIDDEN : SDL_WINDOW_SHOWN)
         );
         if (!g_window) {
@@ -651,6 +653,12 @@ int main(int argc, char** argv) {
             v8::g_auto_gameplay_test = true;
         } else if (std::strcmp(argv[i], "--classic") == 0) {
             gfx_cfg.rr_option = ultramodern::renderer::RefreshRate::Original;
+        } else if (std::strcmp(argv[i], "--size") == 0 && i + 1 < argc) {
+            int w = 0, h = 0;
+            if (std::sscanf(argv[++i], "%dx%d", &w, &h) == 2 && w >= 320 && h >= 240) {
+                v8::g_window_width = w;
+                v8::g_window_height = h;
+            }
         } else if (std::strcmp(argv[i], "--4:3") == 0) {
             v8::g_widescreen = false;
         } else if (std::strcmp(argv[i], "--api") == 0 && i + 1 < argc) {

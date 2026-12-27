@@ -5,9 +5,12 @@
 #include "ultramodern/ultramodern.hpp"
 
 extern "C" void yield_self_1ms(uint8_t* rdram);
+extern "C" void func_801280C0(uint8_t* rdram, recomp_context* ctx);
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <mutex>
@@ -163,6 +166,98 @@ extern "C" void v8_hook_unload_dll(uint8_t* rdram, recomp_context* ctx) {
         unload_overlays(static_cast<int32_t>(base_vram), it->second.size);
         g_loaded_dlls.erase(it);
     }
+}
+
+namespace v8 {
+    // Window aspect ratio relative to 4:3. The renderer updates it every frame.
+    std::atomic<float> g_view_scale{ 1.0f };
+}
+
+extern "C" gpr v8_hook_cull_width(uint8_t* rdram, gpr width) {
+    // 0 = one player, 1 = two views on top of each other. The other split modes use
+    // narrow views that RT64 doesn't widen.
+    const int32_t split = MEM_W(0, (gpr)(int32_t)0x80181530);
+    if (split > 1) return width;
+    const float scale = v8::g_view_scale.load(std::memory_order_relaxed);
+    return (gpr)(int32_t)((int32_t)width * scale);
+}
+
+extern "C" gpr v8_hook_flare_x(uint8_t* rdram, gpr x) {
+    // The game only accepts 0..W. Shrink the position around the center so that a wide view fits.
+    const int32_t center = MEM_W(0, (gpr)(int32_t)0x801982F8);
+    const int32_t width = MEM_W(0, (gpr)(int32_t)0x801981C4);
+    const int32_t wide = (int32_t)v8_hook_cull_width(rdram, width);
+    if (width <= 0 || wide <= width) return x;
+    return (gpr)(int32_t)(center + (int64_t)((int32_t)x - center) * width / wide);
+}
+
+extern "C" gpr v8_hook_flare_depth_x(uint8_t* rdram, gpr x) {
+    // The game's depth buffer only covers the 4:3 area. Beyond it, use the closest column.
+    const int32_t center = MEM_W(0, (gpr)(int32_t)0x801982F8);
+    const int32_t width = MEM_W(0, (gpr)(int32_t)0x801981C4);
+    if (width <= 0) return x;
+    return (gpr)(int32_t)std::max(-center, std::min((int32_t)x, width - 1 - center));
+}
+
+// The sky is one picture repeated sideways. The game draws two copies, just enough to cover a
+// 4:3 view at any heading. Add the copies that a wider view needs. Runs at the end of
+// func_80141CC0, where $v1 + 0x20 is the end of the display list.
+extern "C" void v8_hook_sky_panels(uint8_t* rdram, recomp_context* ctx) {
+    const gpr base = (gpr)(int32_t)0x801A8EB0;   // Scale of the picture
+    const gpr step = (gpr)(int32_t)0x801D20C8;   // Offset from one copy to the next
+    const gpr sp = ctx->r29;
+
+    const int32_t width = MEM_H(0x18, step);
+    const float scale = MEM_H(0, base) + MEM_HU(0x20, base) / 65536.0f;
+    const float panel = width * scale;
+    const float focal = static_cast<float>(MEM_W(0, (gpr)(int32_t)0x801981C0));
+    if (panel <= 0.0f || focal <= 0.0f) return;
+
+    // Half of the view at the sky's distance, measured along the picture when the camera rolls.
+    const float distance = std::fabs(MEM_W(0x2C, sp) / 65536.0f);
+    const float half_width = v8_hook_cull_width(rdram, MEM_W(0, (gpr)(int32_t)0x801981C4)) * 0.5f;
+    const float half_height = MEM_W(0, (gpr)(int32_t)0x80198230) * 0.5f;
+    const float cos_roll = std::fabs(MEM_H(0x10, sp) / 4096.0f);
+    const float sin_roll = std::fabs(MEM_H(0x12, sp) / 4096.0f);
+    const float reach = (half_width * cos_roll + half_height * sin_roll) * distance / focal;
+    const float heading = MEM_W(0x24, sp) / 65536.0f;
+
+    int current = 1;   // The game leaves the matrix on its second copy
+    for (int copy = -3; copy <= 3; copy++) {
+        if (copy == 0 || copy == 1) continue;
+        if (std::fabs(copy * panel - heading) >= reach + panel * 0.5f) continue;
+
+        recomp_context call = *ctx;
+        call.r4 = 0x40;
+        func_801280C0(rdram, &call);   // Memory that lives until the frame is drawn
+        const gpr matrix = call.r2;
+        if (matrix == 0) return;
+        for (int i = 0; i < 16; i++) {
+            MEM_H(i * 2, matrix) = (i % 5 == 0) ? 1 : 0;
+            MEM_H(0x20 + i * 2, matrix) = 0;
+        }
+        MEM_H(0x18, matrix) = static_cast<int16_t>((copy - current) * width);
+        current = copy;
+
+        const gpr list = ctx->r3 + 0x20;
+        MEM_W(0x0, list) = 0xDA380001;   // Multiply the matrix
+        MEM_W(0x4, list) = (int32_t)matrix;
+        MEM_W(0x8, list) = 0xDE000000;   // Draw the picture
+        MEM_W(0xC, list) = 0x801D2160;
+        ctx->r3 += 0x10;
+    }
+}
+
+extern "C" gpr v8_hook_wait_tick(uint8_t* rdram, gpr elapsed) {
+    // The simulation advances once per screen refresh. If none has passed, the game draws the
+    // same instant again, which wastes half of the work and overwrites the buffer on screen.
+    // Demos have their own wait. The limit avoids hanging if the refresh counter stops.
+    if (MEM_W(0, (gpr)(int32_t)0x80191178) != 0) return elapsed;
+    for (int i = 0; elapsed == 0 && i < 20; i++) {
+        yield_self_1ms(rdram);
+        elapsed = SUB32(MEM_W(0, (gpr)(int32_t)0x80181740), MEM_W(0, (gpr)(int32_t)0x8018152C));
+    }
+    return elapsed;
 }
 
 extern "C" void v8_hook_poll_yield(uint8_t* rdram) {

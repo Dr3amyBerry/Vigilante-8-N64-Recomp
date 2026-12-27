@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -150,6 +151,7 @@ namespace v8 {
     extern bool g_dump_dl_only;
     extern bool g_headless_cpu_test;
     extern void log_audio_stats();
+    extern std::atomic<float> g_view_scale;
     class RT64Context : public ultramodern::renderer::RendererContext {
     public:
         RT64Context(uint8_t* rdram, ultramodern::renderer::WindowHandle window_handle, bool developer_mode) {
@@ -281,6 +283,13 @@ namespace v8 {
 
         void update_screen() override {
             if (!app) return;
+            const auto* shared = app->presentQueue->ext.sharedResources;
+            if (app->userConfig.aspectRatio == RT64::UserConfiguration::AspectRatio::Expand && shared->swapChainHeight > 0) {
+                const float ratio = float(shared->swapChainWidth) / float(shared->swapChainHeight);
+                g_view_scale.store(std::clamp(ratio * 0.75f, 1.0f, 2.5f), std::memory_order_relaxed);
+            } else {
+                g_view_scale.store(1.0f, std::memory_order_relaxed);
+            }
             app->updateScreen();
             vi_frames++;
             auto now = std::chrono::steady_clock::now();
@@ -292,8 +301,13 @@ namespace v8 {
                     const uint64_t submitted = app->presentQueue->submittedFrames.load(std::memory_order_relaxed);
                     const double fps = (submitted - last_submitted) / elapsed;
                     last_submitted = submitted;
-                    RT64_LOGI("[RT64] Perf: %.1f DL/s, %.1f VI/s, %.1f presents/s",
-                            dl_frames / elapsed, vi_frames / elapsed, fps);
+                    // Main loop counter of a match. The game sends two display lists per frame and
+                    // demos are locked to 30, so this is the only real frame rate.
+                    const uint32_t loops = *reinterpret_cast<const uint32_t*>(app->core.RDRAM + 0x190ACC);
+                    const uint32_t game_frames = (loops >= last_loops) ? loops - last_loops : 0;
+                    last_loops = loops;
+                    RT64_LOGI("[RT64] Perf: %.1f DL/s, %.1f VI/s, %.1f presents/s, %.1f game/s",
+                            dl_frames / elapsed, vi_frames / elapsed, fps, game_frames / elapsed);
                     v8::log_audio_stats();
                     dl_frames = 0;
                     vi_frames = 0;
@@ -318,6 +332,7 @@ namespace v8 {
 
     private:
         std::unique_ptr<RT64::Application> app;
+        uint32_t last_loops = 0;
         uint64_t dl_frames = 0;
         uint64_t vi_frames = 0;
         uint64_t last_submitted = 0;

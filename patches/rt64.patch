@@ -463,7 +463,7 @@ index 73f822286dd74be06fd34b9d184e0a918cf6be45..3cd208cda0d5eb185a49027f2ebe195e
  // Remove macros defined by x11 from a header included by SDL_syswm.h.
  #undef None
 diff --git a/src/hle/rt64_present_queue.cpp b/src/hle/rt64_present_queue.cpp
-index 2afdfe2510585cdc18d2e67952118e42939e34cc..27f6804b665484bb4dea2560450c331afcc2d5d6 100644
+index 2afdfe2510585cdc18d2e67952118e42939e34cc..2b44eaf5d2542e9c7a487eae2853e1a958ce954a 100644
 --- a/src/hle/rt64_present_queue.cpp
 +++ b/src/hle/rt64_present_queue.cpp
 @@ -8,6 +8,8 @@
@@ -520,17 +520,21 @@ index 2afdfe2510585cdc18d2e67952118e42939e34cc..27f6804b665484bb4dea2560450c331a
  
                      const bool useDownsampling = (colorTarget->downsampleMultiplier > 1);
                      if (useDownsampling) {
-@@ -360,13 +362,49 @@ namespace RT64 {
+@@ -360,13 +362,53 @@ namespace RT64 {
                          inspector->draw(commandList);
                      }
                      
 +#ifdef _WIN32
-+                    static const bool capture = std::getenv("V8_DEMO_CAPTURE") != nullptr;
-+                    static unsigned frame = 0;
++                    // V8_DEMO_CAPTURE="first:count:step" saves that range of presented frames.
++                    static const char *captureRange = std::getenv("V8_DEMO_CAPTURE");
++                    static unsigned frame = 0, captureFirst = 1, captureCount = 1000000, captureStep = 120;
++                    static const bool capture = captureRange != nullptr &&
++                        (std::sscanf(captureRange, "%u:%u:%u", &captureFirst, &captureCount, &captureStep), captureStep = std::max(captureStep, 1u), true);
++                    frame++;
 +                    std::unique_ptr<RenderBuffer> pixels;
 +                    const auto w = ext.swapChain->getWidth();
 +                    const auto h = ext.swapChain->getHeight();
-+                    if (capture && ((++frame % 120 == 1 || (frame > 2200 && frame < 2520 && frame % 5 == 1)))) {
++                    if (capture && frame >= captureFirst && frame - captureFirst < captureCount && (frame - captureFirst) % captureStep == 0) {
 +                        pixels = ext.device->createBuffer(RenderBufferDesc::ReadbackBuffer(w*h*4));
 +                        commandList->barriers(RenderBarrierStage::COPY, RenderTextureBarrier(swapChainTexture, RenderTextureLayout::COPY_SOURCE));
 +                        commandList->copyTextureRegion(RenderTextureCopyLocation::PlacedFootprint(pixels.get(), RenderFormat::B8G8R8A8_UNORM, w, h, 1, w), RenderTextureCopyLocation::Subresource(swapChainTexture));
@@ -559,7 +563,7 @@ index 2afdfe2510585cdc18d2e67952118e42939e34cc..27f6804b665484bb4dea2560450c331a
 +#ifdef _WIN32
 +                    if (pixels) {
 +                        char name[80];
-+                        std::snprintf(name, sizeof(name), "build/title-%06u.raw", frame);
++                        std::snprintf(name, sizeof(name), "captura-%06u-%ux%u.raw", frame, w, h);
 +                        if (auto file = std::fopen(name, "wb")) {
 +                            std::fwrite(pixels->map(), 1, w*h*4, file);
 +                            pixels->unmap();
@@ -570,7 +574,7 @@ index 2afdfe2510585cdc18d2e67952118e42939e34cc..27f6804b665484bb4dea2560450c331a
                  }
              }
  
-@@ -389,21 +427,6 @@ namespace RT64 {
+@@ -389,21 +431,6 @@ namespace RT64 {
                  notifyPresentId(present);
              }
  
@@ -592,7 +596,7 @@ index 2afdfe2510585cdc18d2e67952118e42939e34cc..27f6804b665484bb4dea2560450c331a
          }
      }
  
-@@ -427,8 +450,11 @@ namespace RT64 {
+@@ -427,8 +454,11 @@ namespace RT64 {
      }
      
      void PresentQueue::threadAdvanceBarrier() {
@@ -606,7 +610,7 @@ index 2afdfe2510585cdc18d2e67952118e42939e34cc..27f6804b665484bb4dea2560450c331a
      }
  
      void PresentQueue::threadLoop() {
-@@ -457,7 +483,11 @@ namespace RT64 {
+@@ -457,7 +487,11 @@ namespace RT64 {
                  if (presentThreadRunning) {
                      processCursor = threadCursor;
                      threadCursor = (threadCursor + 1) % presents.size();
@@ -1002,7 +1006,7 @@ index 69a82ac7b97e2a4ddbc6213e17415cb7437ca78e..89c6543d5af7b1bb94135451e5701db0
      struct FramebufferRendererDescriptorFramebufferSet : RenderDescriptorSetBase {
          uint32_t FbParams;
 diff --git a/src/render/rt64_framebuffer_renderer.cpp b/src/render/rt64_framebuffer_renderer.cpp
-index 133c039c8f0f2dd3ff0fcc803e8a16c148dd29af..bf27ea93b99feb34994b63b602bd6338c35c74e6 100644
+index 133c039c8f0f2dd3ff0fcc803e8a16c148dd29af..bc8f1e2245bbc102da8904dfe33fc7249bacff51 100644
 --- a/src/render/rt64_framebuffer_renderer.cpp
 +++ b/src/render/rt64_framebuffer_renderer.cpp
 @@ -11,6 +11,7 @@
@@ -1278,31 +1282,16 @@ index 133c039c8f0f2dd3ff0fcc803e8a16c148dd29af..bf27ea93b99feb34994b63b602bd6338
          RenderTargetDrawCall &targetDrawCall = framebuffer.renderTargetDrawCall;
          const DrawData &drawData = p.curWorkload->drawData;
          const DrawBuffers &drawBuffers = p.curWorkload->drawBuffers;
-@@ -1434,7 +1621,8 @@ namespace RT64 {
+@@ -1434,7 +1621,7 @@ namespace RT64 {
          const float SimilarityPercentage = 0.1f; // TODO: Make more strict once VI ratios are in.
          const float scissorRatio = static_cast<float>(fbPair.scissorRect.width(false, true)) / static_cast<float>(fbPair.scissorRect.height(false, true));
          const bool adjustRatio = (abs((scissorRatio / p.aspectRatioSource) - 1.0f) < SimilarityPercentage);
 -        const float aspectRatioScale = adjustRatio ? (p.aspectRatioTarget / p.aspectRatioSource) : 1.0f;
 +        const float aspectRatioScale = adjustRatio ? float(p.resolutionScale.x / p.resolutionScale.y) : 1.0f;
-+        const float cameraOffset = (aspectRatioScale - 1.0f) * 0.3f;
          InstanceDrawCall instanceDrawCall;
          interop::RenderIndices renderIndices;
          uint32_t globalCallIndex = 0;
-@@ -1493,6 +1681,13 @@ namespace RT64 {
-                 bool useWideViewport = (viewportOrigin == G_EX_ORIGIN_NONE) && coversWholeWidth && horizontalRatio;
-                 if (useWideViewport) {
-                     projInvRatioScale = 1.0f;
-+                    // Preserve the game's horizontal culling bounds. The original camera
-+                    // doesn't submit terrain beyond them, so widen by trimming the vertical FOV.
-+                    if (proj.type == Projection::Type::Perspective && aspectRatioScale > 1.0f) {
-+                        triangles.screenScale.x = aspectRatioScale;
-+                        triangles.screenScale.y = aspectRatioScale;
-+                        triangles.screenOffset.y += cameraOffset;
-+                    }
-                 }
-                 else {
-                     triangles.screenScale.x = originalWidth / wideWidth;
-@@ -1625,6 +1820,9 @@ namespace RT64 {
+@@ -1625,6 +1812,9 @@ namespace RT64 {
  
                          float invRatioScale = 1.0f / aspectRatioScale;
                          float horizontalMisalignment = 0.0f;
@@ -1312,38 +1301,30 @@ index 133c039c8f0f2dd3ff0fcc803e8a16c148dd29af..bf27ea93b99feb34994b63b602bd6338
                          switch (proj.type) {
                          case Projection::Type::Perspective:
                          case Projection::Type::Orthographic: {
-@@ -1656,6 +1854,15 @@ namespace RT64 {
+@@ -1656,6 +1846,11 @@ namespace RT64 {
                              triangles.screenScale = { viewportRect.width / framebuffer.viewport.width, viewportRect.height / framebuffer.viewport.height };
                              triangles.screenOffset.x = halfPixelOffset.x + ((viewportRect.x + viewportRect.width / 2.0f) - halfViewportSize.x) / halfViewportSize.x;
                              triangles.screenOffset.y = halfPixelOffset.y + (halfViewportSize.y - (viewportRect.y + viewportRect.height / 2.0f)) / halfViewportSize.y;
-+                            // Projected particles use the same coordinates as the camera.
-+                            // HUD rectangles keep their native size and relative position.
-+                            if (worldEffect && !coversScissorWidth && !tileCopiesUsed) {
-+                                triangles.screenScale.x *= aspectRatioScale;
-+                                triangles.screenScale.y *= aspectRatioScale;
-+                                triangles.screenOffset.x = halfPixelOffset.x + (triangles.screenOffset.x - halfPixelOffset.x) * aspectRatioScale;
-+                                triangles.screenOffset.y = halfPixelOffset.y + (triangles.screenOffset.y - halfPixelOffset.y) * aspectRatioScale + cameraOffset;
++                            // Projected particles share the center and scale of the camera. Only
++                            // their scissor has to grow to the full width of the screen.
++                            if (worldEffect) {
 +                                invRatioScale = 1.0f;
 +                            }
  
                              if (p.postBlendNoise) {
                                  // Indicate if post blend dither noise should be applied.
-@@ -1669,6 +1876,14 @@ namespace RT64 {
+@@ -1669,6 +1864,10 @@ namespace RT64 {
                          case Projection::Type::Triangle: {
                              instanceDrawCall.type = InstanceDrawCall::Type::RawTriangles;
                              triangles.indexStart = call.meshDesc.rawVertexStart;
++                            triangles.screenScale.x = 1.0f / aspectRatioScale;
 +                            if (worldEffect) {
-+                                triangles.screenScale.y = aspectRatioScale;
-+                                triangles.screenOffset.y += cameraOffset;
 +                                invRatioScale = 1.0f;
-+                            }
-+                            else if (aspectRatioScale > 1.0f) {
-+                                triangles.screenScale.x = 1.0f / aspectRatioScale;
 +                            }
                              break;
                          }
                          case Projection::Type::None:
-@@ -1929,4 +2144,4 @@ namespace RT64 {
+@@ -1929,4 +2128,4 @@ namespace RT64 {
          unsigned int im3dVertexCount;
      };
  };

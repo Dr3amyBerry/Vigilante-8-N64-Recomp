@@ -27,13 +27,10 @@ Los escenarios y menús de Vigilante 8 son 13 módulos DLL comprimidos que el ju
 
 | Problema | Qué se sabe |
 | --- | --- |
-| 60 FPS sostenidos | En Ultra, el TECNO presenta 47 imágenes por segundo de media en la demo de prueba; en Normal, 57,8. Ver [Rendimiento](#rendimiento) |
-| El coche se corta en pantalla ancha | El juego no envía el terreno que queda fuera de su cámara 4:3. Para no mostrar huecos se amplía la imagen y se recorta la vista vertical, con un desplazamiento fijo (`cameraOffset`, en `rt64_framebuffer_renderer.cpp`). La solución de fondo es ampliar el descarte del propio juego y dejar de recortar |
-| Efectos en 4:3 | Los efectos se distinguen del HUD con una regla aproximada (`worldEffect`: usan profundidad o mezcla aditiva). Los que no la cumplen se quedan en 4:3 |
-| Explosiones con el borde inferior recto | Visible en el TECNO. Falta comparar con el juego original para saber si es un fallo |
-| Parpadeo de texturas y z-fighting | Sin causa confirmada |
+| 60 FPS sostenidos en Android | El juego dibujaba el doble de cuadros de los que se veían. Ya está corregido, pero falta medirlo en el TECNO. Ver [Rendimiento](#rendimiento) |
+| Pantalla ancha en Android y en el resto de arenas | Corregida y comprobada en Windows, en Oil Field y Ski Resort. Falta probarla en el TECNO |
+| Parpadeo de texturas y z-fighting | Una causa probable, ya corregida: el juego dibujaba sobre la imagen que se estaba mostrando. En 60 cuadros seguidos de Oil Field no hay parpadeo; en Ski Resort solo queda el de los bordes finos de árboles y huellas. Falta confirmarlo en el TECNO |
 | Logo al volver de la demo | Arreglo aplicado; falta confirmarlo con una captura del título |
-| Línea negra en el borde inferior | Último cambio (`VideoInterfacePS.hlsl`). Compila en ambas plataformas; falta confirmarlo en imagen |
 | HUD agrupado en el centro | Conserva su posición 4:3. Falta llevarlo a los lados sin que lo tapen los botones |
 | Idioma | Cambiarlo con el juego abierto no restaura los textos ya traducidos en memoria |
 | Fidelidad 1:1 | Sin comparar con una consola real |
@@ -41,6 +38,20 @@ Los escenarios y menús de Vigilante 8 son 13 módulos DLL comprimidos que el ju
 **Arenas.** El juego tiene 11. Con los cambios actuales se han revisado Oil Field, Valley Farms y Wild West. Faltan Sand Factory, Canyonlands, Casino City, Hoover Dam, Aircraft Graveyard, Secret Base, Ski Resort y Dreamland. Canyonlands carga y corre en la demo, pero no se ha revisado su imagen. Ski Resort se vio en una versión anterior.
 
 Tampoco se ha jugado una partida completa con un mando real ni se ha importado la ROM desde cero en Android.
+
+## Pantalla ancha
+
+El juego decide qué dibujar según el ancho de su cámara 4:3 (`0x801981C4`). RT64 abre el campo horizontal, así que ese ancho tiene que crecer donde el juego descarta cosas, y solo ahí. `v8_hook_cull_width` lo multiplica por la proporción de la ventana.
+
+| Qué | Dónde se engancha |
+| --- | --- |
+| Terreno y objetos | `0x801380F0`, `0x8013B5E8`, `0x801415D8`, `0x801415F4` |
+| Franja del horizonte | `0x80141E48` |
+| Cielo: copias extra del panorama a los lados | `0x80142018`, `v8_hook_sky_panels` |
+| Destellos de lente | `0x80142748`; la profundidad se lee dentro del 4:3 (`0x80142228`) |
+| Última columna y última fila de la vista | Instrucciones `0x80137978` y `0x801379B4`: el recorte era un píxel menor |
+
+Estos enganches van en la configuración local de N64Recomp, que no se publica. En pantalla dividida vertical o de cuatro jugadores no se amplía nada.
 
 ## Expansion Pak
 
@@ -53,6 +64,12 @@ Para comparar modos sin recompilar, usa la variable `V8_RESOLUTION=0|1|2` en Win
 Este ajuste es distinto de la opción HD 2× del launcher, que multiplica la resolución interna de RT64.
 
 ## Rendimiento
+
+**Los FPS reales no son las imágenes presentadas.** Cada cuadro del juego envía dos listas de dibujo, y las demos están fijadas a 30 FPS por el propio juego (repiten una partida grabada). La línea `Perf` del registro termina en `game/s`, que cuenta los cuadros reales. Para medir 60 FPS hay que jugar una partida o usar `--test-gameplay`.
+
+En partida el juego no esperaba al refresco: en Windows dibujaba 120 cuadros por segundo para mostrar 60. `v8_hook_wait_tick` (en `0x8012B8B8`) espera al siguiente refresco. Medido en Ski Resort, con la ventana oculta a 1200 × 540: 60 cuadros por segundo, y 60 imágenes distintas en 60 capturas seguidas.
+
+**Las tablas siguientes son anteriores a ese cambio y se tomaron en demos.** Sirven para comparar modos entre sí, pero no indican los FPS en partida. Hay que repetirlas.
 
 Todo se midió con `tools/medir_android.py` en el TECNO, con pantalla completa, 60 FPS y resolución 1×.
 
@@ -97,7 +114,10 @@ En Windows, una prueba con la ventana oculta dio entre 59 y 60,5 presentaciones 
 | Pantalla negra al cambiar de modo de vídeo | `osViSetMode` conservaba el estado «negro» anterior | Limpiar ese estado | `N64ModernRuntime.patch` |
 | HUD y «DEMO MODE» intermitentes | El modo de presentación `SkipBuffering` mostraba el búfer equivocado | Usar el modo `Console` | `src/rt64_render_context.cpp` |
 | Título sin logo al volver de la demo (por confirmar) | La copia de texturas desde el búfer de la GPU devolvía contenido incorrecto | `copyWithGPU = false` | `src/rt64_render_context.cpp` |
-| Huecos en el cielo y los bordes en pantalla ancha | El juego no dibuja fuera de su cámara 4:3 | Conservar el campo horizontal y recortar el vertical. Provoca el corte del coche | `rt64.patch` |
+| Coche cortado y huecos en pantalla ancha | El juego no dibuja fuera de su cámara 4:3 y se recortaba la imagen para taparlo | Ampliar el descarte del juego y dejar de recortar | `src/v8_hooks.cpp`, `rt64.patch` |
+| Explosiones, humo y destello de impacto en 4:3 | Se recortaban al centro; al destello le faltaba un píxel para contar como pantalla completa | Recorte a todo el ancho y vista de tamaño completo | `rt64.patch`, configuración local |
+| Línea negra a la derecha y abajo | El recorte de la vista del juego era un píxel menor | Corregir las dos instrucciones | Configuración local |
+| Cuadros dibujados dos veces en partida | El bucle no esperaba al refresco de pantalla | `v8_hook_wait_tick` | `src/v8_hooks.cpp` |
 | Franja de píxeles ajenos en el borde inferior | Se mostraban filas que el juego no había escrito | Limitar la imagen a la altura escrita | `rt64.patch` |
 | Ritmo irregular en Windows | `Sleep()` redondea y puede saltarse un cuadro entero | Temporizador de alta resolución | `N64ModernRuntime.patch` |
 | Pausas al presentar | La CPU esperaba a la GPU antes de enviar la imagen, y las colas esperaban en bucle activo | Presentar con semáforo y usar variables de condición | `rt64.patch` |
@@ -130,9 +150,10 @@ En Windows, una prueba con la ventana oculta dio entre 59 y 60,5 presentaciones 
 | --- | --- |
 | `--4:3` | Formato original en lugar de pantalla ancha |
 | `--classic` | Cadencia del juego, sin objetivo de 60 FPS |
-| `--test-gameplay` | Entra solo en una partida |
+| `--test-gameplay` | Entra solo en una partida y conduce |
+| `--size 1200x540` | Tamaño de la ventana, para probar otras proporciones |
 
-Con la variable de entorno `V8_DEMO_CAPTURE=1` la ventana queda oculta, el juego llega solo al título y guarda imágenes `build/title-*.raw` (BGRA, 854 × 480). Hay que cerrar el proceso a mano. Las capturas reducen el rendimiento: no midas FPS con esta opción.
+Con `V8_DEMO_CAPTURE=primero:largo:paso` la ventana queda oculta y se guardan imágenes `captura-NNNNNN-ANCHOxALTO.raw` (BGRA) en la carpeta actual. Por ejemplo, `700:60:1` guarda 60 cuadros seguidos desde el 700. Llega solo al título y a las demos o, con `--test-gameplay`, a una partida. Hay que cerrar el proceso a mano.
 
 **Demos.** Deja el título sin tocar unos 15 segundos. Van rotando de arena y permiten revisar la imagen siempre en las mismas condiciones.
 
