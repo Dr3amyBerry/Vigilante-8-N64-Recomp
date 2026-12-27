@@ -10,10 +10,9 @@ El detalle técnico de cada punto está en [docs/ESTADO.md](docs/ESTADO.md).
 4. **Logo de «PULSA START»** al volver de la demo: confirmado en Windows, falta verlo en el TECNO.
 5. **Choques entre coches**: averiguar cuándo un coche atraviesa a otro. No se ha podido reproducir; hace falta saber la arena o tener un vídeo.
 6. **HUD en pantalla ancha**: aprovechar los lados sin quedar debajo de los botones táctiles. Después, que el usuario pueda recolocarlo.
-7. **Texto legal en el menú principal**: al pulsar START muy pronto, a veces queda un recuadro negro con el texto del título debajo de las opciones. Visto en el TECNO.
-8. **Configurar los controles desde el launcher**: sensibilidad, asignación de botones y posición de los botones táctiles, para mando, teclado y pantalla táctil.
-9. **Perfiles de ajustes gráficos** en el launcher.
-10. **Cierre con fallo al salir con MENU** en Android: visto una vez, no se ha repetido en dos intentos. El hilo del juego seguía en marcha mientras se liberaba su memoria.
+7. **Configurar los controles desde el launcher**: sensibilidad, asignación de botones y posición de los botones táctiles, para mando, teclado y pantalla táctil.
+8. **Perfiles de ajustes gráficos** en el launcher.
+9. **Cierre con fallo al salir con MENU** en Android: visto una vez, no se ha repetido en dos intentos. El hilo del juego seguía en marcha mientras se liberaba su memoria.
 
 ## Pruebas que faltan
 
