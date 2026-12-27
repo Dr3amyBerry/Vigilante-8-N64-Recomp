@@ -35,6 +35,7 @@
 #include "ultramodern/renderer_context.hpp"
 #include "ultramodern/ultramodern.hpp"
 #include "v8_autopilot.h"
+#include "v8_hooks.h"
 #include "v8_i18n.h"
 #include "xxHash/xxh3.h"
 
@@ -483,6 +484,16 @@ Java_com_v8recomp_launcher_NativeBridge_nativeSetInput(
     g_input_buttons.store(static_cast<uint32_t>(buttons), std::memory_order_relaxed);
     g_input_x.store(stickX, std::memory_order_relaxed);
     g_input_y.store(stickY, std::memory_order_relaxed);
+}
+
+JNIEXPORT jint JNICALL
+Java_com_v8recomp_launcher_NativeBridge_nativeGetComboState(JNIEnv*, jclass) {
+    return v8_combo_state();
+}
+
+JNIEXPORT void JNICALL
+Java_com_v8recomp_launcher_NativeBridge_nativeRequestCombo(JNIEnv*, jclass, jint combo) {
+    v8_request_combo(combo);
 }
 
 JNIEXPORT void JNICALL

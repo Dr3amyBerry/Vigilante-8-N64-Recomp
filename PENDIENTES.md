@@ -13,6 +13,7 @@ El detalle técnico de cada punto está en [docs/ESTADO.md](docs/ESTADO.md).
 7. **Configurar los controles desde el launcher**: sensibilidad, asignación de botones y posición de los botones táctiles, para mando, teclado y pantalla táctil.
 8. **Modo «High» del menú de pausa** en pantalla ancha: la imagen solo ocupa tres cuartos del ancho.
 9. **Cierre con fallo al salir con MENU** en Android: visto una vez, no se ha repetido en dos intentos. El hilo del juego seguía en marcha mientras se liberaba su memoria.
+10. **Combos con mando y teclado**: los dos botones de combo solo existen en la pantalla táctil. Con mando siguen funcionando las direcciones originales.
 
 ## Pruebas que faltan
 
@@ -24,4 +25,3 @@ El detalle técnico de cada punto está en [docs/ESTADO.md](docs/ESTADO.md).
 
 - Multijugador local entre Windows y Android, con una vista propia por dispositivo y sin pantalla dividida.
 - Mejorar la IA de los enemigos.
-- Botones accesibles para ejecutar los combos de las armas.

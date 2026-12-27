@@ -46,4 +46,11 @@ public final class NativeBridge {
     public static native void nativeSetInput(int buttons, float stickX, float stickY);
 
     public static native void nativeSetLanguage(int langCode);
+
+    /** 0 without combos; otherwise the selected weapon (1 to 5) plus COMBO_READY when it can fire. */
+    public static final int COMBO_READY = 0x100;
+    public static native int nativeGetComboState();
+
+    /** Fires combo 1 or 2 of the selected weapon. */
+    public static native void nativeRequestCombo(int combo);
 }

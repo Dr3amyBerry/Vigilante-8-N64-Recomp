@@ -94,6 +94,8 @@ Faltan el bucle principal (espera del refresco) y el dibujo del terreno, que han
 - **Al volver a una app de Android la superficie es otra.** Hay que cambiarla y repintar. El juego cuenta refrescos y no tiempo real, así que basta con parar los refrescos para pausarlo sin saltos.
 - **No todo es un fallo.** El coche aplastado con las ruedas torcidas es del juego original. Conviene mirar la consola o un vídeo antes de arreglar.
 
+- **Los combos ya tienen botón en el primer juego.** Para llevarlo hay que localizar estas piezas: la función que lee las acciones del jugador (`func_80147210`), el número de arma seleccionada (coche `+0xB3`), los tres huecos de armas (coche `+0x110`), la munición (arma `+0xC`), la función de cada arma (arma `+0x64`), la recarga (coche `+0xAE`) y las últimas direcciones (mando `+4`). La función que da las armas iniciales (`func_80146ACC`) sirve para probar sin tener que recogerlas.
+
 ## Rendimiento
 
 Lo medido en el primer juego está en [Rendimiento](ESTADO.md#rendimiento). La regla que sirve para el segundo: primero mirar qué hilo está ocupado todo el tiempo y separar su trabajo de sus esperas. Optimizar cualquier otro hilo no sube los FPS.

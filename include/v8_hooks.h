@@ -21,7 +21,14 @@ void v8_hook_arena(uint8_t* rdram, recomp_context* ctx);
 void v8_hook_music_begin(void);
 int v8_hook_music_invalid(uint8_t* rdram, recomp_context* ctx);
 void v8_hook_sky_panels(uint8_t* rdram, recomp_context* ctx);
+void v8_hook_combo(uint8_t* rdram, recomp_context* ctx);
+void v8_hook_start_weapons(uint8_t* rdram, recomp_context* ctx);
 
 #ifdef __cplusplus
 }
+
+// Combo buttons. The state is 0 outside a match or if the selected weapon has no combos; otherwise the weapon (1 to 5) plus
+// 0x100 when it can fire. A request (1 or 2) only ever fires the selected weapon.
+int v8_combo_state();
+void v8_request_combo(int combo);
 #endif

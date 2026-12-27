@@ -33,7 +33,12 @@ public final class TouchControlsView extends View {
     private static final int BTN_C_DOWN = 7;
     private static final int BTN_C_LEFT = 8;
     private static final int BTN_C_RIGHT = 9;
-    private static final int NUM_BUTTONS = 10;
+    // Combos of the selected weapon: only shown when it has them
+    private static final int BTN_COMBO_1 = 10;
+    private static final int BTN_COMBO_2 = 11;
+    private static final int NUM_BUTTONS = 12;
+
+    private static final int COMBO_POLL_MS = 100;
 
     // Pre-allocated Paints (zero per-frame allocations)
     private final Paint paintStickOuter = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -46,6 +51,8 @@ public final class TouchControlsView extends View {
     private final Paint paintBtnStroke = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint paintLabel = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint paintSmallLabel = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint paintComboLabel = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint paintComboLabelOff = new Paint(Paint.ANTI_ALIAS_FLAG);
 
     // Pre-allocated primitive arrays for buttons
     private final float[] btnX = new float[NUM_BUTTONS];
@@ -76,6 +83,19 @@ public final class TouchControlsView extends View {
     private float lastStickY;
     private InputListener listener;
     private boolean spanishLabels = true;
+    private int comboState;
+
+    private final Runnable comboPoll = new Runnable() {
+        @Override
+        public void run() {
+            int state = NativeBridge.nativeGetComboState();
+            if (state != comboState) {
+                comboState = state;
+                invalidate();
+            }
+            postDelayed(this, COMBO_POLL_MS);
+        }
+    };
 
     public TouchControlsView(Context context) {
         super(context);
@@ -113,6 +133,10 @@ public final class TouchControlsView extends View {
         paintSmallLabel.setColor(0xDDFFE0A8);
         paintSmallLabel.setTextAlign(Paint.Align.CENTER);
         paintSmallLabel.setTypeface(Typeface.DEFAULT_BOLD);
+
+        paintComboLabel.set(paintSmallLabel);
+        paintComboLabelOff.set(paintSmallLabel);
+        paintComboLabelOff.setColor(0x66FFE0A8);
 
         btnMask[BTN_A]       = NativeBridge.N64_A;
         btnMask[BTN_B]       = NativeBridge.N64_B;
@@ -164,6 +188,8 @@ public final class TouchControlsView extends View {
         btnLabel[BTN_C_DOWN] = "C\u25BC";
         btnLabel[BTN_C_LEFT] = "C\u25C4";
         btnLabel[BTN_C_RIGHT] = "C\u25BA";
+        btnLabel[BTN_COMBO_1] = "C1";
+        btnLabel[BTN_COMBO_2] = "C2";
     }
 
     public void resetInput() {
@@ -180,6 +206,23 @@ public final class TouchControlsView extends View {
         }
         dispatchIfChanged(0, 0.0f, 0.0f);
         invalidate();
+    }
+
+    @Override
+    protected void onAttachedToWindow() {
+        super.onAttachedToWindow();
+        removeCallbacks(comboPoll);
+        post(comboPoll);
+    }
+
+    @Override
+    protected void onDetachedFromWindow() {
+        removeCallbacks(comboPoll);
+        super.onDetachedFromWindow();
+    }
+
+    private static boolean isCombo(int button) {
+        return button >= BTN_COMBO_1;
     }
 
     boolean useSideMargins;
@@ -260,6 +303,14 @@ public final class TouchControlsView extends View {
         btnY[BTN_C_RIGHT] = cCenterY;
         btnR[BTN_C_RIGHT] = smallR;
 
+        // Combo buttons: side by side above Z
+        paintComboLabel.setTextSize(unit * 0.045f);
+        paintComboLabelOff.setTextSize(unit * 0.045f);
+        btnR[BTN_COMBO_1] = btnR[BTN_COMBO_2] = medR;
+        btnX[BTN_COMBO_1] = btnX[BTN_Z] - medR * 1.15f;
+        btnX[BTN_COMBO_2] = btnX[BTN_Z] + medR * 1.15f;
+        btnY[BTN_COMBO_1] = btnY[BTN_COMBO_2] = btnY[BTN_Z] - btnR[BTN_Z] - medR * 1.2f;
+
         // On wide phones, use the space outside the original 4:3 frame.
         float gutter = (w - h * 4f / 3f) / 2f;
         if (useSideMargins && gutter >= unit * 0.40f) {
@@ -268,7 +319,7 @@ public final class TouchControlsView extends View {
             btnX[BTN_L] = center;
             btnX[BTN_R] = w - center;
             btnX[BTN_START] = center;
-            btnY[BTN_START] = h * 0.34f;
+            btnY[BTN_START] = h * 0.30f;
             btnX[BTN_A] = w - center + bigR;
             btnX[BTN_B] = w - center - bigR;
             btnY[BTN_B] = btnY[BTN_A];
@@ -282,6 +333,9 @@ public final class TouchControlsView extends View {
             btnY[BTN_C_LEFT] = btnY[BTN_C_RIGHT] = cCenterY;
             btnY[BTN_C_UP] = cCenterY - cDist;
             btnY[BTN_C_DOWN] = cCenterY + cDist;
+            btnX[BTN_COMBO_1] = center - medR * 1.15f;
+            btnX[BTN_COMBO_2] = center + medR * 1.15f;
+            btnY[BTN_COMBO_1] = btnY[BTN_COMBO_2] = (btnY[BTN_START] + btnR[BTN_START] + stickBaseY - stickOuterR) / 2f;
         }
     }
 
@@ -296,8 +350,11 @@ public final class TouchControlsView extends View {
             float cx = btnX[i];
             float cy = btnY[i];
             float r = btnR[i];
+            boolean combo = isCombo(i);
+            if (combo && comboState == 0) continue;
+            boolean comboReady = combo && (comboState & NativeBridge.COMBO_READY) != 0;
             Paint fill;
-            if (btnAccent[i]) {
+            if (btnAccent[i] || comboReady) {
                 fill = btnPressed[i] ? paintAccentPressed : paintAccentFill;
             } else {
                 fill = btnPressed[i] ? paintBtnPressed : paintBtnFill;
@@ -305,7 +362,7 @@ public final class TouchControlsView extends View {
             canvas.drawCircle(cx, cy, r, fill);
             canvas.drawCircle(cx, cy, r, paintBtnStroke);
 
-            Paint txtPaint = btnSmall[i] ? paintSmallLabel : paintLabel;
+            Paint txtPaint = combo ? (comboReady ? paintComboLabel : paintComboLabelOff) : btnSmall[i] ? paintSmallLabel : paintLabel;
             float textY = cy - (txtPaint.descent() + txtPaint.ascent()) * 0.5f;
             canvas.drawText(btnLabel[i], cx, textY, txtPaint);
         }
@@ -328,6 +385,7 @@ public final class TouchControlsView extends View {
     private float relativeDistSq(int button, float x, float y) {
         float dx = x - btnX[button];
         float dy = y - btnY[button];
+        if (isCombo(button) && comboState == 0) return Float.MAX_VALUE;
         return (dx * dx + dy * dy) / (btnR[button] * btnR[button]);
     }
 
@@ -405,6 +463,9 @@ public final class TouchControlsView extends View {
                 int btn = hitTestButton(x, y);
                 if (btn != ROLE_NONE) {
                     pointerRole[slot] = btn;
+                    if (isCombo(btn)) {
+                        NativeBridge.nativeRequestCombo(btn - BTN_COMBO_1 + 1);
+                    }
                 } else if (stickPointerId == -1 && x < getWidth() * 0.45f) {
                     stickPointerId = pid;
                     pointerRole[slot] = ROLE_STICK;

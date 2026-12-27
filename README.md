@@ -19,6 +19,7 @@ El [launcher](android/app/src/main/java/com/v8recomp/launcher/LauncherActivity.j
 
 - Español e inglés, pantalla 4:3 o completa, 60 FPS o modo Clásico y resolución interna 1× o 2×.
 - Controles táctiles automáticos, siempre visibles u ocultos. En modo automático se ocultan al conectar un mando.
+- Dos botones táctiles, C1 y C2, con los combos del arma seleccionada. Cambian con el arma, se atenúan mientras recarga o si falta munición, y solo disparan esa arma.
 - Con un mando, usa la cruceta para elegir una opción, A para activarla y START para iniciar el juego.
 
 ## Integración

@@ -270,6 +270,10 @@ Con `V8_DEMO_CAPTURE=primero:largo:paso` la ventana queda oculta y se guardan im
 
 **Elegir arena.** `V8_ARENA` en Windows, o `adb shell setprop debug.v8.arena` en Android, abre esa arena en modo Arcade en lugar de la elegida en el menú. Nombres: `AirGrave`, `CanynLnd`, `CasnoCty`, `DreamLnd`, `HoovrDam`, `OilField`, `SandFact`, `ScrtBase`, `SkiResrt`, `VallyFrm` y `WildWest`. No sirve en modo Misión, porque cada misión coloca objetivos que solo existen en su arena.
 
+**Combos.** `v8_hook_combo` lee el arma seleccionada en cada paso del juego y publica cuál es y si puede disparar. La pantalla táctil lo consulta diez veces por segundo. Al pulsar un botón, el gancho escribe la secuencia de esa arma y activa el botón de la ametralladora solo para esa comprobación, así que el juego valida la munición y la recarga como siempre. La tabla de combos es un archivo local, `include/v8_combos.h`: sin él todo compila, pero no salen los botones. Probados los diez combos en Windows, y los botones en el TECNO en pantalla ancha y 4:3.
+
+Para probarlos, `V8_WEAPONS` o `debug.v8.weapons` indica con qué armas se empieza: suma 1 (ametralladora) y hasta tres de 2, 4, 8, 16 y 32. Por ejemplo, 15. `V8_COMBO=1` o `debug.v8.combo` los dispara todos por turnos y anota la munición; con 2, solo el segundo de cada arma.
+
 **Demos.** Deja el título sin tocar unos 15 segundos. Van rotando de arena y permiten revisar la imagen siempre en las mismas condiciones.
 
 **Android.** Instala con `.\android\build_apk.ps1 -Install`, abre el juego y ejecuta:
