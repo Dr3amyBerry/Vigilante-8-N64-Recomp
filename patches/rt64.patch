@@ -1006,7 +1006,7 @@ index 69a82ac7b97e2a4ddbc6213e17415cb7437ca78e..89c6543d5af7b1bb94135451e5701db0
      struct FramebufferRendererDescriptorFramebufferSet : RenderDescriptorSetBase {
          uint32_t FbParams;
 diff --git a/src/render/rt64_framebuffer_renderer.cpp b/src/render/rt64_framebuffer_renderer.cpp
-index 133c039c8f0f2dd3ff0fcc803e8a16c148dd29af..bc8f1e2245bbc102da8904dfe33fc7249bacff51 100644
+index 133c039c8f0f2dd3ff0fcc803e8a16c148dd29af..20d20e646faf4a9a68a4ddc15fbab86a12c76bcd 100644
 --- a/src/render/rt64_framebuffer_renderer.cpp
 +++ b/src/render/rt64_framebuffer_renderer.cpp
 @@ -11,6 +11,7 @@
@@ -1237,6 +1237,15 @@ index 133c039c8f0f2dd3ff0fcc803e8a16c148dd29af..bc8f1e2245bbc102da8904dfe33fc724
              worker->commandList->setGraphicsDescriptorSet(depthState ? descRealFbSet : descDummyFbSet, 3);
              worker->commandList->setViewports(framebuffer.viewport);
          };
+@@ -552,7 +715,7 @@ namespace RT64 {
+ 
+                 // A new pass must be started if decals are required and something wrote to the depth buffer before this call.
+                 const interop::OtherMode otherMode = triangles.shaderDesc.otherMode;
+-                bool depthDecal = (otherMode.zMode() == ZMODE_DEC);
++                bool depthDecal = (otherMode.zMode() == ZMODE_DEC) || interop::Blender::usesSoftDepth(otherMode);
+                 bool depthWrite = otherMode.zUpd();
+                 if (depthDecal) {
+                     switchToDepthRead();
 @@ -570,6 +733,21 @@ namespace RT64 {
                      worker->commandList->setPipeline(triangles.pipeline);
                      previousPipeline = triangles.pipeline;
@@ -1291,6 +1300,15 @@ index 133c039c8f0f2dd3ff0fcc803e8a16c148dd29af..bc8f1e2245bbc102da8904dfe33fc724
          InstanceDrawCall instanceDrawCall;
          interop::RenderIndices renderIndices;
          uint32_t globalCallIndex = 0;
+@@ -1614,7 +1801,7 @@ namespace RT64 {
+                         else {
+                             const bool copyMode = (call.shaderDesc.otherMode.cycleType() == G_CYC_COPY);
+                             triangles.pipeline = rasterShaderUber->getPipeline(
+-                                !copyMode && call.shaderDesc.otherMode.zCmp() && (call.shaderDesc.otherMode.zMode() != ZMODE_DEC),
++                                !copyMode && call.shaderDesc.otherMode.zCmp() && (call.shaderDesc.otherMode.zMode() != ZMODE_DEC) && !interop::Blender::usesSoftDepth(call.shaderDesc.otherMode),
+                                 !copyMode && call.shaderDesc.otherMode.zUpd(),
+                                 (call.shaderDesc.otherMode.cvgDst() == CVG_DST_WRAP) || (call.shaderDesc.otherMode.cvgDst() == CVG_DST_SAVE));
+                         }
 @@ -1625,6 +1812,9 @@ namespace RT64 {
  
                          float invRatioScale = 1.0f / aspectRatioScale;
@@ -1374,17 +1392,20 @@ index 3add9c320070c2b200cdf0681c72b67d19404b52..7dad325f39070135736a63eaa2d49340
          std::unique_ptr<RenderTexture> dummyDepthTarget;
          std::unique_ptr<RenderTextureView> dummyColorTargetView;
 diff --git a/src/render/rt64_raster_shader.cpp b/src/render/rt64_raster_shader.cpp
-index 721a01ef8bcc77a02cbb15f1f55e0b6d074621a1..c40a74f304e2b6755cf1af28ce86769dc3beea2f 100644
+index 721a01ef8bcc77a02cbb15f1f55e0b6d074621a1..1444dff791cf2c32ad5b32592eb40d535e375f4b 100644
 --- a/src/render/rt64_raster_shader.cpp
 +++ b/src/render/rt64_raster_shader.cpp
-@@ -226,6 +226,7 @@ namespace RT64 {
+@@ -226,8 +226,9 @@ namespace RT64 {
          creation.vertexShader = vertexShader.get();
          creation.pixelShader = pixelShader.get();
          creation.alphaBlend = !copyMode && interop::Blender::usesAlphaBlend(desc.otherMode);
 +        creation.additiveBlend = !copyMode && interop::Blender::usesAdditiveBlend(desc.otherMode);
          creation.culling = !copyMode && desc.flags.culling;
-         creation.zCmp = !copyMode && desc.otherMode.zCmp() && (desc.otherMode.zMode() != ZMODE_DEC);
+-        creation.zCmp = !copyMode && desc.otherMode.zCmp() && (desc.otherMode.zMode() != ZMODE_DEC);
++        creation.zCmp = !copyMode && desc.otherMode.zCmp() && (desc.otherMode.zMode() != ZMODE_DEC) && !interop::Blender::usesSoftDepth(desc.otherMode);
          creation.zUpd = !copyMode && desc.otherMode.zUpd();
+         creation.cvgAdd = (desc.otherMode.cvgDst() == CVG_DST_WRAP) || (desc.otherMode.cvgDst() == CVG_DST_SAVE);
+         creation.NoN = desc.flags.NoN;
 @@ -334,7 +335,7 @@ namespace RT64 {
          if (c.alphaBlend) {
              targetBlend.blendEnabled = true;
@@ -1606,10 +1627,31 @@ index 0efa3d5abf3398f9f4760da2e2ce5ceb0703dfee..c2828934eb3d7f837ac9ad74f22eaf36
  {
      int2 pixelPosSeed = floor(vertexPosition.xy);
 diff --git a/src/shaders/RasterPS.hlsl b/src/shaders/RasterPS.hlsl
-index e7895c3a3a69d551b0aa7c0cbf211342201a6fe8..200c6943cf7abe22cd1216d69a502700c63db086 100644
+index e7895c3a3a69d551b0aa7c0cbf211342201a6fe8..3d61bcc2c9bf53e10cd1f606f831a53398773bee 100644
 --- a/src/shaders/RasterPS.hlsl
 +++ b/src/shaders/RasterPS.hlsl
-@@ -143,7 +143,11 @@ LIBRARY_EXPORT bool RasterPS(const RenderParams rp, float4 vertexPosition, float
+@@ -111,6 +111,20 @@ LIBRARY_EXPORT bool RasterPS(const RenderParams rp, float4 vertexPosition, float
+         }
+     }
+     
++    // Translucent effects fade out as they get close to the scene behind them. The depths are compared as
++    // a ratio of distances to the camera, so the fade looks the same near and far.
++    float softFade = 1.0f;
++    if (Blender::usesSoftDepth(otherMode)) {
++        const float FadeStart = -0.08f;
++        const float FadeEnd = 0.12f;
++        const float surfaceDepth = sampleBackgroundDepth(floor(vertexPosition.xy), 1U << renderFlagSampleCount(rp.flags));
++        const float distanceRatio = (1.0f - max(vertexPosition.z, 0.0f)) / max(1.0f - surfaceDepth, 1.0e-6f);
++        softFade = smoothstep(FadeStart, FadeEnd, distanceRatio - 1.0f);
++        if (softFade <= 0.0f) {
++            return false;
++        }
++    }
++
+     float2 ddxVertexUV = ddx(vertexUV);
+     float2 ddyVertexUV = ddy(vertexUV);
+     float2 lowResUV = vertexUV;
+@@ -143,7 +157,11 @@ LIBRARY_EXPORT bool RasterPS(const RenderParams rp, float4 vertexPosition, float
          
          const GPUTile gpuTile = GPUTiles[globalTileIndex];
          const float2 textureUV = gpuTileFlagHighRes(gpuTile.flags) ? vertexUV : lowResUV;
@@ -1621,7 +1663,7 @@ index e7895c3a3a69d551b0aa7c0cbf211342201a6fe8..200c6943cf7abe22cd1216d69a502700
      }
      
      if (renderFlagUsesTexture1(rp.flags)) {
-@@ -159,7 +163,11 @@ LIBRARY_EXPORT bool RasterPS(const RenderParams rp, float4 vertexPosition, float
+@@ -159,7 +177,11 @@ LIBRARY_EXPORT bool RasterPS(const RenderParams rp, float4 vertexPosition, float
          const GPUTile gpuTile = GPUTiles[globalTileIndex];
          const float2 textureUV = gpuTileFlagHighRes(gpuTile.flags) ? vertexUV : lowResUV;
          const uint nativeSampler = renderFlagNativeSampler1(rp.flags);
@@ -1633,7 +1675,12 @@ index e7895c3a3a69d551b0aa7c0cbf211342201a6fe8..200c6943cf7abe22cd1216d69a502700
      }
      
      // Color combiner.
-@@ -238,6 +246,11 @@ LIBRARY_EXPORT bool RasterPS(const RenderParams rp, float4 vertexPosition, float
+@@ -234,10 +256,15 @@ LIBRARY_EXPORT bool RasterPS(const RenderParams rp, float4 vertexPosition, float
+     // When using alpha blending, we store the blending factor into the dedicated output so the main one can be used for coverage.
+     const bool alphaBlend = (otherMode.cycleType() != G_CYC_COPY) && Blender::usesAlphaBlend(otherMode);
+     if (alphaBlend) {
+-        resultAlpha.a = resultColor.a;
++        resultAlpha.a = resultColor.a * softFade;
      }
      
      // Preserve the value in the destination.
@@ -1645,7 +1692,7 @@ index e7895c3a3a69d551b0aa7c0cbf211342201a6fe8..200c6943cf7abe22cd1216d69a502700
      if (otherMode.cvgDst() == CVG_DST_SAVE) {
          resultColor.a = 0.0f;
      }
-@@ -253,6 +266,7 @@ LIBRARY_EXPORT bool RasterPS(const RenderParams rp, float4 vertexPosition, float
+@@ -253,6 +280,7 @@ LIBRARY_EXPORT bool RasterPS(const RenderParams rp, float4 vertexPosition, float
      else {
          resultColor.a = resultCvg;
      }
@@ -1653,7 +1700,7 @@ index e7895c3a3a69d551b0aa7c0cbf211342201a6fe8..200c6943cf7abe22cd1216d69a502700
      
      // Add highlight color to the last step.
      uint highlightColorUint = instanceRenderIndices[gConstants.renderIndex].highlightColor;
-@@ -290,8 +304,12 @@ void PSMain(
+@@ -290,8 +318,12 @@ void PSMain(
  #if defined(DYNAMIC_RENDER_PARAMS)
      , bool isFrontFace : SV_IsFrontFace
  #endif
@@ -1666,7 +1713,7 @@ index e7895c3a3a69d551b0aa7c0cbf211342201a6fe8..200c6943cf7abe22cd1216d69a502700
  )
  {
  #if !defined(DYNAMIC_RENDER_PARAMS)
-@@ -308,6 +326,8 @@ void PSMain(
+@@ -308,6 +340,8 @@ void PSMain(
      }
  
      pixelColor = resultColor;
@@ -1943,10 +1990,10 @@ index 3f33475abd224897dc44d4db108a2302f7ed8d61..e11a620be1d6a45d3cc2ef497772ac82
 \ No newline at end of file
 +}
 diff --git a/src/shared/rt64_blender.h b/src/shared/rt64_blender.h
-index a88c431f82e78bc8b23b99051b97fdba09f54369..353c9be9108f172ec520753180949bb87bbdd5c3 100644
+index a88c431f82e78bc8b23b99051b97fdba09f54369..99392ed81d93dd1f1aaeb2d3330599cf10b008ee 100644
 --- a/src/shared/rt64_blender.h
 +++ b/src/shared/rt64_blender.h
-@@ -133,6 +133,22 @@ namespace interop {
+@@ -133,6 +133,29 @@ namespace interop {
              return false;
          }
  
@@ -1964,6 +2011,13 @@ index a88c431f82e78bc8b23b99051b97fdba09f54369..353c9be9108f172ec520753180949bb8
 +            const InputA A = decodeInputA(blenderInputs, secondCycle);
 +            const InputB B = decodeInputB(blenderInputs, secondCycle);
 +            return (M == PM_FRAMEBUFFER_COLOR) && (A != A_ZERO) && (B == B_ONE);
++        }
++
++        // Fire, smoke and flashes are flat pictures: the ground cuts them in a straight line.
++        // These draws read the depth of the scene and fade out near it instead.
++        static bool usesSoftDepth(const OtherMode otherMode) {
++            return otherMode.zCmp() && !otherMode.zUpd() && (otherMode.zMode() != ZMODE_DEC) &&
++                (otherMode.zSource() != G_ZS_PRIM) && otherMode.forceBlend() && usesAlphaBlend(otherMode);
 +        }
 +
          static bool usesStandardFogCycle(uint blenderInputs, uint cycleIndex) {

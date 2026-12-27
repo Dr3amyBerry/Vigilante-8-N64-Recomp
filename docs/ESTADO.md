@@ -126,6 +126,7 @@ En Windows, una prueba con la ventana oculta dio entre 59 y 60,5 presentaciones 
 | Título sin logo al volver de la demo | La copia de texturas desde el búfer de la GPU devolvía contenido incorrecto | `copyWithGPU = false` | `src/rt64_render_context.cpp` |
 | Coche cortado y huecos en pantalla ancha | El juego no dibuja fuera de su cámara 4:3 y se recortaba la imagen para taparlo | Ampliar el descarte del juego y dejar de recortar | `src/v8_hooks.cpp`, `rt64.patch` |
 | Explosiones, humo y destello de impacto en 4:3 | Se recortaban al centro; al destello le faltaba un píxel para contar como pantalla completa | Recorte a todo el ancho y vista de tamaño completo | `rt64.patch`, configuración local |
+| Explosiones y humo cortados en línea recta contra el suelo | Son imágenes planas y la comparación de profundidad las corta en seco | Desvanecerlas cerca de lo que tienen detrás (`usesSoftDepth`). Sin probar en el TECNO | `rt64.patch` |
 | Línea negra a la derecha y abajo | El recorte de la vista del juego era un píxel menor | Corregir las dos instrucciones | Configuración local |
 | Cuadros dibujados dos veces en partida | El bucle no esperaba al refresco de pantalla | `v8_hook_wait_tick` | `src/v8_hooks.cpp` |
 | Franja de píxeles ajenos en el borde inferior | Se mostraban filas que el juego no había escrito | Limitar la imagen a la altura escrita | `rt64.patch` |
