@@ -64,12 +64,15 @@ set(V8_COMMON_SOURCES
     src/v8_i18n.cpp
     src/v8_car.cpp
     src/v8_editor.cpp
+    src/v8_editor_object.cpp
     src/v8_track_editor.cpp
     src/v8_import.cpp
     src/v8_mods.cpp
     src/v8_net.cpp
     src/v8_script.cpp
     src/v8_special.cpp
+    src/v8_model.cpp
+    src/v8_objects.cpp
     src/v8_track.cpp
     src/n_aspMain_rsp.cpp
     RecompiledFuncs/lookup.cpp
@@ -126,7 +129,7 @@ target_link_libraries(${V8_TARGET} PRIVATE
 set_source_files_properties(src/v8_script.cpp PROPERTIES INCLUDE_DIRECTORIES "${CMAKE_SOURCE_DIR}/lib/lua")
 # A car has to be the same in every device of a match, down to the last bit.
 if(NOT MSVC)
-    set_source_files_properties(src/v8_car.cpp src/v8_mods.cpp src/v8_script.cpp src/v8_special.cpp src/v8_track.cpp PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
+    set_source_files_properties(src/v8_car.cpp src/v8_model.cpp src/v8_mods.cpp src/v8_objects.cpp src/v8_script.cpp src/v8_special.cpp src/v8_track.cpp PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
 endif()
 
 if(ANDROID)

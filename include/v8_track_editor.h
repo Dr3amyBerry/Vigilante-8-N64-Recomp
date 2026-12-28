@@ -26,7 +26,7 @@ namespace v8::track_editor {
     std::string step(int row, int amount);
     std::string slide(int row, float at);
     std::string type(int row, const std::string& text);
-    std::string file(int row, const std::string& data);
+    std::string file(int row, const std::string& name, const std::string& data, const Finder& find);
 
     void draw(uint32_t* pixels, int width, int height, int section);
     void turn(float across, float down);

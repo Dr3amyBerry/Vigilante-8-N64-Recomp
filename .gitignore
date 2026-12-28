@@ -35,6 +35,7 @@
 !/include/v8_notices.h
 !/include/v8_script.h
 !/include/v8_track.h
+!/include/v8_model.h
 !/src/
 /src/*
 !/src/main.cpp
@@ -53,7 +54,10 @@
 !/src/v8_script.cpp
 !/src/v8_special.cpp
 !/src/v8_track.cpp
+!/src/v8_model.cpp
+!/src/v8_objects.cpp
 !/src/v8_track_editor.cpp
+!/src/v8_editor_object.cpp
 !/android/
 /android/*
 !/android/build_apk.ps1

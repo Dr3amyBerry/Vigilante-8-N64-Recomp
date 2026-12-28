@@ -149,6 +149,8 @@ Lo que conviene comprobar pronto, por orden:
 36. **Las arenas son datos casi del todo.** Terreno, suelo, salidas, armas y mapa de la IA van en el `.EXP`; el formato está en [PISTAS_PROPIAS](PISTAS_PROPIAS.md). Primero hay que mirar si la segunda parte usa los mismos trozos.
 37. **Los menús se alargan sin rehacerlos.** Las arenas y los pilotos salen de una lista y una tabla. Copiarlas fuera de la memoria del juego, con lo nuevo al final, basta para añadir entradas en todos los modos y también en red.
 38. **El editor de pistas no sabe nada del juego.** `v8_track_editor.cpp` guarda dibujos y un `track.json`. Si la segunda parte usa el mismo formato de arena, solo cambian la lista de bases y `build` en `v8_track.cpp`.
+39. **Los objetos quietos necesitan su árbol.** Una arena sin el trozo `BSP ` se cierra en cuanto tiene un edificio. Los formatos de modelos, choques y restos están en [PISTAS_PROPIAS](PISTAS_PROPIAS.md#edificios).
+40. **Probar los ejes con un dibujo que no sea simétrico.** Cuatro colores, uno por esquina, y mirar también lejos del centro. Las pistas propias salieron en espejo y con zonas cambiadas, y con mapas parecidos por todos lados no se notaba.
 
 **Menús con coches.** Lo aprendido en la selección de piloto:
 

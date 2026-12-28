@@ -346,19 +346,21 @@ public final class CarActivity extends Activity {
         Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
         intent.addCategory(Intent.CATEGORY_OPENABLE);
         // A script has no type of its own.
-        intent.setType(tracks || section == DATA ? "image/*" : section == WEAPONS ? "*/*" : "audio/*");
+        intent.setType(tracks && row == CarEditor.OBJECT ? "*/*" : tracks || section == DATA ? "image/*" : section == WEAPONS ? "*/*" : "audio/*");
+        // A model can have its images apart.
+        intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, tracks && row == CarEditor.OBJECT);
         startActivityForResult(intent, PICK_FILE);
     }
 
     @Override
     protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
-        if (request != PICK_FILE || result != RESULT_OK || data == null || data.getData() == null) return;
-        Uri file = data.getData();
+        List<Uri> files = request == PICK_FILE && result == RESULT_OK ? ModsActivity.chosen(data) : Collections.emptyList();
+        if (files.isEmpty()) return;
         work(() -> {
-            List<File> copies = ModsActivity.copy(this, Collections.singletonList(file));
-            return copies.isEmpty() ? CarEditor.bytes(style.label("No se puede leer el archivo.", "The file can't be read."))
-                    : CarEditor.nativeFile(picking, CarEditor.bytes(copies.get(0).getAbsolutePath()));
+            File file = ModsActivity.copyModel(this, files);
+            return file == null ? CarEditor.bytes(style.label("No se puede leer el archivo.", "The file can't be read."))
+                    : CarEditor.nativeFile(picking, CarEditor.bytes(file.getAbsolutePath()));
         }, "");
     }
 

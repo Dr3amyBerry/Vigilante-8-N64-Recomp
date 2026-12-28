@@ -68,6 +68,11 @@ namespace v8::track {
 
     static std::vector<std::array<uint8_t, 3>> view(const Track& track);
 
+    size_t memory_of(int width, int height) {
+        const auto zones = [](int cells) { return size_t((cells + 2 * kMargin + kZone - 1) / kZone); };
+        return zones(width) * zones(height) * kZoneMemory;
+    }
+
     std::string read_track(Source& source, Track& track) {
         std::string text;
         nlohmann::json settings = nlohmann::json::object();
@@ -165,6 +170,43 @@ namespace v8::track {
             }
         }
 
+        if (const auto it = settings.find("models"); it != settings.end() && it->is_array()) {
+            if (it->size() > kMaxModels) return "it has more than " + std::to_string(kMaxModels) + " models";
+            size_t tiles = 0;
+            for (const auto& entry : *it) {
+                if (!entry.is_object()) return "a model has a mistake";
+                Model model;
+                model.file = word(entry, "file", "");
+                model.size = float(number(entry, "size", 1.0, 0.0001, 10000.0));
+                model.life = int(number(entry, "life", 100, 0, 9999));
+                if (const auto solid = entry.find("solid"); solid != entry.end() && solid->is_boolean()) model.solid = solid->get<bool>();
+                if (const std::string problem = read_model(source, model); !problem.empty()) return (model.file.empty() ? "a model" : model.file) + ": " + problem;
+                tiles += model.tiles.size();
+                track.models.push_back(std::move(model));
+            }
+            if (tiles > kMaxObjectTiles) return "the images of its models are too many: they take " + std::to_string(tiles) + " pieces of 64 x 64 pixels, and the limit is " + std::to_string(kMaxObjectTiles);
+            track.scenery = write_models(track.models);
+            const size_t ground = memory_of(track.width, track.height);
+            if (!track.models.empty() && track.scenery.size() + ground > kMemory) return "its models don't fit in the memory of the console: they take " + std::to_string(track.scenery.size() / 1024) + " KB, and in a track of this size there's room for " + std::to_string((kMemory - ground) / 1024);
+        }
+        if (const auto it = settings.find("objects"); it != settings.end() && it->is_array()) {
+            if (it->size() > kMaxObjects) return "it has more than " + std::to_string(kMaxObjects) + " objects";
+            for (const auto& entry : *it) {
+                if (!entry.is_object()) return "an object has a mistake";
+                Object object;
+                object.model = -1;
+                const auto which = entry.find("model");
+                if (which != entry.end() && which->is_number_integer()) object.model = int(std::clamp<int64_t>(which->get<int64_t>(), -1, 1000));
+                if (which != entry.end() && which->is_string()) for (size_t k = track.models.size(); k-- > 0; ) if (lower(track.models[k].file) == lower(which->get<std::string>())) object.model = int(k);
+                if (object.model < 0 || object.model >= int(track.models.size())) return "an object has a model that isn't in the list";
+                object.x = float(number(entry, "x", 0, 0, track.width - 1));
+                object.y = float(number(entry, "y", 0, 0, track.height - 1));
+                object.turn = float(number(entry, "turn", 0, -360, 360));
+                object.up = float(number(entry, "up", 0, -50, 100));
+                track.objects.push_back(object);
+            }
+        }
+
         if (source.read("photo.png", text) || source.read("photo.jpg", text)) {
             if (!read_image(text, image)) return "its photo can't be read";
             image = shrink(image, kSignWidth, kSignHeight, true);
@@ -190,13 +232,46 @@ namespace v8::track {
             int up_to(int limit) { return int(next() % uint32_t(limit)); }
         };
 
+        // The map as it's drawn: x goes to the east and y to the south. In the world of the game, z goes to the south and x to the west,
+        // so what goes in the file is the other way around along x: flip and flip_cell.
         struct Terrain {
             const Track& track;
             int wide, tall;           // In zones
             int left, top;            // First cell of the map in the zones
 
             explicit Terrain(const Track& t) : track(t), wide((t.width + 2 * kMargin + kZone - 1) / kZone), tall((t.height + 2 * kMargin + kZone - 1) / kZone),
-                left((wide * kZone - t.width) / 2), top((tall * kZone - t.height) / 2) {}
+                left((wide * kZone - t.width) / 2), top((tall * kZone - t.height) / 2) {
+                if (t.objects.empty()) return;
+                // The cells where a car would crash into an object
+                closed.assign(t.hills.size(), 0);
+                for (const Object& object : t.objects) {
+                    const Model& model = t.models[object.model];
+                    const float floor = base(object), far = std::hypot(std::max(-model.low.x, model.high.x), std::max(-model.low.z, model.high.z)) / 4.0f + 1.0f;
+                    const float angle = object.turn / 57.29578f, c = std::cos(angle), s = std::sin(angle);
+                    for (int y = std::max(0, int(object.y - far)); y <= std::min(t.height - 1, int(object.y + far)); y++) for (int x = std::max(0, int(object.x - far)); x <= std::min(t.width - 1, int(object.x + far)); x++) {
+                        for (int k = 0; k < 27 && closed[size_t(y) * t.width + x] == 0; k++) {
+                            const float px = x + (k % 3) * 0.45f + 0.05f, py = y + (k / 3 % 3) * 0.45f + 0.05f, dx = (px - object.x) * 4.0f, dz = (py - object.y) * 4.0f;
+                            const float high = kStep * (kDeepest - ground(px, py)) + 0.7f + float(k / 9) * 0.7f; // Metres, where the body of a car would be
+                            const Vec p{ dx * c + dz * s, floor - high, dx * s - dz * c };
+                            for (const Solid& solid : model.solids) if (solid.has(p)) closed[size_t(y) * t.width + x] = 1;
+                        }
+                    }
+                }
+            }
+            std::vector<uint8_t> closed;
+            // Metres of the floor of an object: the lowest ground under it, so that nothing is left in the air
+            float base(const Object& object) const {
+                const Model& model = track.models[object.model];
+                const float angle = object.turn / 57.29578f, c = std::cos(angle), s = std::sin(angle);
+                float deepest = ground(object.x, object.y);
+                for (const float x : { model.low.x, model.high.x }) for (const float z : { model.low.z, model.high.z }) {
+                    const float px = object.x + (x * c + z * s) / 4.0f, py = object.y + (x * s - z * c) / 4.0f;
+                    if (px >= 0 && py >= 0 && px < track.width - 1 && py < track.height - 1) deepest = std::max(deepest, ground(px, py));
+                }
+                return kStep * (kDeepest - deepest) + object.up;
+            }
+            int flip(int x) const { return track.width - 1 - x; }
+            int flip_cell(int x) const { return track.width - 2 - x; }
             int zone_x() const { return 16 - wide / 2; }
             int zone_y() const { return 16 - tall / 2; }
             int outside(int x, int y) const { return std::max({ -x, x - (track.width - 1), -y, y - (track.height - 1), 0 }); } // Cells to the map
@@ -212,10 +287,11 @@ namespace v8::track {
                 const int cx = int(std::floor(x)), cy = int(std::floor(y));
                 const float fx = x - cx, fy = y - cy;
                 const float a = float(level(cx, cy)), b = float(level(cx + 1, cy)), c = float(level(cx, cy + 1)), d = float(level(cx + 1, cy + 1));
-                return fx + fy <= 1.0f ? a + (b - a) * fx + (c - a) * fy : d + (c - d) * (1.0f - fx) + (b - d) * (1.0f - fy);
+                return fy <= fx ? b + (a - b) * (1.0f - fx) + (d - b) * fy : c + (d - c) * fx + (a - c) * (1.0f - fy);
             }
             bool open(int x, int y) const { // Whether a car can be in a cell
                 if (x < 1 || y < 1 || x >= track.width - 2 || y >= track.height - 2) return false;
+                if (!closed.empty() && closed[size_t(y) * track.width + x] != 0) return false;
                 const auto [low, high] = std::minmax({ metres(x, y), metres(x + 1, y), metres(x, y + 1), metres(x + 1, y + 1) });
                 return high - low <= kSteep;
             }
@@ -255,7 +331,7 @@ namespace v8::track {
                         const int change = chance.up_to(25) - 12; // A plain color looks like nothing, and speed couldn't be noticed
                         for (int c = 0; c < 3; c++) pixel[c] = uint8_t(std::clamp(int(ground.color >> (16 - c * 8) & 255) + change, 0, 255));
                     } else {
-                        const int full = across * kPixels, a = column * kPixels + x, b = row * kPixels + y;
+                        const int full = across * kPixels, a = full - 1 - (column * kPixels + x), b = row * kPixels + y;
                         pixel = average(ground.image.pixels.data(), ground.image.width, ground.image.height, a * ground.image.width / full, b * ground.image.height / full, (a + 1) * ground.image.width / full, (b + 1) * ground.image.height / full);
                     }
                 }
@@ -393,7 +469,7 @@ namespace v8::track {
                 if (size > 256) return -1;
                 int free = 0;
                 for (int b = y0; b < y0 + size; b++) for (int a = x0; a < x0 + size; a++) {
-                    free += terrain.open(a, b);
+                    free += terrain.open(terrain.flip_cell(a), b);
                     if (free != 0 && free != (b - y0) * size + a - x0 + 1) return -1;
                 }
                 return free != 0 ? 1 : 0;
@@ -412,6 +488,27 @@ namespace v8::track {
                 }
             }
         };
+
+        // The tree where the game keeps the objects that don't move: each node divides the map in two along x (1) or z (2), and the first
+        // half is the one that has the lowest values.
+        void divide(std::string& out, std::vector<std::array<uint32_t, 2>> places, int depth = 0) {
+            int axis = -1;
+            uint32_t longest = 0;
+            for (int k = 0; k < 2 && places.size() > 4 && depth < 12; k++) {
+                const auto [low, high] = std::minmax_element(places.begin(), places.end(), [&](const auto& a, const auto& b) { return a[k] < b[k]; });
+                if ((*high)[k] - (*low)[k] > longest) { longest = (*high)[k] - (*low)[k]; axis = k; }
+            }
+            if (axis < 0) { half(out, 0); return; }
+            std::sort(places.begin(), places.end(), [&](const auto& a, const auto& b) { return a[axis] != b[axis] ? a[axis] < b[axis] : a[1 - axis] < b[1 - axis]; });
+            const auto apart = [&](size_t i) { return places[i][axis] - places[i - 1][axis]; };
+            size_t middle = places.size() / 2;
+            while (middle > 1 && apart(middle) == 0) middle--;
+            while (middle + 1 < places.size() && apart(middle) == 0) middle++;
+            half(out, axis + 1);
+            word(out, places[middle - 1][axis] + apart(middle) / 2);
+            divide(out, { places.begin(), places.begin() + middle }, depth + 1);
+            divide(out, { places.begin() + middle, places.end() }, depth + 1);
+        }
 
         // What can appear in a place: a bit for each thing of the game, that chooses one of them
         constexpr uint32_t kUpgrade = 1 << 19, kShield = 1 << 20, kJammer = 1 << 21, kHealth = 1 << 22, kRocket = 1 << 25, kMissile = 1 << 26, kCannon = 1 << 27, kMortar = 1 << 28, kMines = 1 << 29, kSpecial = 1 << 30;
@@ -451,6 +548,8 @@ namespace v8::track {
         return things;
     }
 
+    static size_t models_pieces(const std::string& models) { return size_t(uint8_t(models[0x1A])) << 8 | uint8_t(models[0x1B]); }
+
     std::string build(const Track& track, const std::string& base) {
         const auto number = [&](size_t at, int bytes) { uint32_t n = 0; for (int i = 0; i < bytes; i++) n = n << 8 | uint8_t(base[at + i]); return n; };
         if (base.size() < 12 || base.compare(0, 4, "FORM") != 0) return {};
@@ -459,23 +558,23 @@ namespace v8::track {
         Grounds grounds(track);
 
         std::string zones;
-        // The game goes through the lines of zones along x.
+        // The table goes through the zones along x first.
         std::string map(2048, '\0');
         int count = 0;
         const auto corner = [&](int x, int y) { return terrain.material(x, y); };
-        for (int zx = 0; zx < terrain.wide; zx++) for (int zy = 0; zy < terrain.tall; zy++) {
-            const int place = ((terrain.zone_x() + zx) * 32 + terrain.zone_y() + zy) * 2;
+        for (int zy = 0; zy < terrain.tall; zy++) for (int zx = 0; zx < terrain.wide; zx++) {
+            const int place = ((terrain.zone_y() + zy) * 32 + terrain.zone_x() + zx) * 2;
             map[place + 1] = char(++count);
             std::string data;
             for (int i = 0; i < kZone; i++) for (int k = 0; k < kZone; k++) {
-                const int x = zx * kZone + i - terrain.left, y = zy * kZone + k - terrain.top;
+                const int x = terrain.flip(zx * kZone + i - terrain.left), y = zy * kZone + k - terrain.top;
                 const float sx = terrain.metres(x + 1, y) - terrain.metres(x - 1, y), sy = terrain.metres(x, y + 1) - terrain.metres(x, y - 1);
                 // The sun is up and to the left of the map.
                 const float light = (8.0f * 0.8f + (sx + sy) * 0.42f) / std::sqrt(64.0f + sx * sx + sy * sy) / 0.8f;
-                const int corners[4] = { corner(x, y), corner(x + 1, y), corner(x, y + 1), corner(x + 1, y + 1) };
+                const int corners[4] = { corner(x, y), corner(x - 1, y), corner(x, y + 1), corner(x - 1, y + 1) };
                 half(data, terrain.level(x, y) + 0x200);
                 data += char(std::clamp(int(std::lround(light * 18.0f)), 8, 31) << 3);
-                data += char(grounds.tile(corners, x, y, terrain.outside(x, y) > 0 || terrain.outside(x + 1, y + 1) > 0));
+                data += char(grounds.tile(corners, -x, y, terrain.outside(x, y) > 0 || terrain.outside(x - 1, y + 1) > 0));
             }
             chunk(zones, "ZONE", data);
         }
@@ -507,30 +606,41 @@ namespace v8::track {
 
         const std::vector<Thing> things = filled(track);
         std::string objects;
+        const auto place = [&](int kind, int id, uint32_t flags, float x, float height, float y, float turn, int file, int piece, uint32_t life, const char* name) {
+            std::string head;
+            head += '\0';
+            head += char(kind);
+            half(head, id);
+            word(head, flags);
+            word(head, uint32_t((terrain.zone_x() * kZone + terrain.left + track.width - 1 - x) * 65536.0f));
+            word(head, uint32_t(((height + 0x200) / 32.0f) * 65536.0f));
+            word(head, uint32_t((terrain.zone_y() * kZone + terrain.top + y) * 65536.0f));
+            half(head, 0);
+            half(head, 2048 + int(std::lround(turn * 4096.0f / 360.0f)));
+            half(head, 0);
+            half(head, file);
+            half(head, piece);
+            word(head, life);
+            head += name;
+            head += '\0';
+            std::string object = "OBJ ";
+            chunk(object, "HEAD", head);
+            chunk(objects, "FORM", object);
+        };
         int starts = 0, enemies = 0, items = 256;
         for (const Thing& thing : things) {
             const bool item = kThings[thing.kind] != 0;
             if ((thing.kind == START && starts >= 4) || (thing.kind == ENEMY && enemies >= 9)) continue;
             const int id = thing.kind == START ? -++starts : thing.kind == ENEMY ? ++enemies : items++;
-            std::string head;
-            head += '\0';
-            head += '\5';
-            half(head, id);
-            word(head, item ? kThings[thing.kind] | 0x00014809 : 0x00010001);
-            word(head, uint32_t((terrain.zone_x() * kZone + terrain.left + thing.x) * 65536.0f));
-            word(head, uint32_t(((terrain.ground(thing.x, thing.y) + 0x200) / 32.0f - 0.2f) * 65536.0f));
-            word(head, uint32_t((terrain.zone_y() * kZone + terrain.top + thing.y) * 65536.0f));
-            half(head, 0);
-            half(head, 2048 - int(std::lround(thing.turn * 4096.0f / 360.0f)));
-            half(head, 0);
-            half(head, item ? 1 : -1); // Its model: 13 is the box of any arena, and the game changes it for what comes out
-            half(head, item ? 13 : -1);
-            word(head, 0);
-            head += item ? "I_Surprise" : "PlaceHolder";
-            head += '\0';
-            std::string object = "OBJ ";
-            chunk(object, "HEAD", head);
-            chunk(objects, "FORM", object);
+            // The model of an item: 13 is the box of any arena, and the game changes it for what comes out
+            place(5, id, item ? kThings[thing.kind] | 0x00014809 : 0x00010001, thing.x, terrain.ground(thing.x, thing.y) - 6.4f, thing.y, thing.turn, item ? 1 : -1, item ? 13 : -1, 0, item ? "I_Surprise" : "PlaceHolder");
+        }
+        // The game doesn't know the name, and gives them what any building does. 0x40: the cars can go over it.
+        std::vector<std::array<uint32_t, 2>> places;
+        for (const Object& object : track.objects) {
+            places.push_back({ uint32_t((terrain.zone_x() * kZone + terrain.left + track.width - 1 - object.x) * 65536.0f), uint32_t((terrain.zone_y() * kZone + terrain.top + object.y) * 65536.0f) });
+            const Model& model = track.models[object.model];
+            place(0, 100, 0x00010001 | (model.drivable() ? 0x40 : 0), object.x, kDeepest - terrain.base(object) / kStep, object.y, object.turn, 0, object.model, uint32_t(std::max(model.life, 1)), "Building");
         }
 
         // Everything goes in the place of what it replaces.
@@ -559,9 +669,20 @@ namespace v8::track {
             else if (kind == "ZONE") once(zones);
             else if (kind == "ZMAP") with(map);
             else if (kind == "AIMP") with(ways);
+            else if (kind == "XOBF" && !track.models.empty() && done.insert(kind).second) {
+                // The first ones are the models of the arena, and the others the ones of the things that can be taken.
+                const std::string& models = track.scenery;
+                std::string file = "XOBF";
+                chunk(file, "BIN ", models);
+                chunk(file, "ANM ", std::string((models_pieces(models) + 2) * 4, '\0')); // Nothing moves
+                chunk(out, "FORM", file);
+            }
             else if (kind != "RECT" && kind != "JUNC" && kind != "RSEG" && kind != "BSP " && kind != "OBJ ") out += base.substr(at, 8 + size + size % 2);
             at += 8 + size + size % 2;
         }
+        std::string tree;
+        divide(tree, places);
+        chunk(out, "BSP ", tree);
         out += objects;
         std::string file;
         chunk(file, "FORM", out);

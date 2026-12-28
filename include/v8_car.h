@@ -21,7 +21,7 @@ namespace v8::car {
     constexpr size_t kMaxGun = 1500, kMaxShot = 400; // There can be 48 shots of each player
     // Measured in a TECNO phone, in the slowest arena: 16000 triangles in sight don't change its 60 FPS, and 32000 take 3 of them.
     constexpr int kTile = 64;         // Pixels of each side. With 16 colors, it fills the texture memory of the console.
-    constexpr size_t kMaxFiles = 64, kMaxName = 64;
+    constexpr size_t kMaxFiles = 160, kMaxName = 64;
     constexpr size_t kMaxPackage = 16 * 1024 * 1024; // All the files of a car
 
     struct Vec { float x = 0, y = 0, z = 0; };
@@ -115,8 +115,10 @@ namespace v8::car {
     // Each face can only use one tile, so the ones that go over several are cut by their edges. False: too many.
     bool add_face(const Face& face, const Picture& picture, std::vector<Drawn>& drawn);
     int tiles_for(int size);          // Tiles for one side of an image
+    // clear: the transparent parts of the images are holes
+    std::vector<Picture> add_pictures(Source& source, const std::vector<Material>& materials, const std::string& common, std::vector<Face>& faces, std::vector<Tile>& tiles, bool clear);
 
-    struct Image { int width = 0, height = 0; std::vector<uint8_t> pixels; }; // RGB
+    struct Image { int width = 0, height = 0; std::vector<uint8_t> pixels, alpha; }; // RGB. alpha: only if the file has it
     bool read_image(const std::string& data, Image& image);
     // The average of what a new pixel covers in the original image
     std::array<uint8_t, 3> average(const uint8_t* image, int width, int height, int x0, int y0, int x1, int y1);

@@ -156,18 +156,28 @@ public final class ModsActivity extends Activity {
     @Override
     protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
-        if (request != PICK_MODEL || result != RESULT_OK || data == null) return;
-        List<Uri> files = new ArrayList<>();
-        ClipData several = data.getClipData();
-        if (several != null) for (int i = 0; i < several.getItemCount(); i++) files.add(several.getItemAt(i).getUri());
-        else if (data.getData() != null) files.add(data.getData());
+        List<Uri> files = request == PICK_MODEL && result == RESULT_OK ? chosen(data) : new ArrayList<>();
         if (files.isEmpty()) return;
         work(style.label("Importando…", "Importing…"), () -> {
-            File model = null;
-            for (File file : copy(this, files)) if (model == null || rank(file) > rank(model)) model = file;
+            File model = copyModel(this, files);
             if (model == null) return style.label("No se puede leer el archivo.", "The file can't be read.");
             return CarEditor.text(CarEditor.nativeImport(CarEditor.bytes(cars.getAbsolutePath()), CarEditor.bytes(model.getAbsolutePath())));
         }, null);
+    }
+
+    static List<Uri> chosen(Intent data) {
+        List<Uri> files = new ArrayList<>();
+        ClipData several = data == null ? null : data.getClipData();
+        if (several != null) for (int i = 0; i < several.getItemCount(); i++) files.add(several.getItemAt(i).getUri());
+        else if (data != null && data.getData() != null) files.add(data.getData());
+        return files;
+    }
+
+    /** Copies the files and returns the one of the model, or null. */
+    static File copyModel(Activity activity, List<Uri> files) {
+        File model = null;
+        for (File file : copy(activity, files)) if (model == null || rank(file) > rank(model)) model = file;
+        return model;
     }
 
     /** Which of the chosen files is the model, and not an image or its materials. */

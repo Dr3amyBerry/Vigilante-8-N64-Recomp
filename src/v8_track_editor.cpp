@@ -15,14 +15,16 @@ namespace {
     using namespace v8::editor::tools;
     using v8::editor::Row;
     using v8::track::Ground;
+    using v8::track::Object;
     using v8::track::Thing;
     using v8::track::Track;
     using nlohmann::json;
 
-    enum Section { HILLS, GROUNDS, THINGS, SHAPE, DATA, SECTIONS };
+    enum Section { HILLS, GROUNDS, THINGS, BUILDINGS, SHAPE, DATA, SECTIONS };
     enum Tool { UP, DOWN, SMOOTH, LEVEL, TOOLS };
     enum Id { TOOL = 1, SIZE = 10, FORCE, UNDO = v8::editor::kUndo, WHICH, TEXTURE, SLOW, SLIPPERY, ADD, REMOVE, STEEP, FILL, KIND, TURN, DELETE_ONE, DELETE_ALL,
-        WIDTH, HEIGHT, RANDOM, FLAT, TALLER, ROTATE, MODEL, NAME, PLACE, BASE, EDGE, WALL, WEAPONS, POWERS, PHOTO };
+        WIDTH, HEIGHT, RANDOM, FLAT, TALLER, ROTATE, MODEL, NAME, PLACE, BASE, EDGE, WALL, WEAPONS, POWERS, PHOTO,
+        OBJECT_NEW = v8::editor::kObject, OBJECT, OBJECT_SIZE, OBJECT_LIFE, OBJECT_SOLID, OBJECT_TURN, OBJECT_UP, OBJECT_DELETE, OBJECT_CLEAR };
     constexpr float kCell = 4.0f;     // Metres
     constexpr float kHighest = 150.0f, kSteep = 2.0f;
     constexpr size_t kMostSteps = 24;
@@ -37,6 +39,16 @@ namespace {
     };
 
     struct Kind : Ground { std::string file; }; // Its texture. Empty: only its color.
+    // A model for the objects, with the files that it needs
+    struct Building {
+        std::string file;
+        float size = 1.0f;
+        int life = 100;
+        bool solid = true;
+        std::vector<std::string> files;
+        std::shared_ptr<const v8::track::Model> ready;
+        Vec color;                    // Its mean one, to see it from far away
+    };
     // What an undo brings back
     struct Land {
         int width = 0, height = 0;    // In corners of cells
@@ -44,6 +56,8 @@ namespace {
         std::vector<uint8_t> ground;
         std::vector<Kind> kinds;
         std::vector<Thing> things;
+        std::vector<Building> buildings;
+        std::vector<Object> objects;
         json settings = json::object();
         int cells = 0;                // Of the longest side of the model
     };
@@ -61,6 +75,9 @@ namespace {
         bool fresh = false;           // They are the ones of what there is now
 
         int tool = UP, kind = 0, thing = v8::track::ANY, chosen = -1;
+        int building = 0, object = -1; // Of the models, counting the ones that the editor brings, and of the objects
+        float hold_x = 0, hold_y = 0; // From the pointer to the object that is being moved
+        size_t memory = 0;            // What the models take in the console
         float size = 8.0f, force = 0.4f; // Radius of the brush in cells
         // The stroke that is being made
         bool stroke = false, moving = false;
@@ -198,7 +215,13 @@ namespace {
             thing.y += dy;
             if (thing.x >= 1 && thing.y >= 1 && thing.x <= width - 2 && thing.y <= height - 2) g.now.things.push_back(thing);
         }
-        g.chosen = -1;
+        g.now.objects.clear();
+        for (Object object : old.objects) {
+            object.x += dx;
+            object.y += dy;
+            if (object.x >= 0 && object.y >= 0 && object.x <= width - 1 && object.y <= height - 1) g.now.objects.push_back(object);
+        }
+        g.chosen = g.object = -1;
         g_x += dx;
         g_y += dy;
     }
@@ -218,6 +241,12 @@ namespace {
             thing.x = float(old.height - 1) - thing.y;
             thing.y = x;
             thing.turn = std::fmod(thing.turn + 90.0f, 360.0f);
+        }
+        for (Object& object : g.now.objects) {
+            const float x = object.x;
+            object.x = float(old.height - 1) - object.y;
+            object.y = x;
+            object.turn = std::fmod(object.turn + 90.0f, 360.0f);
         }
         const float x = g_x;
         g_x = float(old.height - 1) - g_y;
@@ -386,10 +415,244 @@ namespace {
         }
         s.settings.erase("wall");
         s.things.clear();
+        s.objects.clear();
         g.kind = 0;
-        g.chosen = -1;
+        g.chosen = g.object = -1;
         return {};
     }
+
+    // ---------- Buildings and other objects ----------
+
+    // The ones that the editor brings
+    struct Ready { const char *file, *es, *en; int life; };
+    constexpr Ready kReady[] = {
+        { "rampa.obj", "Rampa", "Ramp", 0 }, { "casa.obj", "Casa", "House", 200 }, { "edificio.obj", "Edificio", "Building", 400 }, { "puente.obj", "Puente", "Bridge", 0 },
+        { "arco.obj", "Arco", "Arch", 300 }, { "contenedor.obj", "Contenedor", "Container", 120 }, { "muro.obj", "Muro", "Wall", 80 }, { "valla.obj", "Valla", "Fence", 15 },
+        { "arbol.obj", "Árbol", "Tree", 40 }, { "farola.obj", "Farola", "Street lamp", 30 },
+    };
+
+    // Writes a model little by little, in metres and with Y going up
+    struct Maker {
+        std::string points, places, faces, materials;
+        int count = 0;
+        void part(const char* name) { faces += std::string("o ") + name + "\n"; }
+        void use(const std::string& name) { faces += "usemtl " + name + "\n"; }
+        void material(const std::string& name, const std::string& image) { materials += "newmtl " + name + "\nKd 1 1 1\nmap_Kd " + image + "\n"; }
+        // tile: metres that the image takes
+        void face(std::initializer_list<Vec> corners, float tile) {
+            const Vec first = *corners.begin(), across = unit(*(corners.begin() + 1) - first), other = *(corners.end() - 1) - first, up = unit(other - across * dot(other, across));
+            faces += "f";
+            char line[96];
+            for (const Vec& p : corners) {
+                std::snprintf(line, sizeof(line), "v %.3f %.3f %.3f\n", p.x, p.y, p.z);
+                points += line;
+                std::snprintf(line, sizeof(line), "vt %.4f %.4f\n", dot(p - first, across) / tile, dot(p - first, up) / tile);
+                places += line;
+                count++;
+                faces += " " + std::to_string(count) + "/" + std::to_string(count);
+            }
+            faces += "\n";
+        }
+        void box(Vec a, Vec b, float tile, bool lid = true) {
+            face({ { a.x, a.y, b.z }, { b.x, a.y, b.z }, { b.x, b.y, b.z }, { a.x, b.y, b.z } }, tile);
+            face({ { b.x, a.y, a.z }, { a.x, a.y, a.z }, { a.x, b.y, a.z }, { b.x, b.y, a.z } }, tile);
+            face({ { b.x, a.y, b.z }, { b.x, a.y, a.z }, { b.x, b.y, a.z }, { b.x, b.y, b.z } }, tile);
+            face({ { a.x, a.y, a.z }, { a.x, a.y, b.z }, { a.x, b.y, b.z }, { a.x, b.y, a.z } }, tile);
+            if (lid) face({ { a.x, b.y, b.z }, { b.x, b.y, b.z }, { b.x, b.y, a.z }, { a.x, b.y, a.z } }, tile);
+            if (a.y > 0.0f) face({ { a.x, a.y, a.z }, { b.x, a.y, a.z }, { b.x, a.y, b.z }, { a.x, a.y, b.z } }, tile);
+        }
+        void slope(float half_width, float from, float to, float height, float tile) { // Goes up from one z to the other
+            const float w = from > to ? half_width : -half_width;
+            face({ { -w, 0, from }, { w, 0, from }, { w, height, to }, { -w, height, to } }, tile);
+            face({ { w, 0, to }, { -w, 0, to }, { -w, height, to }, { w, height, to } }, tile);
+            face({ { w, 0, from }, { w, 0, to }, { w, height, to } }, tile);
+            face({ { -w, 0, to }, { -w, 0, from }, { -w, height, to } }, tile);
+        }
+    };
+
+    // The images of those ones. In the last two there are holes.
+    enum Look { BRICKS, TILES, WINDOWS, METAL, CONCRETE, WOOD, PLANKS, LEAVES };
+    std::string make_look(int look) {
+        constexpr int n = 64;
+        std::vector<uint8_t> pixels;
+        for (int y = 0; y < n; y++) for (int x = 0; x < n; x++) {
+            const float u = float(x) / n, v = float(y) / n, grain = noise(u, v, 64, 5 + look) - 0.5f, broad = noise(u, v, 6, 17 + look) - 0.5f;
+            Vec color;
+            bool solid = true;
+            float light = 1.0f + grain * 0.12f + broad * 0.12f;
+            switch (look) {
+                case BRICKS: {
+                    const int row = y / 8, column = (x + (row % 2) * 8) / 16 % 4;
+                    const bool joint = y % 8 == 7 || (x + (row % 2) * 8) % 16 == 15;
+                    color = joint ? Vec{ 158, 150, 140 } : Vec{ 158, 82, 62 } * (0.86f + 0.28f * noise(column / 4.0f + 0.1f, row / 8.0f + 0.1f, 8, 3));
+                    break;
+                }
+                case TILES: {
+                    const int row = y / 8;
+                    const float dx = float((x + (row % 2) * 4) % 8) - 3.5f, dy = float(y % 8);
+                    color = Vec{ 138, 62, 46 } * (dy < 1.0f || std::abs(dx) > 3.0f ? 0.62f : 0.85f + dy * 0.035f);
+                    break;
+                }
+                case WINDOWS: {
+                    const int wx = x % 32, wy = y % 32;
+                    const bool glass = wx >= 7 && wx < 25 && wy >= 6 && wy < 24, frame = glass && (wx == 7 || wx == 24 || wy == 6 || wy == 23 || wx == 15 || wx == 16);
+                    color = frame ? Vec{ 220, 220, 214 } : glass ? Vec{ 58, 84, 108 } * (1.25f - (wy - 6) * 0.02f) : Vec{ 178, 170, 154 };
+                    if (wy >= 24 && wy < 26 && wx >= 6 && wx < 26) color = { 206, 202, 192 };
+                    break;
+                }
+                case METAL: color = Vec{ 52, 104, 142 } * (x % 8 < 3 ? 1.12f : x % 8 < 5 ? 0.8f : 0.96f); break;
+                case CONCRETE: color = Vec{ 156, 154, 148 } * ((x == 0 || y == 0) ? 0.8f : 1.0f); break;
+                case WOOD: color = Vec{ 104, 72, 44 } * (0.85f + 0.3f * noise(u, v * 0.25f, 16, 9)); break;
+                case PLANKS:
+                    solid = (x % 16 >= 2 && x % 16 < 12 && y >= 4 + std::abs(x % 16 - 7) / 2) || (y >= 18 && y < 25) || (y >= 46 && y < 53);
+                    color = Vec{ 206, 200, 186 } * ((y >= 18 && y < 25) || (y >= 46 && y < 53) ? 0.88f : 1.0f);
+                    break;
+                default: {
+                    const float far = std::hypot(u - 0.5f, v - 0.5f) + (noise(u, v, 12, 31) - 0.5f) * 0.3f;
+                    solid = far < 0.42f && noise(u, v, 20, 41) > 0.22f;
+                    color = Vec{ 62, 112, 46 } * (0.7f + 0.7f * noise(u, v, 16, 51));
+                }
+            }
+            color = color * light;
+            for (float value : { color.x, color.y, color.z }) pixels.push_back(uint8_t(std::clamp(value, 0.0f, 255.0f)));
+            if (look >= PLANKS) pixels.push_back(solid ? 255 : 0);
+        }
+        return png(pixels, n, n);
+    }
+
+    void make_ready(int number) {
+        const std::string file = kReady[number].file, name = file.substr(0, file.rfind('.'));
+        if (g.textures.count(file) != 0) return;
+        Maker m;
+        const auto look = [&](int which) {
+            constexpr const char* names[] = { "ladrillo.png", "teja.png", "ventanas.png", "chapa.png", "hormigon.png", "madera.png", "tablas.png", "hojas.png" };
+            const std::string image = names[which], own = image.substr(0, image.rfind('.'));
+            if (g.textures.count(image) == 0) g.textures[image] = make_look(which);
+            m.material(own, image);
+            return own;
+        };
+        switch (number) {
+            case 0: m.use(look(CONCRETE)); m.slope(3.5f, 6, -6, 3.5f, 4); break;
+            case 1:
+                m.part("walls"); m.use(look(BRICKS));
+                m.box({ -5, 0, -4 }, { 5, 3.6f, 4 }, 4, false);
+                m.face({ { 5, 3.6f, 4 }, { 5, 3.6f, -4 }, { 5, 6.2f, 0 } }, 4);
+                m.face({ { -5, 3.6f, -4 }, { -5, 3.6f, 4 }, { -5, 6.2f, 0 } }, 4);
+                m.part("roof"); m.use(look(TILES));
+                m.face({ { -5.5f, 3.4f, 4.6f }, { 5.5f, 3.4f, 4.6f }, { 5.5f, 6.4f, 0 }, { -5.5f, 6.4f, 0 } }, 4);
+                m.face({ { 5.5f, 3.4f, -4.6f }, { -5.5f, 3.4f, -4.6f }, { -5.5f, 6.4f, 0 }, { 5.5f, 6.4f, 0 } }, 4);
+                m.part("door"); m.use(look(WOOD));
+                m.box({ -0.9f, 0, 4 }, { 0.9f, 2.3f, 4.12f }, 2);
+                break;
+            case 2:
+                m.use(look(WINDOWS)); m.box({ -8, 0, -8 }, { 8, 16, 8 }, 8, false);
+                m.use(look(CONCRETE)); m.box({ -8.3f, 16, -8.3f }, { 8.3f, 16.8f, 8.3f }, 4);
+                break;
+            case 3:
+                m.use(look(CONCRETE));
+                m.part("up"); m.slope(4, 22, 8, 4.5f, 4);
+                m.part("down"); m.slope(4, -22, -8, 4.5f, 4);
+                m.part("floor"); m.box({ -4, 3.9f, -8 }, { 4, 4.5f, 8 }, 4);
+                break;
+            case 4:
+                m.use(look(BRICKS));
+                m.part("left"); m.box({ -7, 0, -1.5f }, { -5, 6, 1.5f }, 4);
+                m.part("right"); m.box({ 5, 0, -1.5f }, { 7, 6, 1.5f }, 4);
+                m.part("top"); m.box({ -7, 6, -1.5f }, { 7, 7.5f, 1.5f }, 4);
+                break;
+            case 5: m.use(look(METAL)); m.box({ -1.25f, 0, -3 }, { 1.25f, 2.6f, 3 }, 2.6f); break;
+            case 6: m.use(look(CONCRETE)); m.box({ -4, 0, -0.4f }, { 4, 2.2f, 0.4f }, 2); break;
+            case 7: m.use(look(PLANKS)); m.face({ { -4, 0, 0 }, { 4, 0, 0 }, { 4, 1.5f, 0 }, { -4, 1.5f, 0 } }, 1.5f); break;
+            case 8:
+                m.part("trunk"); m.use(look(WOOD)); m.box({ -0.2f, 0, -0.2f }, { 0.2f, 3.2f, 0.2f }, 1.6f, false);
+                m.part("leaves"); m.use(look(LEAVES));
+                for (int k = 0; k < 3; k++) {
+                    const float a = k * 1.0472f, x = 2.7f * std::cos(a), z = 2.7f * std::sin(a);
+                    m.face({ { -x, 1.7f, -z }, { x, 1.7f, z }, { x, 7.1f, z }, { -x, 7.1f, -z } }, 5.4f);
+                }
+                m.part("col_trunk"); m.box({ -0.3f, 0, -0.3f }, { 0.3f, 4, 0.3f }, 1);
+                break;
+            default:
+                m.use(look(CONCRETE)); m.box({ -0.12f, 0, -0.12f }, { 0.12f, 6, 0.12f }, 1);
+                m.box({ -0.08f, 5.85f, -0.08f }, { 1.6f, 6, 0.08f }, 1);
+                m.box({ 1.1f, 5.65f, -0.18f }, { 1.7f, 5.85f, 0.18f }, 1);
+                m.part("col_post"); m.box({ -0.2f, 0, -0.2f }, { 0.2f, 6, 0.2f }, 1);
+        }
+        g.textures[file] = "mtllib " + name + ".mtl\n" + m.points + m.places + m.faces;
+        g.textures[name + ".mtl"] = m.materials;
+    }
+
+    std::string read_building(Building& building) {
+        Source source;
+        source.files = &g.textures;
+        auto model = std::make_shared<v8::track::Model>();
+        model->file = building.file;
+        model->size = building.size;
+        model->life = building.life;
+        model->solid = building.solid;
+        if (std::string problem = v8::track::read_model(source, *model); !problem.empty()) return problem;
+        building.files.clear();
+        for (const auto& [name, data] : source.used) building.files.push_back(name);
+        Vec sum;
+        float all = 0;
+        std::vector<Vec> tiles;
+        for (const Tile& tile : model->tiles) {
+            Vec total;
+            int count = 0;
+            for (const uint8_t two : tile.pixels) for (const int k : { two >> 4, two & 15 }) if (const int c = tile.colors[k]; c & 1) { total = total + Vec{ float(c >> 11), float(c >> 6 & 31), float(c >> 1 & 31) }; count++; }
+            tiles.push_back(total * (255.0f / 31.0f / float(std::max(count, 1))));
+        }
+        for (const Drawn& face : model->faces) {
+            const Vec wide = cross(face.c[1].p - face.c[0].p, face.c[2].p - face.c[0].p);
+            const float area = std::sqrt(dot(wide, wide));
+            sum = sum + tiles[face.tile] * area;
+            all += area;
+        }
+        building.color = sum * (1.0f / std::max(all, 1e-9f));
+        building.ready = std::move(model);
+        return {};
+    }
+
+    void count_memory() {
+        std::vector<v8::track::Model> models;
+        for (const Building& building : g.now.buildings) models.push_back(*building.ready);
+        g.memory = models.empty() ? 0 : v8::track::write_models(models).size();
+    }
+
+    // The models that can be put: the ones of the track, and after them the ones of the editor that it doesn't have
+    std::vector<int> others() {
+        std::vector<int> left;
+        for (int i = 0; i < int(std::size(kReady)); i++) if (std::none_of(g.now.buildings.begin(), g.now.buildings.end(), [&](const Building& b) { return b.file == kReady[i].file; })) left.push_back(i);
+        return left;
+    }
+
+    std::string name_of(const Building& building) {
+        for (const Ready& ready : kReady) if (building.file == ready.file) return label(ready.es, ready.en);
+        std::string name = building.file.substr(0, building.file.rfind('.'));
+        std::replace(name.begin(), name.end(), '_', ' ');
+        if (!name.empty() && name[0] >= 'a' && name[0] <= 'z') name[0] += 'A' - 'a';
+        return name;
+    }
+
+    // Where each point of an object is on the map: x and y in cells, and the axes of the game for the point
+    struct Placed {
+        float x, y, cosine, sine, floor;
+        explicit Placed(const Object& object) : x(object.x), y(object.y) {
+            const float angle = object.turn * 3.14159265f / 180.0f;
+            cosine = std::cos(angle);
+            sine = std::sin(angle);
+            const v8::track::Model& model = *g.now.buildings[object.model].ready;
+            floor = high_at(g.now, x, y); // The lowest ground under it
+            for (const float a : { model.low.x, model.high.x }) for (const float b : { model.low.z, model.high.z }) floor = std::min(floor, high_at(g.now, x + (a * cosine + b * sine) / kCell, y + (a * sine - b * cosine) / kCell));
+            floor += object.up;
+        }
+        Vec at(Vec p) const { return { x * kCell + p.x * cosine + p.z * sine, p.y - floor, -(y * kCell + p.x * sine - p.z * cosine) }; }
+        // The other way around, for a place or for a direction
+        Vec back(Vec p, bool place) const {
+            const float dx = p.x - (place ? x * kCell : 0.0f), dz = -p.z - (place ? y * kCell : 0.0f);
+            return { dx * cosine + dz * sine, p.y + (place ? floor : 0.0f), dx * sine - dz * cosine };
+        }
+    };
 
     // ---------- Files ----------
 
@@ -405,6 +668,8 @@ namespace {
         track.ground = s.ground;
         for (const Kind& kind : s.kinds) track.grounds.push_back(kind);
         track.things = s.things;
+        for (const Building& building : s.buildings) track.models.push_back(*building.ready);
+        track.objects = s.objects;
         return track;
     }
 
@@ -431,8 +696,16 @@ namespace {
             kind.color = own_color(color);
             s.kinds.push_back(std::move(kind));
         }
+        s.buildings.clear();
+        for (const v8::track::Model& model : track.models) {
+            Building building{ model.file.substr(model.file.find_last_of("/\\") + 1), model.size, model.life, model.solid };
+            for (const auto& [name, data] : files) g.textures.emplace(name, data);
+            if (read_building(building).empty()) s.buildings.push_back(std::move(building));
+        }
+        s.objects = track.objects;
+        count_memory();
         s.settings["wall"] = track.wall;
-        for (const char* key : { "height", "ground", "hills", "smooth", "grounds", "things" }) s.settings.erase(key);
+        for (const char* key : { "height", "ground", "hills", "smooth", "grounds", "things", "models", "objects" }) s.settings.erase(key);
         for (const char* name : { "photo.png", "photo.jpg" }) if (const auto it = files.find(name); it != files.end()) { g.textures["photo.png"] = it->second; s.settings["photo"] = true; break; }
     }
 
@@ -484,6 +757,21 @@ namespace {
             if (thing.kind <= v8::track::ENEMY) entry["turn"] = std::round(thing.turn);
             out["things"].push_back(std::move(entry));
         }
+        if (!s.buildings.empty()) out["models"] = json::array();
+        for (const Building& building : s.buildings) {
+            json entry = { { "file", building.file }, { "life", building.life } };
+            if (building.size != 1.0f) entry["size"] = std::round(building.size * 10000.0) / 10000.0;
+            if (!building.solid) entry["solid"] = false;
+            out["models"].push_back(std::move(entry));
+            for (const std::string& name : building.files) files[name] = g.textures[name];
+        }
+        if (!s.objects.empty()) out["objects"] = json::array();
+        for (const Object& object : s.objects) {
+            json entry = { { "model", object.model }, { "x", std::round(object.x * 100.0) / 100.0 }, { "y", std::round(object.y * 100.0) / 100.0 } };
+            if (object.turn != 0.0f) entry["turn"] = std::round(object.turn);
+            if (object.up != 0.0f) entry["up"] = std::round(object.up * 10.0) / 10.0;
+            out["objects"].push_back(std::move(entry));
+        }
         if (s.settings.contains("photo")) files["photo.png"] = g.textures["photo.png"];
         out.erase("photo");
         files["track.json"] = out.dump(1, ' ', false, json::error_handler_t::replace) + "\n";
@@ -516,6 +804,12 @@ namespace {
             { "track.json has a mistake", "track.json está mal escrito." },
             { "it isn't a ground", "Desde arriba no se ve un terreno. En el modelo, Y tiene que ser hacia arriba." },
             { "unknown base", "La arena de base no existe." },
+            { "don't fit in the memory", "Los modelos no caben en la memoria de la consola. Quita alguno." },
+            { "the images of its models", "Las imágenes de los modelos ocupan demasiado. Quita algún modelo." },
+            { "it's too small", "El modelo es demasiado pequeño." },
+            { "it's too big", "El modelo es demasiado grande." },
+            { "triangles once the textures", "El modelo tiene demasiados triángulos." },
+            { "too many triangles once", "El modelo tiene demasiados triángulos." },
             { "can't be read", "Falta una textura, o no se puede leer." },
         };
         for (const auto& [english, words] : known) if (problem.find(english) != std::string::npos) return words;
@@ -539,10 +833,12 @@ namespace {
         static Vec at(float x, float y, float over = 0.0f) { return { x * kCell, -(high_at(g.now, x, y) + over), -y * kCell }; }
         float pixels_of_cell() const { return kCell * canvas.focus / canvas.distance; }
 
+        Vec eye() const { return canvas.center - canvas.axis[2] * canvas.distance; }
+        Vec ray(float sx, float sy) const { return unit(canvas.axis[2] * canvas.focus + canvas.axis[0] * ((sx - 0.5f) * canvas.width) + canvas.axis[1] * ((sy - 0.5f) * canvas.height)); }
+
         // Where the ray of a pixel finds the ground. sx, sy: from 0 to 1.
         bool find(float sx, float sy, float& x, float& y) const {
-            const Vec from = canvas.center - canvas.axis[2] * canvas.distance;
-            const Vec way = unit(canvas.axis[2] * canvas.focus + canvas.axis[0] * ((sx - 0.5f) * canvas.width) + canvas.axis[1] * ((sy - 0.5f) * canvas.height));
+            const Vec from = eye(), way = ray(sx, sy);
             const float reach = canvas.distance * 4.0f + 4000.0f, slow = std::max(0.5f, canvas.distance / 700.0f);
             for (float t = 0.0f; t < reach; t += slow) {
                 const Vec p = from + way * t;
@@ -584,6 +880,45 @@ namespace {
         } else {
             draw_box(canvas, foot - Vec{ 0, size * 1.4f, 0 }, Vec{ size, size, size } * (chosen ? 1.25f : 1.0f), color, light);
             draw_box(canvas, foot - Vec{ 0, size * 0.2f, 0 }, { size * 0.15f, size * 0.4f, size * 0.15f }, color * 0.6f, light);
+        }
+    }
+
+    void draw_object(Canvas& canvas, const Object& object, bool chosen) {
+        const Vec light = unit({ -0.45f, -1.0f, 0.35f });
+        const Building& building = g.now.buildings[object.model];
+        const v8::track::Model& model = *building.ready;
+        const Placed placed(object);
+        const Vec size = model.high - model.low;
+        Canvas::Seen seen;
+        if (!canvas.project(placed.at({ 0, -size.y / 2, 0 }), seen)) return;
+        const float reach = std::sqrt(dot(size, size)) * canvas.focus * seen.w;
+        if (seen.x < -reach || seen.y < -reach || seen.x > canvas.width + reach || seen.y > canvas.height + reach) return;
+        if (reach < 26.0f && !chosen) {
+            Vec p[8];
+            for (int i = 0; i < 8; i++) p[i] = placed.at({ i & 1 ? model.high.x : model.low.x, i & 2 ? model.high.y : model.low.y, i & 4 ? model.high.z : model.low.z });
+            for (const auto& f : { std::array{ 0, 1, 5, 4 }, { 0, 1, 3, 2 }, { 4, 5, 7, 6 }, { 0, 2, 6, 4 }, { 1, 3, 7, 5 } }) {
+                canvas.flat(p[f[0]], p[f[1]], p[f[2]], building.color, light);
+                canvas.flat(p[f[0]], p[f[2]], p[f[3]], building.color, light);
+            }
+            return;
+        }
+        for (const Drawn& face : model.faces) {
+            const Vec p[3] = { placed.at(face.c[0].p), placed.at(face.c[1].p), placed.at(face.c[2].p) };
+            const float shade = 0.5f + 0.5f * std::abs(dot(unit(cross(p[1] - p[0], p[2] - p[0])), light));
+            const Tile& tile = model.tiles[face.tile];
+            Canvas::Seen corner[3];
+            bool good = true;
+            for (int k = 0; k < 3; k++) good = canvas.project(p[k], corner[k]) && good;
+            if (good) canvas.holes(corner, [&](float a, float b, float c, uint32_t& pixel) {
+                const int x = std::clamp(int(face.c[0].u * a + face.c[1].u * b + face.c[2].u * c), 0, kTile - 1), y = std::clamp(int(face.c[0].v * a + face.c[1].v * b + face.c[2].v * c), 0, kTile - 1);
+                const uint8_t two = tile.pixels[(y * kTile + x) / 2];
+                const int color = tile.colors[x & 1 ? two & 15 : two >> 4];
+                if ((color & 1) == 0) return false;
+                Vec made = Vec{ float(color >> 11), float(color >> 6 & 31), float(color >> 1 & 31) } * (255.0f / 31.0f * shade);
+                if (chosen) made = made * 0.6f + Vec{ 255, 181, 71 } * 0.4f;
+                pixel = Canvas::paint(made);
+                return true;
+            });
         }
     }
 
@@ -647,6 +982,7 @@ namespace {
                 });
             }
         }
+        for (size_t i = 0; i < s.objects.size(); i++) draw_object(canvas, s.objects[i], section == BUILDINGS && int(i) == g.object);
         if (section < 0) return;
         // The north
         const float size = float(std::max(s.width, s.height)) * kCell * 0.022f, middle = s.width * kCell / 2, border = kCell * 2 + size;
@@ -696,6 +1032,29 @@ namespace {
         return best;
     }
 
+    // The first object that the ray of a pixel finds, by the box that has all of it
+    int object_at(const View& view, float x, float y) {
+        int best = -1;
+        float nearest = 1e30f;
+        for (size_t i = 0; i < g.now.objects.size(); i++) {
+            const v8::track::Model& model = *g.now.buildings[g.now.objects[i].model].ready;
+            const Placed placed(g.now.objects[i]);
+            const Vec from = placed.back(view.eye(), true), way = placed.back(view.ray(x, y), false);
+            // Something thin is easier to find if its box is a bit wider.
+            const float more = 6.0f * view.canvas.distance / view.canvas.focus;
+            float first = 0.0f, last = 1e30f;
+            const float start[3] = { from.x, from.y, from.z }, step[3] = { way.x, way.y, way.z }, low[3] = { model.low.x - more, model.low.y - more, model.low.z - more }, high[3] = { model.high.x + more, model.high.y, model.high.z + more };
+            for (int k = 0; k < 3; k++) {
+                if (std::abs(step[k]) < 1e-9f) { if (start[k] < low[k] || start[k] > high[k]) last = -1.0f; continue; }
+                const float a = (low[k] - start[k]) / step[k], b = (high[k] - start[k]) / step[k];
+                first = std::max(first, std::min(a, b));
+                last = std::min(last, std::max(a, b));
+            }
+            if (first <= last && first < nearest) { nearest = first; best = int(i); }
+        }
+        return best;
+    }
+
     // ---------- Texts ----------
 
     std::string kind_name(int kind) {
@@ -737,6 +1096,11 @@ namespace {
         text += label("  ·  ", "  ·  ") + std::to_string(int(std::lround(*top - *low))) + label(" m de altura", " m high");
         if (section == HILLS) text += label("  ·  Rojo: los rivales no pasan", "  ·  Red: enemies don't go there");
         if (section == THINGS) text += label("  ·  Apagado: lo pone el juego", "  ·  Dim: the game puts it");
+        if (section == BUILDINGS && !s.buildings.empty()) {
+            const size_t room = (v8::track::kMemory - v8::track::memory_of(s.width, s.height)) / 1024, used = (g.memory + 1023) / 1024;
+            text = std::to_string(s.objects.size()) + (s.objects.size() == 1 ? label(" objeto  ·  ", " object  ·  ") : label(" objetos  ·  ", " objects  ·  ")) + std::to_string(used) + label(" de ", " of ") + std::to_string(room) + " KB";
+            if (used > room) text += label("  ·  No cabe: quita algún modelo", "  ·  It doesn't fit: remove a model");
+        }
         return text;
     }
 
@@ -790,6 +1154,32 @@ namespace {
                 undo();
                 break;
             }
+            case BUILDINGS: {
+                const int own = int(s.buildings.size());
+                const std::vector<int> more = others();
+                const bool chosen = g.object >= 0 && g.object < int(s.objects.size());
+                const int which = std::clamp(chosen ? s.objects[g.object].model : g.building, 0, own + int(more.size()) - 1);
+                const auto number = [](float value) { char text[24]; std::snprintf(text, sizeof(text), value < 9.95f ? "%.1f" : "%.0f", value); return std::string(text); };
+                add(OBJECT, STEP, (chosen ? label("Elegido: ", "Chosen: ") : label("Poner: ", "Put: ")) + (which < own ? name_of(s.buildings[which]) : label(kReady[more[which - own]].es, kReady[more[which - own]].en)), label("Toca el suelo. Arrastra algo para moverlo", "Tap the ground. Drag something to move it"));
+                if (chosen) {
+                    const Object& object = s.objects[g.object];
+                    add(OBJECT_TURN, STEP, label("Girarlo", "Turn it"), std::to_string(int(std::lround(object.turn))) + "°");
+                    add(OBJECT_UP, STEP, label("Subirlo o hundirlo", "Raise it or sink it"), number(object.up) + " m");
+                    add(OBJECT_DELETE, PRESS, label("Quitar este", "Remove this one"));
+                }
+                add(OBJECT_NEW, OPEN, label("Añadir un modelo", "Add a model"), "GLB, FBX, OBJ, ZIP");
+                if (which < own) {
+                    const Building& building = s.buildings[which];
+                    const Vec size = building.ready->high - building.ready->low;
+                    add(OBJECT_SIZE, STEP, label("Tamaño", "Size"), number(size.x) + " × " + number(size.z) + " × " + number(size.y) + label(" m de alto", " m high"));
+                    add(OBJECT_LIFE, STEP, label("Resistencia", "Strength"), building.life > 0 ? std::to_string(building.life) : label("No se rompe", "It doesn't break"));
+                    add(OBJECT_SOLID, PRESS, label("Los coches chocan con él", "Cars crash into it"), building.solid ? label("Sí", "Yes") : "No");
+                    const auto copies = std::count_if(s.objects.begin(), s.objects.end(), [&](const Object& o) { return o.model == which; });
+                    add(OBJECT_CLEAR, PRESS, label("Quitar todos: ", "Remove all of them: ") + name_of(building), std::to_string(copies) + label(" en la pista", " in the track"));
+                }
+                undo();
+                break;
+            }
             case SHAPE: {
                 const auto metres = [&](int cells) { return std::to_string(cells) + label(" celdas · ", " cells · ") + std::to_string(int((cells - 1) * kCell)) + " m"; };
                 if (!g.model.faces.empty()) add(MODEL, STEP, label("Tamaño del modelo", "Size of the model"), metres(s.cells) + label(" · Borra lo pintado", " · Loses what is painted"));
@@ -829,6 +1219,7 @@ namespace v8::track_editor {
             case HILLS: return label("Terreno", "Terrain");
             case GROUNDS: return label("Suelo", "Ground");
             case THINGS: return label("Cosas", "Things");
+            case BUILDINGS: return label("Edificios", "Buildings");
             case SHAPE: return label("Forma", "Shape");
             default: return label("Datos", "Details");
         }
@@ -997,7 +1388,8 @@ namespace v8::track_editor {
             g.before.pop_back();
             if (other) look_at_all();
             g.kind = std::min(g.kind, int(g.now.kinds.size()) - 1);
-            g.chosen = -1;
+            g.chosen = g.object = -1;
+            count_memory();
             g_x = std::clamp(g_x, 0.0f, float(g.now.width - 1));
             g_y = std::clamp(g_y, 0.0f, float(g.now.height - 1));
             return touch();
@@ -1025,6 +1417,31 @@ namespace v8::track_editor {
             keep();
             s.things.erase(s.things.begin() + g.chosen);
             g.chosen = -1;
+            return touch();
+        }
+        const int which = g.object >= 0 && g.object < int(s.objects.size()) ? s.objects[g.object].model : g.building;
+        if (row == OBJECT_DELETE && g.object >= 0 && g.object < int(s.objects.size())) {
+            keep();
+            s.objects.erase(s.objects.begin() + g.object);
+            g.object = -1;
+            return touch();
+        }
+        if (row == OBJECT_SOLID && which < int(s.buildings.size())) {
+            Building building = s.buildings[which];
+            building.solid = !building.solid;
+            if (const std::string problem = read_building(building); !problem.empty()) return explain_track(problem);
+            keep();
+            s.buildings[which] = std::move(building);
+            return touch();
+        }
+        if (row == OBJECT_CLEAR && which < int(s.buildings.size())) {
+            keep();
+            s.objects.erase(std::remove_if(s.objects.begin(), s.objects.end(), [&](const Object& o) { return o.model == which; }), s.objects.end());
+            for (Object& object : s.objects) if (object.model > which) object.model--;
+            s.buildings.erase(s.buildings.begin() + which);
+            g.object = -1;
+            g.building = 0;
+            count_memory();
             return touch();
         }
         if (row == PHOTO) {
@@ -1056,6 +1473,37 @@ namespace v8::track_editor {
         const auto around = [&](int value, int count) { return ((value + amount) % count + count) % count; };
         if (row == WHICH) { g.kind = around(g.kind, int(s.kinds.size())); return {}; }
         if (row == KIND) { g.thing = around(g.thing, v8::track::KINDS); return {}; }
+        const bool chosen = g.object >= 0 && g.object < int(s.objects.size());
+        if (row == OBJECT) {
+            g.building = around(std::min(chosen ? s.objects[g.object].model : g.building, int(s.buildings.size() + others().size()) - 1), int(s.buildings.size() + others().size()));
+            g.object = -1;            // What changes is what will be put
+            return {};
+        }
+        if (row == OBJECT_TURN || row == OBJECT_UP) {
+            if (!chosen) return {};
+            keep();
+            Object& object = s.objects[g.object];
+            if (row == OBJECT_TURN) object.turn = std::fmod(object.turn + amount * 15.0f + 360.0f, 360.0f);
+            else object.up = std::clamp(object.up + amount * 0.5f, -50.0f, 100.0f);
+            return touch();
+        }
+        if (row == OBJECT_SIZE || row == OBJECT_LIFE) {
+            const int which = chosen ? s.objects[g.object].model : g.building;
+            if (which >= int(s.buildings.size())) return {};
+            Building building = s.buildings[which];
+            if (row == OBJECT_SIZE) building.size *= std::pow(1.1f, float(amount));
+            else {
+                constexpr int lives[] = { 0, 10, 20, 40, 80, 120, 200, 300, 400, 600, 800, 1200 };
+                int near = 0;
+                for (int i = 1; i < int(std::size(lives)); i++) if (std::abs(lives[i] - building.life) < std::abs(lives[near] - building.life)) near = i;
+                building.life = lives[std::clamp(near + amount, 0, int(std::size(lives)) - 1)];
+            }
+            if (const std::string problem = read_building(building); !problem.empty()) return explain_track(problem);
+            keep();
+            s.buildings[which] = std::move(building);
+            count_memory();
+            return touch();
+        }
         if (row == TURN && (g.chosen < 0 || g.chosen >= int(s.things.size()))) return {};
         keep();
         const auto count = [&](const char* key, int usual, int least, int most, int each) { s.settings[key] = std::clamp(int(number_of(key, usual)) + amount * each, least, most); };
@@ -1113,8 +1561,39 @@ namespace v8::track_editor {
         return touch();
     }
 
-    std::string file(int row, const std::string& data) {
+    // Puts a model in the list of the track. Returns an explanation if it can't be.
+    static std::string add_building(Building building) {
+        if (g.now.buildings.size() >= v8::track::kMaxModels) return label("No caben más modelos. Quita alguno.", "There's no room for more models. Remove one.");
+        if (const std::string problem = read_building(building); !problem.empty()) return explain_track(problem);
+        keep();
+        g.now.buildings.push_back(std::move(building));
+        g.building = int(g.now.buildings.size()) - 1;
+        g.object = -1;
+        count_memory();
+        return touch();
+    }
+
+    std::string file(int row, const std::string& file_name, const std::string& data, const Finder& find) {
         const Lock lock(g_mutex);
+        if (g.open && row == OBJECT_NEW) {
+            std::string name;
+            for (const char c : lower(file_name.substr(0, file_name.rfind('.')))) if (name.size() < 24) name += (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') ? c : '_';
+            if (name.empty()) name = "objeto";
+            if (g.textures.count(name + ".obj") != 0 || std::any_of(std::begin(kReady), std::end(kReady), [&](const Ready& ready) { return name + ".obj" == ready.file; })) {
+                int number = 2;
+                while (g.textures.count(name + std::to_string(number) + ".obj") != 0) number++;
+                name += std::to_string(number);
+            }
+            Building building{ name + ".obj" };
+            Files files;
+            try {
+                if (const std::string problem = make_object(file_name, data, find ? Reader(find) : finder(files), name, files, building.size); !problem.empty()) return explain_track(problem);
+            } catch (const std::exception& e) {
+                return e.what();
+            }
+            for (auto& [made, content] : files) g.textures[made] = std::move(content);
+            return add_building(std::move(building));
+        }
         if (!g.open || (row != TEXTURE && row != PHOTO)) return {};
         Image image;
         if (!read_image(data, image)) return label("No se puede leer la imagen. Vale PNG, JPG, TGA o BMP, de hasta 4096 píxeles.", "The image can't be read. PNG, JPG, TGA or BMP, up to 4096 pixels.");
@@ -1161,16 +1640,44 @@ namespace v8::track_editor {
 
     bool paint(float x, float y, float shape, int section, int moment) {
         const Lock lock(g_mutex);
-        if (!g.open || section > THINGS || !(shape > 0.0f)) return false;
+        if (!g.open || section > BUILDINGS || !(shape > 0.0f)) return false;
         // The size doesn't matter: only the shape of the view and what a finger covers.
         const int height = 400, width = std::max(1, int(height * shape));
         const View view(nullptr, width, height);
         float px = 0, py = 0;
         g.pointed = view.find(x, y, px, py);
         if (g.pointed) { g.at_x = px; g.at_y = py; }
-        if (moment == editor::HOVER) return section != THINGS;
+        if (moment == editor::HOVER) return section < THINGS;
         if (moment == editor::BEGIN) {
             g.stroke = g.moving = false;
+            if (section == BUILDINGS) {
+                Land& s = g.now;
+                g.object = object_at(view, x, y);
+                if (g.object < 0) {
+                    if (!g.pointed) return false;
+                    if (s.objects.size() >= v8::track::kMaxObjects) return true;
+                    const std::vector<int> more = others();
+                    if (g.building >= int(s.buildings.size())) {
+                        // One of the editor, that the track doesn't have yet
+                        const Ready& ready = kReady[more[std::min(g.building - int(s.buildings.size()), int(more.size()) - 1)]];
+                        make_ready(int(&ready - kReady));
+                        if (!add_building({ ready.file, 1.0f, ready.life }).empty()) return true;
+                    } else keep();
+                    // Turned as the last one of the same model, as they are often in a row
+                    float turn = 0;
+                    for (const Object& other : s.objects) if (other.model == g.building) turn = other.turn;
+                    s.objects.push_back({ g.building, std::clamp(px, 0.0f, s.width - 1.0f), std::clamp(py, 0.0f, s.height - 1.0f), turn });
+                    g.object = int(s.objects.size()) - 1;
+                    touch();
+                    g.moving = true;
+                }
+                g.hold_x = g.pointed ? s.objects[g.object].x - px : 0.0f;
+                g.hold_y = g.pointed ? s.objects[g.object].y - py : 0.0f;
+                g.stroke = true;
+                g.last_x = x;
+                g.last_y = y;
+                return true;
+            }
             if (!g.pointed) return false; // Out of the track, the view turns
             if (section == THINGS) {
                 Land& s = g.now;
@@ -1202,9 +1709,15 @@ namespace v8::track_editor {
             return true;
         }
         if (!g.stroke) return false;
-        if (section == THINGS) {
-            // A small movement of the finger isn't dragging.
-            if (!g.moving && std::hypot((x - g.last_x) * shape, y - g.last_y) > 0.025f) { keep(); g.moving = true; }
+        // A small movement of the finger isn't dragging.
+        if (section >= THINGS && !g.moving && std::hypot((x - g.last_x) * shape, y - g.last_y) > 0.025f) { keep(); g.moving = true; }
+        if (section == BUILDINGS) {
+            if (g.moving && g.pointed && moment == editor::MOVE && g.object >= 0 && g.object < int(g.now.objects.size())) {
+                g.now.objects[g.object].x = std::clamp(px + g.hold_x, 0.0f, g.now.width - 1.0f);
+                g.now.objects[g.object].y = std::clamp(py + g.hold_y, 0.0f, g.now.height - 1.0f);
+                touch();
+            }
+        } else if (section == THINGS) {
             if (g.moving && g.pointed && moment == editor::MOVE && g.chosen >= 0 && g.chosen < int(g.now.things.size())) {
                 g.now.things[g.chosen].x = std::clamp(px, 1.0f, g.now.width - 2.0f);
                 g.now.things[g.chosen].y = std::clamp(py, 1.0f, g.now.height - 2.0f);

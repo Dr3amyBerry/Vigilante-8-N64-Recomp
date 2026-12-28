@@ -25,6 +25,7 @@ namespace v8::editor {
 
     enum Moment { BEGIN, MOVE, END, HOVER };
     constexpr int kUndo = 12;         // The row that undoes, in the sections of a track
+    constexpr int kObject = 60;       // The one that adds a model to a track: its file is like the ones of import
 
     void language(bool spanish);
     void tracks(bool yes);
@@ -50,7 +51,7 @@ namespace v8::editor {
     std::string step(int row, int amount);
     std::string slide(int row, float at);
     std::string type(int row, const std::string& text);
-    std::string file(int row, const std::string& name, const std::string& data);
+    std::string file(int row, const std::string& name, const std::string& data, const Finder& find = {}); // find: as in import
     // The sound as the match will have it. 16 bits, one channel.
     bool sound(int row, std::vector<int16_t>& samples, int& rate);
 

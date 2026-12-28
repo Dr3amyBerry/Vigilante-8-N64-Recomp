@@ -114,14 +114,23 @@ namespace v8::car {
     }
 
     // The nearest 16 colors of a piece of image, moving them a few times towards the pixels that take them.
-    static Tile make_tile(const std::vector<std::array<uint8_t, 3>>& pixels) {
+    // holes: the pixels where nothing is drawn. They take one of the colors.
+    static Tile make_tile(std::vector<std::array<uint8_t, 3>> pixels, const std::vector<bool>& holes = {}) {
+        const bool some = std::find(holes.begin(), holes.end(), true) != holes.end();
+        if (some) {
+            // The color of the image where it's transparent can be anything, and would be seen in the edges.
+            uint64_t sum[3] = {}, seen = 0;
+            for (size_t i = 0; i < pixels.size(); i++) if (!holes[i]) { seen++; for (int c = 0; c < 3; c++) sum[c] += pixels[i][c]; }
+            for (size_t i = 0; i < pixels.size(); i++) if (holes[i]) for (int c = 0; c < 3; c++) pixels[i][c] = uint8_t(seen > 0 ? sum[c] / seen : 0);
+        }
+        const int most = some ? 15 : 16;
         Vec colors[16];
         const auto value = [&](size_t i) { return Vec{ float(pixels[i][0]), float(pixels[i][1]), float(pixels[i][2]) }; };
         // Each new color is the pixel that is farthest from the ones that are already there.
         std::vector<float> distance(pixels.size(), 1e12f);
         size_t next = 0;
         int count = 0;
-        for (; count < 16; count++) {
+        for (; count < most; count++) {
             colors[count] = value(next);
             float worst = 0.0f;
             for (size_t i = 0; i < pixels.size(); i++) {
@@ -150,6 +159,11 @@ namespace v8::car {
         Tile tile;
         const auto part = [](float c) { return uint16_t(std::clamp(int(c * 31.0f / 255.0f + 0.5f), 0, 31)); };
         for (int k = 0; k < 16; k++) tile.colors[k] = uint16_t(part(colors[k].x) << 11 | part(colors[k].y) << 6 | part(colors[k].z) << 1 | 1);
+        if (some) {
+            Vec sum;
+            for (size_t i = 0; i < pixels.size(); i++) if (holes[i]) { sum = value(i); chosen[i] = 15; }
+            tile.colors[15] = uint16_t(part(sum.x) << 11 | part(sum.y) << 6 | part(sum.z) << 1);
+        }
         for (size_t i = 0; i + 1 < pixels.size(); i += 2) tile.pixels[i / 2] = uint8_t(chosen[i] << 4 | chosen[i + 1]);
         return tile;
     }
@@ -168,9 +182,17 @@ namespace v8::car {
         const auto* bytes = reinterpret_cast<const stbi_uc*>(data.data());
         int width = 0, height = 0, channels = 0;
         if (data.size() > 0x7FFFFFFF || !stbi_info_from_memory(bytes, int(data.size()), &width, &height, &channels) || width > 4096 || height > 4096 || width < 1 || height < 1) return false;
-        stbi_uc* pixels = stbi_load_from_memory(bytes, int(data.size()), &width, &height, &channels, 3);
+        const bool clear = channels == 2 || channels == 4;
+        stbi_uc* pixels = stbi_load_from_memory(bytes, int(data.size()), &width, &height, &channels, clear ? 4 : 3);
         if (pixels == nullptr) return false;
-        image = { width, height, std::vector<uint8_t>(pixels, pixels + size_t(width) * height * 3) };
+        const size_t count = size_t(width) * height;
+        image = { width, height, {}, {} };
+        if (!clear) image.pixels.assign(pixels, pixels + count * 3);
+        else {
+            image.pixels.resize(count * 3);
+            image.alpha.resize(count);
+            for (size_t i = 0; i < count; i++) { std::memcpy(&image.pixels[i * 3], pixels + i * 4, 3); image.alpha[i] = pixels[i * 4 + 3]; }
+        }
         stbi_image_free(pixels);
         return true;
     }
@@ -191,7 +213,7 @@ namespace v8::car {
 
     int tiles_for(int size) { return size <= 64 ? 1 : size <= 128 ? 2 : 4; }
 
-    static Picture add_picture(Source& source, const std::string& name, std::vector<Tile>& tiles) {
+    static Picture add_picture(Source& source, const std::string& name, std::vector<Tile>& tiles, bool clear) {
         Picture picture;
         std::string data;
         Image image;
@@ -200,7 +222,7 @@ namespace v8::car {
         picture.across = tiles_for(image.width);
         picture.down = tiles_for(image.height);
         if (tiles.size() + size_t(picture.across * picture.down) > kMaxTiles) return {};
-        const std::string mark = source.ready != nullptr ? std::to_string(fingerprint(data)) : std::string();
+        const std::string mark = source.ready != nullptr ? std::to_string(fingerprint(data)) + (clear ? "c" : "") : std::string();
         if (source.ready != nullptr) if (const auto it = source.ready->find(mark); it != source.ready->end()) {
             picture.first = int(tiles.size());
             tiles.insert(tiles.end(), it->second.begin(), it->second.end());
@@ -211,11 +233,13 @@ namespace v8::car {
         const int full_width = picture.across * kTile, full_height = picture.down * kTile;
         for (int row = 0; row < picture.down; row++) for (int column = 0; column < picture.across; column++) {
             std::vector<std::array<uint8_t, 3>> pixels(kTile * kTile);
+            std::vector<bool> holes(clear && !image.alpha.empty() ? pixels.size() : 0);
             for (int y = 0; y < kTile; y++) for (int x = 0; x < kTile; x++) {
                 const int a = column * kTile + x, b = row * kTile + y;
+                if (!holes.empty()) holes[y * kTile + x] = image.alpha[size_t((b * 2 + 1) * image.height / (full_height * 2)) * image.width + (a * 2 + 1) * image.width / (full_width * 2)] < 128;
                 pixels[y * kTile + x] = average(image.pixels.data(), image.width, image.height, a * image.width / full_width, b * image.height / full_height, (a + 1) * image.width / full_width, (b + 1) * image.height / full_height);
             }
-            tiles.push_back(make_tile(pixels));
+            tiles.push_back(make_tile(pixels, holes));
         }
         if (source.ready != nullptr) source.ready->emplace(mark, std::vector<Tile>(tiles.begin() + picture.first, tiles.end()));
         return picture;
@@ -540,6 +564,37 @@ namespace v8::car {
         }
     }
 
+    // The images of a model and its plain colors, that share tiles of 16. Leaves the faces of those pointing to their color.
+    std::vector<Picture> add_pictures(Source& source, const std::vector<Material>& materials, const std::string& common, std::vector<Face>& faces, std::vector<Tile>& tiles, bool clear) {
+        std::vector<Picture> pictures(materials.size());
+        std::vector<bool> used(materials.size());
+        for (const Face& face : faces) used[face.material] = true;
+        std::vector<int> plain;
+        for (size_t i = 0; i < materials.size(); i++) {
+            if (!used[i]) continue;
+            std::string image = materials[i].image;
+            if (image.empty()) image = common;
+            if (image.empty() && i == 0) for (const char* name : { "texture.png", "texture.jpg" }) if (pictures[i].first < 0) pictures[i] = add_picture(source, name, tiles, clear);
+            if (!image.empty()) pictures[i] = add_picture(source, image, tiles, clear);
+            if (pictures[i].first < 0) plain.push_back(int(i));
+        }
+        for (size_t i = 0; i < plain.size(); i += 16) {
+            std::vector<std::array<uint8_t, 3>> pixels(kTile * kTile);
+            const int tile = int(tiles.size());
+            for (int y = 0; y < kTile; y++) for (int x = 0; x < kTile; x++) {
+                const size_t k = std::min(i + size_t(y / 16 * 4 + x / 16), plain.size() - 1);
+                for (int c = 0; c < 3; c++) pixels[y * kTile + x][c] = uint8_t(std::clamp(materials[plain[k]].color[c], 0.0f, 1.0f) * 255.0f);
+            }
+            tiles.push_back(make_tile(pixels));
+            for (size_t k = i; k < std::min(i + 16, plain.size()); k++) {
+                const float u = (float((k - i) % 4) + 0.5f) / 4.0f, v = 1.0f - (float((k - i) / 4) + 0.5f) / 4.0f;
+                pictures[plain[k]].first = tile;
+                for (Face& face : faces) if (face.material == plain[k]) for (Corner& c : face.c) { c.u = u; c.v = v; }
+            }
+        }
+        return pictures;
+    }
+
     // Returns an explanation if the car can't be used.
     std::string read_car(Source& source, Loaded& car) {
         nlohmann::json options = nlohmann::json::object();
@@ -631,37 +686,9 @@ namespace v8::car {
         model.faces.swap(faces);
         add_normals(model);
         faces.swap(model.faces);
-        const std::vector<Material>& materials = model.materials;
 
-        // The pictures first. The plain colors share tiles of 16.
         Shape& shape = car.shape;
-        std::vector<Picture> pictures(materials.size());
-        std::vector<bool> used(materials.size());
-        for (const Face& face : faces) used[face.material] = true;
-        const std::string common = word("texture", "");
-        std::vector<int> plain;
-        for (size_t i = 0; i < materials.size(); i++) {
-            if (!used[i]) continue;
-            std::string image = materials[i].image;
-            if (image.empty()) image = common;
-            if (image.empty() && i == 0) for (const char* name : { "texture.png", "texture.jpg" }) if (pictures[i].first < 0) pictures[i] = add_picture(source, name, shape.tiles);
-            if (!image.empty()) pictures[i] = add_picture(source, image, shape.tiles);
-            if (pictures[i].first < 0) plain.push_back(int(i));
-        }
-        for (size_t i = 0; i < plain.size(); i += 16) {
-            std::vector<std::array<uint8_t, 3>> pixels(kTile * kTile);
-            const int tile = int(shape.tiles.size());
-            for (int y = 0; y < kTile; y++) for (int x = 0; x < kTile; x++) {
-                const size_t k = std::min(i + size_t(y / 16 * 4 + x / 16), plain.size() - 1);
-                for (int c = 0; c < 3; c++) pixels[y * kTile + x][c] = uint8_t(std::clamp(materials[plain[k]].color[c], 0.0f, 1.0f) * 255.0f);
-            }
-            shape.tiles.push_back(make_tile(pixels));
-            for (size_t k = i; k < std::min(i + 16, plain.size()); k++) {
-                const float u = (float((k - i) % 4) + 0.5f) / 4.0f, v = 1.0f - (float((k - i) / 4) + 0.5f) / 4.0f;
-                pictures[plain[k]].first = tile;
-                for (Face& face : faces) if (face.material == plain[k]) for (Corner& c : face.c) { c.u = u; c.v = v; }
-            }
-        }
+        const std::vector<Picture> pictures = add_pictures(source, model.materials, word("texture", ""), faces, shape.tiles, false);
         shape.low = Vec{ 1e30f, 1e30f, 1e30f };
         shape.high = shape.low * -1.0f;
         struct { std::vector<Drawn>* faces; Vec* center; size_t most; Vec low, high; } others[] = { { &shape.gun, &shape.gun_at, kMaxGun }, { &shape.shot, &shape.shot_at, kMaxShot } };

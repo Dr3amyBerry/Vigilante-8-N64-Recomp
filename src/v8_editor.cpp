@@ -66,7 +66,7 @@ namespace v8::editor::tools {
 
     std::string png(const std::vector<uint8_t>& pixels, int width, int height) {
         size_t size = 0;
-        void* data = tdefl_write_image_to_png_file_in_memory_ex(pixels.data(), width, height, 3, &size, 9, MZ_FALSE);
+        void* data = tdefl_write_image_to_png_file_in_memory_ex(pixels.data(), width, height, int(pixels.size() / (size_t(width) * height)), &size, 9, MZ_FALSE);
         std::string text(static_cast<const char*>(data), data != nullptr ? size : 0);
         mz_free(data);
         return text;
@@ -136,6 +136,101 @@ namespace v8::editor::tools {
         std::error_code error;
         for (int i = 2; std::filesystem::exists(path_of(parent, made), error); i++) made = id + "_" + std::to_string(i);
         return made;
+    }
+
+    // ---------- Fewer triangles ----------
+
+    std::vector<Face> reduce(const std::vector<Face>& faces, size_t triangles, unsigned int& way) {
+        triangles = std::min(triangles, faces.size());
+        struct Point { float p[3], n[3], t[2]; int32_t material; };
+        static_assert(sizeof(Point) == 36);
+        std::vector<Point> corners;
+        corners.reserve(faces.size() * 3);
+        for (const Face& face : faces) for (const Corner& c : face.c) corners.push_back({ { c.p.x, c.p.y, c.p.z }, { c.n.x, c.n.y, c.n.z }, { c.u, c.v }, face.material });
+        std::vector<unsigned int> map(corners.size()), index(corners.size()), result(corners.size());
+        const size_t count = meshopt_generateVertexRemap(map.data(), nullptr, corners.size(), corners.data(), corners.size(), sizeof(Point));
+        std::vector<Point> points(count);
+        meshopt_remapVertexBuffer(points.data(), corners.data(), corners.size(), sizeof(Point), map.data());
+        meshopt_remapIndexBuffer(index.data(), nullptr, corners.size(), map.data());
+        const float weights[5] = { 0.4f, 0.4f, 0.4f, 0.6f, 0.6f };
+        // Some models have to break the edges of their textures to lose triangles, and others, their small loose pieces. The way that
+        // changes the shape the least wins.
+        std::vector<unsigned int> best;
+        float error = 1e30f;
+        unsigned int chosen = kAnyWay;
+        for (const unsigned int options : { way, 0u, unsigned(meshopt_SimplifyPermissive), unsigned(meshopt_SimplifyPrune), unsigned(meshopt_SimplifyPrune | meshopt_SimplifyPermissive) }) {
+            if (options == kAnyWay) continue;
+            if (options != way && way == chosen && error < 1000.0f && chosen != kAnyWay) break;
+            float own = 0.0f;
+            const size_t size = meshopt_simplifyWithAttributes(result.data(), index.data(), index.size(), points[0].p, count, sizeof(Point), points[0].n, sizeof(Point), weights, 5, nullptr, triangles * 3, 1.0f, options, &own);
+            if (size > triangles * 3 * 11 / 10) own += 1000.0f + float(size); // Not enough
+            if (size == 0 || own >= error) continue;
+            error = own;
+            chosen = options;
+            best.assign(result.begin(), result.begin() + size);
+        }
+        way = chosen;
+        size_t size = best.size();
+        index.swap(best);
+        if (size > triangles * 3 * 3 / 2) {
+            best.assign(index.begin(), index.begin() + size);
+            size = meshopt_simplifySloppy(index.data(), best.data(), size, points[0].p, count, sizeof(Point), nullptr, triangles * 3, 1.0f, nullptr);
+        }
+        std::vector<Face> left(size / 3);
+        for (size_t i = 0; i < left.size(); i++) {
+            Face& face = left[i];
+            face.material = points[index[i * 3]].material;
+            for (int k = 0; k < 3; k++) {
+                const Point& p = points[index[i * 3 + k]];
+                face.c[k] = { { p.p[0], p.p[1], p.p[2] }, { p.n[0], p.n[1], p.n[2] }, p.t[0], p.t[1] };
+            }
+        }
+        return left;
+    }
+
+    // What can be seen from outside. A detailed model has seats and an engine, which would take the triangles of the body.
+    std::vector<Face> outside(const std::vector<Face>& faces, int sides) {
+        constexpr int kSide = 384;
+        Vec low = faces[0].c[0].p, high = low;
+        for (const Face& face : faces) for (const Corner& c : face.c) { low = lowest(low, c.p); high = highest(high, c.p); }
+        const Vec center = (low + high) * 0.5f;
+        const float scale = kSide * 0.98f / std::max(std::sqrt(dot(high - low, high - low)), 1e-9f);
+        std::vector<uint8_t> seen(faces.size());
+        std::vector<float> depth(size_t(kSide) * kSide);
+        std::vector<int> owner(depth.size());
+        for (int view = 0; view < 27; view++) {
+            const Vec ahead{ float(view % 3 - 1), float(view / 3 % 3 - 1), float(view / 9 - 1) };
+            if (view == 13) continue;
+            const Vec z = unit(ahead), x = unit(cross(std::abs(z.y) > 0.9f ? Vec{ 1, 0, 0 } : Vec{ 0, 1, 0 }, z)), y = cross(z, x);
+            std::fill(depth.begin(), depth.end(), 1e30f);
+            std::fill(owner.begin(), owner.end(), -1);
+            for (size_t f = 0; f < faces.size(); f++) {
+                Vec p[3];
+                for (int k = 0; k < 3; k++) { const Vec q = (faces[f].c[k].p - center) * scale; p[k] = { dot(q, x) + kSide * 0.5f, dot(q, y) + kSide * 0.5f, dot(q, z) }; }
+                const float area = (p[1].x - p[0].x) * (p[2].y - p[0].y) - (p[2].x - p[0].x) * (p[1].y - p[0].y);
+                if (!(std::abs(area) > 1e-9f) || (sides == 0 && area > 0.0f) || (sides == 1 && area < 0.0f)) continue; // As the game draws it
+                const int x0 = std::max(0, int(std::min({ p[0].x, p[1].x, p[2].x }))), x1 = std::min(kSide - 1, int(std::max({ p[0].x, p[1].x, p[2].x })));
+                const int y0 = std::max(0, int(std::min({ p[0].y, p[1].y, p[2].y }))), y1 = std::min(kSide - 1, int(std::max({ p[0].y, p[1].y, p[2].y })));
+                const bool tiny = (x1 - x0) * (y1 - y0) <= 1;
+                for (int j = y0; j <= y1; j++) for (int i = x0; i <= x1; i++) {
+                    const float px = float(i) + 0.5f, py = float(j) + 0.5f;
+                    float b = ((px - p[0].x) * (p[2].y - p[0].y) - (p[2].x - p[0].x) * (py - p[0].y)) / area, c = ((p[1].x - p[0].x) * (py - p[0].y) - (px - p[0].x) * (p[1].y - p[0].y)) / area;
+                    if (tiny) b = c = 1.0f / 3.0f; else if (b < 0.0f || c < 0.0f || b + c > 1.0f) continue;
+                    const float far = p[0].z + (p[1].z - p[0].z) * b + (p[2].z - p[0].z) * c;
+                    const size_t at = size_t(j) * kSide + i;
+                    if (far < depth[at]) { depth[at] = far; owner[at] = int(f); }
+                }
+            }
+            for (int f : owner) if (f >= 0) seen[f] = 1;
+        }
+        // And the ones that touch them, as some are too small to be seen
+        struct Hash { size_t operator()(const std::array<float, 3>& p) const { size_t h = 0; for (float v : p) h = h * 0x100000001B3 ^ std::hash<float>()(v); return h; } };
+        std::unordered_map<std::array<float, 3>, bool, Hash> near;
+        const auto key = [](Vec p) { return std::array<float, 3>{ p.x, p.y, p.z }; };
+        for (size_t f = 0; f < faces.size(); f++) if (seen[f]) for (const Corner& c : faces[f].c) near[key(c.p)] = true;
+        std::vector<Face> left;
+        for (size_t f = 0; f < faces.size(); f++) if (seen[f] || std::all_of(faces[f].c.begin(), faces[f].c.end(), [&](const Corner& c) { return near.count(key(c.p)) != 0; })) left.push_back(faces[f]);
+        return left;
     }
 }
 
@@ -267,103 +362,6 @@ namespace {
         for (int k = 0; k < 4; k++) at[k] = (least[k] + most[k]) * (0.5f / length);
         axles = { -(at[0].z + at[1].z) / 2, -(at[2].z + at[3].z) / 2, (at[1].x - at[0].x) / 2, (at[3].x - at[2].x) / 2, (at[0].y + at[1].y) / 2, (at[2].y + at[3].y) / 2 };
         return true;
-    }
-
-    // ---------- Fewer triangles ----------
-
-    constexpr unsigned int kAnyWay = ~0u;
-    // way: the options that were the best ones for this model. Trying all of them again takes four times longer.
-    std::vector<Face> reduce(const std::vector<Face>& faces, size_t triangles, unsigned int& way) {
-        triangles = std::min(triangles, faces.size());
-        struct Point { float p[3], n[3], t[2]; int32_t material; };
-        static_assert(sizeof(Point) == 36);
-        std::vector<Point> corners;
-        corners.reserve(faces.size() * 3);
-        for (const Face& face : faces) for (const Corner& c : face.c) corners.push_back({ { c.p.x, c.p.y, c.p.z }, { c.n.x, c.n.y, c.n.z }, { c.u, c.v }, face.material });
-        std::vector<unsigned int> map(corners.size()), index(corners.size()), result(corners.size());
-        const size_t count = meshopt_generateVertexRemap(map.data(), nullptr, corners.size(), corners.data(), corners.size(), sizeof(Point));
-        std::vector<Point> points(count);
-        meshopt_remapVertexBuffer(points.data(), corners.data(), corners.size(), sizeof(Point), map.data());
-        meshopt_remapIndexBuffer(index.data(), nullptr, corners.size(), map.data());
-        const float weights[5] = { 0.4f, 0.4f, 0.4f, 0.6f, 0.6f };
-        // Some models have to break the edges of their textures to lose triangles, and others, their small loose pieces. The way that
-        // changes the shape the least wins.
-        std::vector<unsigned int> best;
-        float error = 1e30f;
-        unsigned int chosen = kAnyWay;
-        for (const unsigned int options : { way, 0u, unsigned(meshopt_SimplifyPermissive), unsigned(meshopt_SimplifyPrune), unsigned(meshopt_SimplifyPrune | meshopt_SimplifyPermissive) }) {
-            if (options == kAnyWay) continue;
-            if (options != way && way == chosen && error < 1000.0f && chosen != kAnyWay) break;
-            float own = 0.0f;
-            const size_t size = meshopt_simplifyWithAttributes(result.data(), index.data(), index.size(), points[0].p, count, sizeof(Point), points[0].n, sizeof(Point), weights, 5, nullptr, triangles * 3, 1.0f, options, &own);
-            if (size > triangles * 3 * 11 / 10) own += 1000.0f + float(size); // Not enough
-            if (size == 0 || own >= error) continue;
-            error = own;
-            chosen = options;
-            best.assign(result.begin(), result.begin() + size);
-        }
-        way = chosen;
-        size_t size = best.size();
-        index.swap(best);
-        if (size > triangles * 3 * 3 / 2) {
-            best.assign(index.begin(), index.begin() + size);
-            size = meshopt_simplifySloppy(index.data(), best.data(), size, points[0].p, count, sizeof(Point), nullptr, triangles * 3, 1.0f, nullptr);
-        }
-        std::vector<Face> left(size / 3);
-        for (size_t i = 0; i < left.size(); i++) {
-            Face& face = left[i];
-            face.material = points[index[i * 3]].material;
-            for (int k = 0; k < 3; k++) {
-                const Point& p = points[index[i * 3 + k]];
-                face.c[k] = { { p.p[0], p.p[1], p.p[2] }, { p.n[0], p.n[1], p.n[2] }, p.t[0], p.t[1] };
-            }
-        }
-        return left;
-    }
-
-    // What can be seen from outside. A detailed model has seats and an engine, which would take the triangles of the body.
-    std::vector<Face> outside(const std::vector<Face>& faces, int sides) {
-        constexpr int kSide = 384;
-        Vec low = faces[0].c[0].p, high = low;
-        for (const Face& face : faces) for (const Corner& c : face.c) { low = lowest(low, c.p); high = highest(high, c.p); }
-        const Vec center = (low + high) * 0.5f;
-        const float scale = kSide * 0.98f / std::max(std::sqrt(dot(high - low, high - low)), 1e-9f);
-        std::vector<uint8_t> seen(faces.size());
-        std::vector<float> depth(size_t(kSide) * kSide);
-        std::vector<int> owner(depth.size());
-        for (int view = 0; view < 27; view++) {
-            const Vec ahead{ float(view % 3 - 1), float(view / 3 % 3 - 1), float(view / 9 - 1) };
-            if (view == 13) continue;
-            const Vec z = unit(ahead), x = unit(cross(std::abs(z.y) > 0.9f ? Vec{ 1, 0, 0 } : Vec{ 0, 1, 0 }, z)), y = cross(z, x);
-            std::fill(depth.begin(), depth.end(), 1e30f);
-            std::fill(owner.begin(), owner.end(), -1);
-            for (size_t f = 0; f < faces.size(); f++) {
-                Vec p[3];
-                for (int k = 0; k < 3; k++) { const Vec q = (faces[f].c[k].p - center) * scale; p[k] = { dot(q, x) + kSide * 0.5f, dot(q, y) + kSide * 0.5f, dot(q, z) }; }
-                const float area = (p[1].x - p[0].x) * (p[2].y - p[0].y) - (p[2].x - p[0].x) * (p[1].y - p[0].y);
-                if (!(std::abs(area) > 1e-9f) || (sides == 0 && area > 0.0f) || (sides == 1 && area < 0.0f)) continue; // As the game draws it
-                const int x0 = std::max(0, int(std::min({ p[0].x, p[1].x, p[2].x }))), x1 = std::min(kSide - 1, int(std::max({ p[0].x, p[1].x, p[2].x })));
-                const int y0 = std::max(0, int(std::min({ p[0].y, p[1].y, p[2].y }))), y1 = std::min(kSide - 1, int(std::max({ p[0].y, p[1].y, p[2].y })));
-                const bool tiny = (x1 - x0) * (y1 - y0) <= 1;
-                for (int j = y0; j <= y1; j++) for (int i = x0; i <= x1; i++) {
-                    const float px = float(i) + 0.5f, py = float(j) + 0.5f;
-                    float b = ((px - p[0].x) * (p[2].y - p[0].y) - (p[2].x - p[0].x) * (py - p[0].y)) / area, c = ((p[1].x - p[0].x) * (py - p[0].y) - (px - p[0].x) * (p[1].y - p[0].y)) / area;
-                    if (tiny) b = c = 1.0f / 3.0f; else if (b < 0.0f || c < 0.0f || b + c > 1.0f) continue;
-                    const float far = p[0].z + (p[1].z - p[0].z) * b + (p[2].z - p[0].z) * c;
-                    const size_t at = size_t(j) * kSide + i;
-                    if (far < depth[at]) { depth[at] = far; owner[at] = int(f); }
-                }
-            }
-            for (int f : owner) if (f >= 0) seen[f] = 1;
-        }
-        // And the ones that touch them, as some are too small to be seen
-        struct Hash { size_t operator()(const std::array<float, 3>& p) const { size_t h = 0; for (float v : p) h = h * 0x100000001B3 ^ std::hash<float>()(v); return h; } };
-        std::unordered_map<std::array<float, 3>, bool, Hash> near;
-        const auto key = [](Vec p) { return std::array<float, 3>{ p.x, p.y, p.z }; };
-        for (size_t f = 0; f < faces.size(); f++) if (seen[f]) for (const Corner& c : faces[f].c) near[key(c.p)] = true;
-        std::vector<Face> left;
-        for (size_t f = 0; f < faces.size(); f++) if (seen[f] || std::all_of(faces[f].c.begin(), faces[f].c.end(), [&](const Corner& c) { return near.count(key(c.p)) != 0; })) left.push_back(faces[f]);
-        return left;
     }
 
     // The images at the size that the console can use. If they don't fit, the ones that cover less lose size.
@@ -1216,8 +1214,8 @@ namespace v8::editor {
         return touch(PLACES);
     }
 
-    std::string file(int row, const std::string&, const std::string& data) {
-        if (g_tracks) return track_editor::file(row, data);
+    std::string file(int row, const std::string& name, const std::string& data, const Finder& find) {
+        if (g_tracks) return track_editor::file(row, name, data, find);
         const Lock lock(g_mutex);
         if (!g.open) return {};
         if (row == PHOTO) {

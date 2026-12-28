@@ -70,9 +70,10 @@ EDITOR(jbyteArray, nativeSlide)(JNIEnv* env, jclass, jint row, jfloat at) { retu
 EDITOR(jbyteArray, nativeType)(JNIEnv* env, jclass, jint row, jbyteArray text) { return java_text(env, editor::type(row, text_of(env, text))); }
 
 EDITOR(jbyteArray, nativeFile)(JNIEnv* env, jclass, jint row, jbyteArray jfile) {
+    const std::filesystem::path path = text_of(env, jfile);
     std::string data;
-    read_file(text_of(env, jfile), data);
-    return java_text(env, editor::file(row, {}, data));
+    read_file(path, data);
+    return java_text(env, editor::file(row, path.filename().string(), data, [&](const std::string& name, std::string& content) { return read_file(path.parent_path() / name, content); }));
 }
 
 // The first number is the rate. Null: there's nothing to listen to.

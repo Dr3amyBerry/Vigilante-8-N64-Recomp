@@ -38,7 +38,7 @@ En **Mods**, dentro del launcher, se importa un modelo `.glb`, `.fbx`, `.obj` o 
 
 ## Pistas propias
 
-En **Mods → Pistas** se pinta una pista nueva (terreno, suelo, salidas y armas) o se importa el terreno de un modelo 3D o de una imagen de alturas. Sale en el menú de escenarios, detrás de las 11 arenas, y en red también se comparte sola. Ver [Pistas propias](docs/PISTAS_PROPIAS.md).
+En **Mods → Pistas** se pinta una pista nueva (terreno, suelo, salidas, armas y edificios) o se importa el terreno de un modelo 3D o de una imagen de alturas. Sale en el menú de escenarios, detrás de las 11 arenas, y en red también se comparte sola. Ver [Pistas propias](docs/PISTAS_PROPIAS.md).
 
 ## Integración
 

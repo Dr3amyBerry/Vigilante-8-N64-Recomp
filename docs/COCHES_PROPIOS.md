@@ -175,7 +175,7 @@ El modelo son tres punteros: piezas, animaciones y sonido. Solo cambian las piez
 
 Todos los números son big endian y las posiciones son relativas. Al cargar, `func_80136830` las convierte en direcciones.
 
-- **Cabecera**, 28 bytes: modelos y su lista, paletas y su lista, texturas y su lista, y número de piezas.
+- **Cabecera**, 28 bytes: modelos y su lista, formas para chocar y su lista, texturas y su lista, y número de piezas.
 - **Pieza**, 28 bytes: tipo y modelo (`0x7FF` es ninguno), posición, giro, identificador (`+0x16`), hermana siguiente (`+0x18`) e hija (`+0x1A`). `0xFFFF` es ninguna. Si el tipo empieza por 1 en binario, la pieza no se crea sola: marca un sitio u otra versión.
 - **Modelo:** número de vértices, posición de los vértices, posición de la lista de dibujo y, en `+0x14`, la escala y el radio. La escala es una potencia de dos: `8` es la normal, `9` es la mitad de unidad, y así hasta `0xB`. **Cada coche tiene la suya** (Houston, Loki, Sheila y Boogie no usan la normal). La lista es F3DEX2; los vértices están en el segmento 1 y las texturas en el 2, que empieza en la primera textura.
 - **Vértices:** los de N64, con la normal en lugar del color. `x` es el lado, `y` va hacia **abajo** y `z` hacia delante. Las posiciones de las piezas llevan 8 bits más que las de los vértices.

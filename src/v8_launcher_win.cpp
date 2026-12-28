@@ -264,6 +264,14 @@ namespace {
         return bool(file.read(data.data(), std::streamsize(size)));
     }
 
+    // Finds the other files of a model: its images are usually next to it.
+    editor::Finder beside(const std::filesystem::path& path) {
+        return [folder = path.parent_path()](const std::string& name, std::string& content) {
+            for (const std::filesystem::path& place : { folder, folder / "textures", folder.parent_path() / "textures" }) if (read_file(place / wide(name), content)) return true;
+            return false;
+        };
+    }
+
     void import_car(const std::filesystem::path& path) {
         if (path.empty()) return;
         g.opened.clear();
@@ -272,12 +280,7 @@ namespace {
         work([path, failure] {
             std::string data;
             if (!read_file(path, data)) return failure;
-            // Its images are usually next to it.
-            const std::filesystem::path folder = path.parent_path();
-            return editor::import(cars_folder(), narrow(path.filename().wstring()), data, [folder](const std::string& name, std::string& content) {
-                for (const std::filesystem::path& place : { folder, folder / "textures", folder.parent_path() / "textures" }) if (read_file(place / wide(name), content)) return true;
-                return false;
-            });
+            return editor::import(cars_folder(), narrow(path.filename().wstring()), data, beside(path));
         }, show_car);
     }
 
@@ -291,11 +294,11 @@ namespace {
 
     void pick_for(int row) {
         const bool photo = g.tracks || (row == g.row && g.tab == editor::DATA);
-        const std::filesystem::path path = pick_file(!g.tracks && g.tab == editor::WEAPONS ? L"Lua\0*.lua;*.txt\0" : photo ? L"PNG, JPG, TGA, BMP\0*.png;*.jpg;*.jpeg;*.tga;*.bmp\0" : L"WAV\0*.wav\0");
+        const std::filesystem::path path = pick_file(g.tracks && row == editor::kObject ? L"GLB, FBX, OBJ, ZIP\0*.glb;*.gltf;*.fbx;*.obj;*.zip\0" : !g.tracks && g.tab == editor::WEAPONS ? L"Lua\0*.lua;*.txt\0" : photo ? L"PNG, JPG, TGA, BMP\0*.png;*.jpg;*.jpeg;*.tga;*.bmp\0" : L"WAV\0*.wav\0");
         std::string data;
         if (path.empty()) return;
         if (!read_file(path, data)) g.notice = label(L"No se puede leer el archivo.", L"The file can't be read.");
-        else change([row, data = std::move(data)] { return editor::file(row, {}, data); });
+        else change([row, path, data = std::move(data)] { return editor::file(row, narrow(path.filename().wstring()), data, beside(path)); });
     }
 
     void listen(int row) {
@@ -738,7 +741,7 @@ namespace {
         canvas.DrawImage(&picture, kView, 0, 0, Gdiplus::REAL(g.view_width), Gdiplus::REAL(g.view_height), Gdiplus::UnitPixel);
         Gdiplus::Pen border(Color(0xff3a424c), 2.0f);
         canvas.DrawRectangle(&border, kView);
-        if (g.tracks) write(canvas, g.tab < 3 ? label(L"Botón derecho: girar · Rueda: acercar · Mayús + arrastrar: mover", L"Right button: turn · Wheel: zoom · Shift + drag: move") : label(L"Arrastra para girar · Rueda: acercar · Mayús + arrastrar: mover", L"Drag to turn · Wheel: zoom · Shift + drag: move"),
+        if (g.tracks) write(canvas, g.tab < 4 ? label(L"Botón derecho: girar · Rueda: acercar · Mayús + arrastrar: mover", L"Right button: turn · Wheel: zoom · Shift + drag: move") : label(L"Arrastra para girar · Rueda: acercar · Mayús + arrastrar: mover", L"Drag to turn · Wheel: zoom · Shift + drag: move"),
             RectF(kView.X + 10, kView.GetBottom() - 26, 500, 20), 12.0f, 0xff8b939d, false, false);
         else write(canvas, label(L"Arrastra para girar · Rueda para acercar", L"Drag to turn · Wheel to zoom"), RectF(kView.X + 10, kView.GetBottom() - 26, 400, 20), 12.0f, 0xff8b939d, false, false);
     }

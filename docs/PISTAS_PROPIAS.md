@@ -16,6 +16,7 @@ En **Mods → Pistas** hay dos formas de empezar, y las dos acaban en el mismo e
 | Terreno | Subir, bajar, alisar y aplanar con el pincel. En rojo, las cuestas por las que no pasan los rivales |
 | Suelo | Pintar hasta 8 tipos, con texturas del editor o propias. Cada uno puede frenar o resbalar |
 | Cosas | Tocar pone una salida, un rival, un arma o una ayuda; arrastrar la mueve. Las apagadas son las que pondrá el juego si no se ponen |
+| Edificios | Tocar el suelo pone el objeto elegido; arrastrar lo mueve. Hay diez hechos (rampa, casa, edificio, puente, arco, contenedor, muro, valla, árbol y farola) y se pueden añadir modelos `.glb`, `.fbx`, `.obj` o `.zip`. Se cambia su giro, altura, tamaño y resistencia |
 | Forma | Medidas, girar, colinas al azar y altura. Con un modelo, también su tamaño |
 | Datos | Nombre, base, muro, cuántas armas hay y foto del menú |
 
@@ -28,6 +29,8 @@ De un modelo se toma lo que se ve **desde arriba**, con Y hacia arriba y −Z al
 - Si mide entre 128 y 1536 metros, conserva su tamaño. Si no, mide 636 metros por el lado más largo.
 - Una textura que se repite pasa a ser un tipo de suelo. De las demás se sacan los colores principales, hasta 5.
 
+Un modelo que se añade como objeto se prepara solo: se reduce a unos 1000 triángulos y 12 baldosas de textura, se conservan sus zonas transparentes y se pasa a metros. Debajo de la vista se lee cuánta memoria de la consola gastan los modelos de la pista.
+
 ## La carpeta de una pista
 
 En la carpeta de datos del juego, `tracks/MiPista/`:
@@ -38,6 +41,7 @@ En la carpeta de datos del juego, `tracks/MiPista/`:
 | `ground.png` | El suelo, visto desde arriba. Cada color es un tipo de suelo de `track.json`; se usa el más parecido |
 | `track.json` | El nombre, la base, los tipos de suelo y lo que hay en la pista |
 | Las texturas | Un `.png` o `.jpg` por cada tipo de suelo |
+| Los modelos | Un `.obj` por cada edificio u objeto, con su `.mtl` y sus texturas |
 | `photo.png` o `photo.jpg` | La foto del menú. Es una tira de 88 × 23 píxeles; otra más grande se reduce y se recorta. Sin ella, el juego dibuja una vista del terreno |
 
 La parte de arriba de los dibujos es el norte.
@@ -59,6 +63,14 @@ La parte de arriba de los dibujos es el norte.
   "things": [
     { "what": "start", "x": 64, "y": 100, "turn": 0 },
     { "what": "special", "x": 64, "y": 50 }
+  ],
+  "models": [
+    { "file": "casa.obj", "life": 200 },
+    { "file": "rampa.obj", "life": 0 }
+  ],
+  "objects": [
+    { "model": 0, "x": 57, "y": 90, "turn": 90 },
+    { "model": "rampa.obj", "x": 64, "y": 91 }
   ]
 }
 ```
@@ -73,6 +85,8 @@ La parte de arriba de los dibujos es el norte.
 | `grounds` | Hasta 8 tipos de suelo. `slippery` (resbala) y `slow` (frena) van de 0 a 100. Sin `texture`, el suelo es del color |
 | `weapons`, `powers` | Cuántas armas y cuántas ayudas hay a la vez. Si no se ponen, dependen del tamaño |
 | `things` | Hasta 200 cosas. `x` e `y` en píxeles del dibujo; `turn` en grados, en el sentido del reloj desde el norte |
+| `models` | Hasta 24 modelos. `size` lo multiplica, `life` es lo que aguanta (100 si no se pone; con 0 no se rompe) y `"solid": false` deja pasar a los coches |
+| `objects` | Hasta 150 objetos. `model` es el número en la lista, desde 0, o el nombre del archivo; `up`, los metros que sube |
 
 Lo que puede ser `what`:
 
@@ -90,6 +104,17 @@ Lo que puede ser `what`:
 - Con 4 tipos de suelo o menos, una textura de 64 píxeles o más ocupa 2 × 2 celdas y se repite menos.
 - Los rivales no pasan por cuestas de más de 2 metros por celda (unos 27°).
 
+### Los modelos
+
+En metros, con Y hacia arriba y −Z al norte cuando `turn` es 0. El origen es el punto que se pone en el mapa, y el objeto se apoya en el suelo más bajo que tenga debajo.
+
+- Hasta 2500 triángulos, 20.000 puntos y 96 baldosas de textura de 32 × 32 cada uno. Como hay muchos a la vista, conviene no pasar de 1000 triángulos.
+- **Con qué chocan los coches:** se calcula solo, con la forma de cada objeto (`o`) del archivo. Se puede entrar por una puerta o pasar por debajo de un arco. Para decidirlo a mano, los objetos que se llamen `col…` o `ucx…` no se ven y son la única forma con la que se choca.
+- **Por encima se puede conducir** si es ancho y su cuesta es suave, como una rampa o un puente.
+- Los rivales rodean los objetos, y las salidas automáticas no caen encima.
+- Al romperse, un objeto deja humo y escombros de su color.
+- La pista y sus modelos comparten la memoria de la consola: 1150 KB menos 16 por cada zona del terreno. Si no caben, el juego lo dice y no carga la pista.
+
 ## Jugarla
 
 En el menú de escenarios, las pistas propias salen después de la última arena: desde Oil Fields, hacia arriba. No dependen de las arenas desbloqueadas, aunque su base lo esté. En el mapa se marca el sitio de la base.
@@ -98,7 +123,8 @@ En una sala no hay que copiar nada: cada uno recibe las pistas de los demás, ig
 
 ## Falta
 
-- Edificios y objetos propios, o los de la base. Ahora solo hay terreno.
+- Los objetos de la arena base: solo se usan los propios.
+- Una versión sencilla de los modelos para cuando están lejos.
 - Una imagen propia para la pantalla de carga: sale la de la base.
 - Las misiones: una pista propia se juega siempre en Arcade o en los modos de varios jugadores.
 
@@ -125,7 +151,8 @@ El juego lee el resultado como si estuviera después del final del cartucho (`v8
 | `XBMP` | La imagen del suelo: 320 × 128 con 256 colores, o sea, 40 baldosas de 32 píxeles |
 | `TINF` | 256 tipos de celda: sitio en la imagen, orientación (de 0 a 7), agarre, freno y clase. La clase 7 es fuera de la pista |
 | `ZONE` | 64 × 64 celdas de 4 metros: altura (más es más bajo, 12,5 cm por unidad, con 0x200 sumado), luz (5 bits) y tipo de celda. Caben 63 |
-| `ZMAP` | Qué zona hay en cada sitio de un mundo de 32 × 32 zonas |
+| `ZMAP` | Qué zona hay en cada sitio de un mundo de 32 × 32 zonas, por filas: `z × 32 + x` |
+| `BSP ` | El árbol donde se guardan los objetos quietos. Cada nodo es 0 (hoja), 1 (parte por x) o 2 (por z), con el punto de corte y sus dos mitades. **Sin él, un objeto de tipo 0 cierra el juego** |
 | `AIMP` | El mapa de la IA: cuadrados que se parten en cuatro. Cada nodo son cinco números: distancia al padre y las cuatro partes. Una parte es 0 (cerrada), la distancia a otro nodo, o `0x8000` más las salidas (`0x100` x−, `0x200` x+, `0x400` z+, `0x800` z−) y el coste (`0x80` normal) |
 | `RECT`, `JUNC`, `RSEG`, `XRTP` | Zonas de los objetos y carreteras |
 | `OBJ` | Un objeto: tipo, número, avisos, posición, giro, modelo, vida y nombre de su función |
@@ -133,6 +160,18 @@ El juego lee el resultado como si estuviera después del final del cartucho (`v8
 - **Salidas:** objetos `PlaceHolder` con el número −1 a −4. Los rivales entran por los de 1 a 9.
 - **Lo que se recoge:** objetos de tipo 5 con el número 256 o más. Los avisos dicen qué puede salir ahí: bit 19 mejora, 20 escudo, 21 inhibidor, 22 salud, 25 cohetes, 26 misiles, 27 cañón, 28 mortero, 29 minas y 30 especial.
 - Cada arena tiene su función, que mueve sus cosas y reparte las armas. En una pista propia se usa la general del juego (`0x8013C60C`): la de Sand Factory y la de Ski Resort buscan objetos de su arena y cerraban el juego.
+
+- **Los ejes:** en el mundo, z va al sur y **x al oeste**. Un dibujo con el este a la derecha hay que guardarlo al revés en x (`flip` y `flip_cell`), o la pista sale en espejo.
+
+### Edificios
+
+Los modelos van en el primer `XOBF`: un `BIN ` con una cabecera de 28 bytes (modelos, formas para chocar, texturas y piezas) y un `ANM ` vacío. Cada pieza son 28 bytes: tipo y modelo, forma para chocar, posición, giro, número, siguiente e hija.
+
+- La hija de tipo `Fxxx` es lo que queda al romperse (`F7FF`, nada). Sin ella, el objeto no se puede romper. Sus hijas `84xx` a `87xx` son explosiones y humo, y `9xxx`, sonidos.
+- `Cxxx` es la versión para ver de lejos; `0xxx`, `Dxxx` y `Exxx` salen volando.
+- Las formas para chocar son de tipo 1, una caja, o de tipo 2, un sólido convexo hecho de planos.
+- En el mapa son objetos de tipo 0 sin función propia: el juego les da la general, que ya maneja golpes y daños. El aviso `0x40` deja apoyar las ruedas encima.
+- `src/v8_objects.cpp` lee los `.obj` y calcula las formas; `src/v8_model.cpp` escribe los modelos, y lo comparten los coches; `src/v8_editor_object.cpp` prepara los que se importan.
 
 El editor es `src/v8_track_editor.cpp`, el mismo en los dos launchers: `v8_editor.cpp` le pasa todo después de `editor::tracks(true)`. Guarda las alturas en 766 niveles, usando grises con un tono de diferencia entre sus tres colores, y `smooth` a 0 para no cambiarlas cada vez que se abre.
 

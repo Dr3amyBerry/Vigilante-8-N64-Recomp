@@ -11,6 +11,8 @@ final class CarEditor {
     // What can be done with a row
     static final int PRESS = 1, STEP = 2, SLIDE = 4, TYPE = 8, OPEN = 16, HEAR = 32;
     static final int UNDO = 12; // Row of the tracks, kUndo in v8_editor.h
+    /** The row that adds a model to a track. */
+    static final int OBJECT = 60;
 
     static final class Row {
         int id, can;
