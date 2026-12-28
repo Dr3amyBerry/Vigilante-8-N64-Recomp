@@ -42,6 +42,8 @@ void v8_hook_hud(uint8_t* rdram, recomp_context* ctx, int piece);
 int v8_combo_state();
 // True during a match, but not in the demos, which run at 30 FPS on purpose.
 bool v8_match_running();
+// This device is computing what it missed of a network match: nothing has to be drawn or heard.
+bool v8_catching_up();
 void v8_request_combo(int combo);
 
 namespace v8 {

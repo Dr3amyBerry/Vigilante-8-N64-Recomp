@@ -283,7 +283,7 @@ namespace v8 {
         }
 
         void send_dl(const OSTask* task) override {
-            if (!app || !task) return;
+            if (!app || !task || v8_catching_up()) return;
             static bool logged_gbi = false;
             static const bool fast_cores = (RT64::Thread::preferFastCores(), true);
             (void)fast_cores;
@@ -312,7 +312,7 @@ namespace v8 {
         }
 
         void update_screen() override {
-            if (!app) return;
+            if (!app || v8_catching_up()) return;
             const auto* shared = app->presentQueue->ext.sharedResources;
             if (app->userConfig.aspectRatio == RT64::UserConfiguration::AspectRatio::Expand && shared->swapChainHeight > 0) {
                 const float ratio = float(shared->swapChainWidth) / float(shared->swapChainHeight);

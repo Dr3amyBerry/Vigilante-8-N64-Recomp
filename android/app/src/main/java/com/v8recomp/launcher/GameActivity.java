@@ -36,6 +36,7 @@ public final class GameActivity extends Activity
     private SurfaceView surfaceView;
     private TouchControlsView touchControls;
     private TextView exitPill;
+    private MatchView matchView;
 
     private String romPath;
     private String userDir;
@@ -67,6 +68,7 @@ public final class GameActivity extends Activity
         super.onCreate(savedInstanceState);
 
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             WindowManager.LayoutParams lp = getWindow().getAttributes();
             lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
@@ -144,6 +146,10 @@ public final class GameActivity extends Activity
         pillLp.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
         pillLp.topMargin = 14;
         root.addView(exitPill, pillLp);
+
+        matchView = new MatchView(this, langCode == NativeBridge.LANG_ES);
+        root.addView(matchView, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
         setContentView(root);
     }
@@ -283,6 +289,11 @@ public final class GameActivity extends Activity
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
         int keyCode = event.getKeyCode();
+        if (matchView.isWriting()) {
+            if (keyCode != KeyEvent.KEYCODE_BACK) return super.dispatchKeyEvent(event);
+            if (event.getAction() == KeyEvent.ACTION_UP) matchView.write(false);
+            return true;
+        }
         if (keyCode == KeyEvent.KEYCODE_BACK && !GamepadMap.isGamepad(event.getSource())) {
             if (event.getAction() == KeyEvent.ACTION_UP) {
                 stopAndExit();

@@ -30,10 +30,12 @@
 #include "ultramodern/renderer_context.hpp"
 #include "ultramodern/ultramodern.hpp"
 #include "v8_autopilot.h"
+#include "v8_hooks.h"
 #include "v8_i18n.h"
 #ifdef _WIN32
 #include <io.h>
 #include "v8_launcher.h"
+#include "v8_notices.h"
 #endif
 #include "v8_net.h"
 #include "xxHash/xxh3.h"
@@ -165,7 +167,7 @@ namespace {
 
     void audio_queue_samples(int16_t* samples, size_t sample_count) {
         std::lock_guard<std::mutex> lock(g_audio_mutex);
-        if (g_audio_dev == 0 || !samples || sample_count < 2) return;
+        if (g_audio_dev == 0 || !samples || sample_count < 2 || v8_catching_up()) return;
         size_t num_frames = sample_count / 2;
 
         // If ring buffer ever exceeds 220ms (e.g. window drag/stall), smoothly trim to 60ms without hard-silencing
@@ -234,6 +236,7 @@ namespace {
     float g_p1_x = 0.0f;
     float g_p1_y = 0.0f;
     SDL_GameController* g_pad = nullptr;
+    std::atomic<uint32_t> g_typing_until{ 0 };
 
     // Test input: V8_INPUT="100:8000,300:0100:20" holds each button mask (hexadecimal) from that tick, for 6 ticks unless a length is given.
     bool scripted_input(uint16_t& buttons, float& x, float& y) {
@@ -306,6 +309,9 @@ namespace {
         }
         // State updated from SDL event loop on main thread; also read keyboard/controller safely.
         const Uint8* ks = SDL_GetKeyboardState(nullptr);
+#ifdef _WIN32
+        if (v8::notices::writing() || SDL_GetTicks() < g_typing_until) ks = nullptr;
+#endif
         uint16_t btns = 0;
         float sx = 0.0f, sy = 0.0f;
 
@@ -463,13 +469,52 @@ namespace {
         return handle;
     }
 
+#ifdef _WIN32
+    // In a network match, T starts a message, Enter sends it and Esc cancels it. True if the event was for that.
+    bool chat_event(const SDL_Event& ev) {
+        namespace chat = v8::notices;
+        static uint32_t opened = 0;
+        if (!chat::writing()) {
+            // When the key is released, so that its letter isn't the first of the message.
+            if (ev.type != SDL_KEYUP || ev.key.keysym.sym != SDLK_t || !v8::net::ready()) return false;
+            chat::write(true);
+            opened = SDL_GetTicks();
+            SDL_StartTextInput();
+            return true;
+        }
+        if (ev.type == SDL_TEXTINPUT) {
+            // The letter of the key that opened it may arrive a bit later.
+            if (SDL_GetTicks() - opened > 80 || SDL_toupper(ev.text.text[0]) != 'T') chat::type(ev.text.text);
+            return true;
+        }
+        if (ev.type == SDL_KEYUP) return true;
+        if (ev.type != SDL_KEYDOWN) return false;
+        const SDL_Keycode key = ev.key.keysym.sym;
+        if (key == SDLK_BACKSPACE) chat::erase();
+        else if (key == SDLK_RETURN || key == SDLK_KP_ENTER) chat::send();
+        else if (key == SDLK_ESCAPE) chat::write(false);
+        g_typing_until = SDL_GetTicks() + 300; // The key that ends the message isn't for the game
+        return true;
+    }
+#endif
+
     void update_gfx(void*) {
         if (v8::g_dump_dl_only) {
             SDL_Delay(5);
             return;
         }
+#ifdef _WIN32
+        if (v8::net::active() && g_window) {
+            SDL_SysWMinfo wm{};
+            SDL_VERSION(&wm.version);
+            if (SDL_GetWindowWMInfo(g_window, &wm)) v8::notices::update(wm.info.win.window);
+        }
+#endif
         SDL_Event ev;
         while (SDL_PollEvent(&ev)) {
+#ifdef _WIN32
+            if (chat_event(ev)) continue;
+#endif
             switch (ev.type) {
                 case SDL_QUIT:
                     ultramodern::quit();

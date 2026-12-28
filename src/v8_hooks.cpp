@@ -373,6 +373,12 @@ static int64_t now_ms() {
     return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
 }
 
+static std::atomic<bool> g_catching_up{ false };
+
+bool v8_catching_up() {
+    return g_catching_up.load(std::memory_order_relaxed);
+}
+
 bool v8_match_running() {
     return (now_ms() - g_match_time.load(std::memory_order_relaxed)) < 250;
 }
@@ -407,6 +413,7 @@ namespace {
     }
 
     void wait_refresh(uint8_t* rdram) {
+        if (v8_catching_up()) return;
         static uint32_t last = 0;
         for (int i = 0; i < 40 && g_refreshes.load(std::memory_order_relaxed) == last; i++) yield_self_1ms(rdram);
         last = g_refreshes.load(std::memory_order_relaxed);
@@ -527,6 +534,12 @@ namespace {
                 v8::net::capture(buttons, x, 0.0f);
             }
             v8::net::push_local(step);
+            const bool behind = v8::net::pending(step) > 0;
+            if (behind != g_catching_up.exchange(behind)) {
+                ultramodern::set_fast_refresh(behind);
+                fprintf(stderr, "[Net] step %u: %s\n", step, behind ? "catching up" : "up to date");
+                fflush(stderr);
+            }
             while (!v8::net::read(step, g_step_pads)) yield_self_1ms(rdram);
         }
 

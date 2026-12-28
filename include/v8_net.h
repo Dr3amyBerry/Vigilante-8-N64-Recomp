@@ -28,7 +28,8 @@ namespace v8::net {
     };
 
     enum class State { Off, Searching, Joining, Waiting, Ready, Failed };
-    enum class Reason { None, NoAnswer, Full, Playing, OtherVersion, Closed };
+    // Return: already playing, but it keeps the place of this player.
+    enum class Reason { None, NoAnswer, Full, Playing, OtherVersion, Closed, Return };
     struct Room {
         std::string name, address;    // Name of the host
         int players = 0, limit = 0;
@@ -48,7 +49,7 @@ namespace v8::net {
     void stop();
 
     // Looks for the rooms of the local network until stop is called.
-    bool search(const std::string& address = {});
+    bool search(const std::string& name);
     std::vector<Room> rooms();
     State state();
     Reason reason();              // After State::Failed
@@ -70,9 +71,29 @@ namespace v8::net {
 
     // Sends the local buttons for a later step. Has to be called once for each step, in order.
     void push_local(uint32_t step);
-    // True if the buttons of all the players are known for this step. A player that left counts as pressing nothing.
+    // True if the buttons of all the players are known for this step. A player that left or lost the signal counts as pressing
+    // nothing. It goes on playing when it's back, after computing again everything that it missed.
     bool read(uint32_t step, Pad pads[kMaxPlayers]);
     // Compares the match with the other devices. Every device has to call it at the same steps.
     void check(uint32_t step, uint32_t fingerprint);
     uint32_t different_step(); // Last check that wasn't the same. 0: none.
+    // Steps from this one on that this device has to compute as fast as it can, because the match went on without it.
+    uint32_t pending(uint32_t step);
+
+    // The game can't go on for now, but the application is still here: it's in the background, for example.
+    void set_suspended(bool suspended);
+
+    // What happens in the match and what the players write, in the same order for everybody.
+    struct Message {
+        enum class Kind { Text, Left, Lost, Suspended, Back, Different } kind;
+        int player;
+        std::string text;
+    };
+    void say(const std::string& text);
+    std::vector<Message> messages(size_t from);
+    std::string player_name(int player);
+    // While the match can't go on: 0 it can, 1 this device lost the signal, 2 the host is away, 3 catching up
+    int trouble();
+    // In plain text for the platforms: a line with the trouble, or -1 without a match, and one for each message from that one on.
+    std::string describe_match(size_t from);
 }

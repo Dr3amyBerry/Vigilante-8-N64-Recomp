@@ -74,6 +74,7 @@ else()
     add_executable(Vigilante8Recomp
         src/main.cpp
         $<$<BOOL:${WIN32}>:src/v8_launcher_win.cpp>
+        $<$<BOOL:${WIN32}>:src/v8_notices_win.cpp>
         ${V8_COMMON_SOURCES}
     )
     set(V8_TARGET Vigilante8Recomp)

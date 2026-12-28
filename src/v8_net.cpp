@@ -36,17 +36,25 @@ void convert_to_n64_range(float x, float y, int8_t& stick_x, int8_t& stick_y);
 namespace v8::net {
 namespace {
     // Raise it when the packets or the game hooks change: two different versions wouldn't compute the same match.
-    constexpr uint32_t kVersion = 2;
+    constexpr uint32_t kVersion = 3;
     constexpr uint32_t kMagic = 0x5638'4E50; // "V8NP"
-    constexpr uint32_t kHistory = 512;       // Steps kept, a power of two
+    constexpr uint32_t kHistory = 512;       // Own steps that the host may not have yet, a power of two
     constexpr uint32_t kMaxSteps = 48;       // Steps of one player in a packet
-    constexpr int64_t kResendMs = 8, kHelloMs = 200, kTimeoutMs = 10000;
+    constexpr int64_t kResendMs = 8, kHelloMs = 200;
+    constexpr int64_t kLostMs = 2000, kRetryMs = 100;  // Without news, the match goes on without that player
+    constexpr int64_t kAloneMs = 60000;                // Without news from the host, this device goes on alone
     constexpr int64_t kSearchMs = 700, kRoomMs = 3000, kAnswerMs = 6000; // Before the match starts
-    constexpr size_t kNameBytes = 24;
+    constexpr size_t kNameBytes = 24, kTextBytes = 120;
     enum : uint8_t { HELLO = 1, WELCOME = 2, INPUT = 3, SEARCH = 4, ROOM = 5, REFUSED = 6, BYE = 7 };
 
     struct Peer {
-        bool present = false, lost = false;
+        bool present = false;
+        bool away = false;                // The match goes on without it until it catches up
+        bool gone = false;                // It said goodbye
+        bool suspended = false;
+        uint32_t messages = 0;            // How many it has
+        uint8_t said = 0;                 // Last of its messages that arrived
+        int64_t sent = 0;
         std::string name;
         sockaddr_in address{};
         int64_t heard = 0;
@@ -74,8 +82,17 @@ namespace {
         std::atomic<int> players{ 0 }, local{ 0 };
         uint32_t id = 0, seed = 0;
         Peer peers[kMaxPlayers];                 // The host has one for each player. The others only use the first one.
-        Pad pads[kMaxPlayers][kHistory];
-        uint32_t known[kMaxPlayers] = {};        // First step that is still unknown
+        // What everybody pressed since the start. The host decides it, also for the ones that aren't answering, and the others
+        // only use what comes from it, even for their own buttons. That way, nobody can compute something else.
+        std::vector<Pad> pads[kMaxPlayers];
+        Pad mine[kHistory];                      // What this device pressed, until it comes back from the host
+        uint32_t mine_end = 0;
+        std::vector<Message> messages;
+        std::vector<std::string> outbox;         // For the host
+        uint8_t said = 0;
+        bool behind = false;                     // The host plays without this device until it catches up
+        bool alone = false;                      // The host isn't coming back
+        std::atomic<bool> suspended{ false };
         uint32_t used = 0;                       // Last step that the game asked for
         uint32_t check_step[kMaxPlayers] = {}, check_value[kMaxPlayers] = {};
         uint32_t checked = 0;
@@ -116,11 +133,11 @@ namespace {
     };
 
     // Short, in one line, and without half of a character at the end.
-    std::string clean_name(const std::string& text) {
+    std::string clean_name(const std::string& text, size_t limit = kNameBytes) {
         std::string name;
         for (const char c : text) if (uint8_t(c) >= 0x20 && c != 0x7F) name += c;
-        if (name.size() > kNameBytes) {
-            size_t end = kNameBytes;
+        if (name.size() > limit) {
+            size_t end = limit;
             while (end > 0 && (uint8_t(name[end]) & 0xC0) == 0x80) end--;
             name.resize(end);
         }
@@ -141,7 +158,19 @@ namespace {
         return count;
     }
 
+    // Test switch: V8_NET_CUT="step:milliseconds" loses the signal for that long from that step of the match.
+    bool signal_cut() {
+        static const char* text = std::getenv("V8_NET_CUT");
+        if (text == nullptr) return false;
+        static unsigned step = 0, length = 0;
+        static const bool valid = std::sscanf(text, "%u:%u", &step, &length) == 2;
+        static int64_t since = 0;
+        if (valid && since == 0 && s.ready && s.used >= step) since = now_ms();
+        return since != 0 && now_ms() - since < int64_t(length);
+    }
+
     void send_to(const sockaddr_in& address, const Writer& w) {
+        if (signal_cut()) return;
         sendto(s.socket, reinterpret_cast<const char*>(w.data.data()), int(w.data.size()), 0,
                reinterpret_cast<const sockaddr*>(&address), sizeof(address));
     }
@@ -155,25 +184,65 @@ namespace {
         return w;
     }
 
-    void send_inputs(const Peer& peer, int peer_player) {
+    uint32_t known(int player) { return uint32_t(s.pads[player].size()); }
+
+    std::string name_of(int player) {
+        return player == s.local ? s.config.name : s.config.host ? s.peers[player].name : s.names[player];
+    }
+
+    void add_message(Message::Kind kind, int player, const std::string& text = {}) {
+        static const char* const names[] = { "says", "left", "lost the connection", "is away", "is back", "has a different match" };
+        fprintf(stderr, "[Net] player %d %s\n", player + 1, names[int(kind)]);
+        fflush(stderr);
+        s.messages.push_back({ kind, player, text });
+        s.dirty = true;
+    }
+
+    void write_pad(Writer& w, const Pad& pad) {
+        w.u16(pad.buttons);
+        w.u8(uint8_t(pad.x));
+        w.u8(uint8_t(pad.y));
+    }
+
+    void send_inputs(const Peer& peer) {
         Writer w = packet(INPUT);
-        for (uint32_t step : s.known) w.u32(step);
+        for (int player = 0; player < kMaxPlayers; player++) w.u32(known(player));
+        w.u8(uint8_t((s.suspended ? 1 : 0) | (peer.away ? 2 : 0)));
         w.u32(s.check_step[s.local]);
         w.u32(s.check_value[s.local]);
-        for (int player = 0; player < s.players; player++) {
-            // The host passes on what it knows about the others.
-            if (player == peer_player || (!s.config.host && player != s.local)) continue;
-            const uint32_t from = peer.acked[player];
-            const uint32_t count = std::min(s.known[player] - std::min(from, s.known[player]), kMaxSteps);
-            if (count == 0) continue;
-            w.u8(uint8_t(player));
+        // The host says the number of the first message that it sends, and the others how many they have.
+        w.u32(s.config.host ? peer.messages : uint32_t(s.messages.size()));
+        if (s.config.host) {
+            // The messages that it doesn't have, in order. The rest go in the next packets.
+            w.u8(peer.said);
+            const size_t count = std::min<size_t>(s.messages.size() - std::min<size_t>(peer.messages, s.messages.size()), 3);
             w.u8(uint8_t(count));
-            w.u32(from);
-            for (uint32_t i = 0; i < count; i++) {
-                const Pad& pad = s.pads[player][(from + i) % kHistory];
-                w.u16(pad.buttons);
-                w.u8(uint8_t(pad.x));
-                w.u8(uint8_t(pad.y));
+            for (size_t i = 0; i < count; i++) {
+                const Message& message = s.messages[peer.messages + i];
+                w.u8(uint8_t(message.kind));
+                w.u8(uint8_t(message.player));
+                w.text(message.text);
+            }
+            for (int player = 0; player < s.players; player++) {
+                const uint32_t from = peer.acked[player];
+                const uint32_t count = std::min(known(player) - std::min(from, known(player)), kMaxSteps);
+                if (count == 0) continue;
+                w.u8(uint8_t(player));
+                w.u8(uint8_t(count));
+                w.u32(from);
+                for (uint32_t i = 0; i < count; i++) write_pad(w, s.pads[player][from + i]);
+            }
+        } else {
+            w.u8(s.said);
+            w.u8(s.outbox.empty() ? 0 : 1);
+            if (!s.outbox.empty()) w.text(s.outbox.front());
+            const uint32_t from = known(s.local);
+            const uint32_t count = std::min(s.mine_end - std::min(from, s.mine_end), kMaxSteps);
+            if (count > 0) {
+                w.u8(uint8_t(s.local.load()));
+                w.u8(uint8_t(count));
+                w.u32(from);
+                for (uint32_t i = 0; i < count; i++) write_pad(w, s.mine[(from + i) % kHistory]);
             }
         }
         send_to(peer.address, w);
@@ -197,13 +266,21 @@ namespace {
         send_to(to, w);
     }
 
-    void answer_search(const sockaddr_in& to) {
+    // The place of a player that isn't answering is kept for the one that comes back with the same name.
+    int place_to_return(const std::string& name) {
+        for (int i = 1; s.ready && i < s.players; i++) if ((s.peers[i].away || s.peers[i].gone) && s.peers[i].name == name) return i;
+        return 0;
+    }
+
+    void answer_search(const sockaddr_in& to, Reader& r) {
         if (!s.config.host) return;
+        const uint32_t version = r.u32();
+        const std::string name = version == kVersion ? clean_name(r.text()) : std::string();
         Writer w = packet(ROOM);
         w.u32(kVersion);
         w.u8(uint8_t(present_players()));
         w.u8(uint8_t(s.config.players));
-        w.u8(s.ready ? 1 : 0);
+        w.u8(!s.ready ? 0 : place_to_return(name) != 0 ? 2 : 1);
         w.text(s.config.name);
         send_to(to, w);
     }
@@ -213,12 +290,12 @@ namespace {
         const uint32_t version = r.u32();
         found.room.players = r.u8();
         found.room.limit = r.u8();
-        const bool playing = r.u8() != 0;
+        const int playing = r.u8();
         found.room.name = clean_name(r.text());
         if (!r.good) return;
         found.room.address = address_text(from);
         if (found.room.name.empty()) found.room.name = found.room.address;
-        found.room.problem = version != kVersion ? Reason::OtherVersion : playing ? Reason::Playing
+        found.room.problem = version != kVersion ? Reason::OtherVersion : playing == 2 ? Reason::Return : playing ? Reason::Playing
             : found.room.players >= found.room.limit ? Reason::Full : Reason::None;
         found.id = id;
         found.heard = now_ms();
@@ -242,7 +319,8 @@ namespace {
         s.players = players;
         s.config.delay = delay;
         // Nobody presses anything during the first steps.
-        for (int player = 0; player < kMaxPlayers; player++) s.known[player] = uint32_t(delay);
+        for (std::vector<Pad>& pads : s.pads) pads.assign(size_t(delay), Pad{});
+        s.mine_end = uint32_t(delay);
         for (Peer& peer : s.peers) std::fill(std::begin(peer.acked), std::end(peer.acked), uint32_t(delay));
     }
 
@@ -266,6 +344,18 @@ namespace {
             s.peers[i].address = from;
             player = i;
             fprintf(stderr, "[Net] player %d arrived\n", i + 1);
+        }
+        if (const int place = player == 0 ? place_to_return(name) : 0; place != 0) {
+            // It starts from the beginning: it computes the whole match again until it reaches the others.
+            Peer& peer = s.peers[place];
+            peer.address = from;
+            peer.gone = peer.suspended = false;
+            peer.away = true;
+            peer.messages = 0;
+            peer.said = 0;
+            std::fill(std::begin(peer.acked), std::end(peer.acked), uint32_t(s.config.delay));
+            player = place;
+            fprintf(stderr, "[Net] player %d is coming back\n", place + 1);
         }
         if (player == 0) {
             refuse(from, s.ready ? Reason::Playing : Reason::Full);
@@ -308,10 +398,23 @@ namespace {
         if (step == 0 || step != s.check_step[player] || step <= s.checked) return;
         s.checked = step;
         const bool equal = s.check_value[s.local] == s.check_value[player];
-        if (!equal) s.different = step;
+        if (!equal) {
+            s.different = step;
+            static uint32_t told = 0;
+            if (s.config.host && told == 0) add_message(Message::Kind::Different, player);
+            told = step;
+        }
         if (!equal || step % 600 == 0) {
             fprintf(stderr, "[Net] step %u: %s\n", step, equal ? "same match" : "THE MATCHES ARE DIFFERENT");
             fflush(stderr);
+        }
+    }
+
+    // Gives the match what the ones that aren't answering would press: nothing.
+    void fill_away(uint32_t end) {
+        for (int player = 1; player < s.players; player++) {
+            if (!s.peers[player].away && !s.peers[player].gone) continue;
+            for (; known(player) < end; s.dirty = true) s.pads[player].push_back({});
         }
     }
 
@@ -319,36 +422,71 @@ namespace {
         const int index = s.config.host ? sender : 0;
         if (sender < 0 || sender >= s.players || (!s.config.host && sender != 0) || (s.config.host && sender == 0)) return;
         Peer& peer = s.peers[index];
-        if (!peer.present || !same(peer.address, from)) return;
+        if (!peer.present || peer.gone) return;
+        if (!same(peer.address, from)) {
+            // The network may give it another address when the signal is back. Only who was in the match knows its number.
+            if (!s.config.host || !peer.away) return;
+            peer.address = from;
+        }
         uint32_t acked[kMaxPlayers];
         for (uint32_t& step : acked) step = r.u32();
-        const uint32_t check_step = r.u32(), check_value = r.u32();
+        const uint8_t flags = r.u8();
+        const uint32_t check_step = r.u32(), check_value = r.u32(), messages = r.u32();
+        const uint8_t said = r.u8(), count = r.u8();
         if (!r.good) return;
         peer.heard = now_ms();
+        peer.suspended = (flags & 1) != 0;
+        if (!s.config.host) s.behind = (flags & 2) != 0;
         for (int player = 0; player < s.players; player++) {
             // Packets may arrive in any order: never go back.
-            if (acked[player] > peer.acked[player] && acked[player] <= s.known[player]) peer.acked[player] = acked[player];
+            if (acked[player] > peer.acked[player] && acked[player] <= known(player)) peer.acked[player] = acked[player];
         }
         if (check_step > s.check_step[sender]) {
             s.check_step[sender] = check_step;
             s.check_value[sender] = check_value;
             compare(sender);
         }
+        if (s.config.host) {
+            if (messages > peer.messages && messages <= s.messages.size()) peer.messages = messages;
+            if (count > 0) {
+                const std::string text = clean_name(r.text(), kTextBytes);
+                if (!r.good) return;
+                if (said == peer.said && !text.empty()) {
+                    peer.said++;
+                    add_message(Message::Kind::Text, sender, text);
+                }
+            }
+        } else {
+            // The host has one more of the messages of this device.
+            if (said == uint8_t(s.said + 1) && !s.outbox.empty()) {
+                s.outbox.erase(s.outbox.begin());
+                s.said++;
+            }
+            for (int i = 0; i < count; i++) {
+                const uint8_t kind = r.u8(), player = r.u8();
+                const std::string text = clean_name(r.text(), kTextBytes);
+                if (!r.good || kind > uint8_t(Message::Kind::Different) || player >= s.players) return;
+                if (size_t(messages) + size_t(i) == s.messages.size()) s.messages.push_back({ Message::Kind(kind), player, text });
+            }
+        }
         while (r.at < r.size) {
             const int player = r.u8();
-            const uint32_t count = r.u8(), first = r.u32();
-            if (!r.good || player >= s.players || player == s.local || count > kMaxSteps || (s.config.host && player != sender)) return;
-            for (uint32_t i = 0; i < count; i++) {
+            const uint32_t steps = r.u8(), first = r.u32();
+            if (!r.good || player >= s.players || steps > kMaxSteps || (s.config.host && player != sender)) return;
+            for (uint32_t i = 0; i < steps; i++) {
                 Pad pad;
                 pad.buttons = r.u16();
                 pad.x = int8_t(r.u8());
                 pad.y = int8_t(r.u8());
                 if (!r.good) return;
-                // In order and without holes. Never write over steps that the game may still need.
-                if (first + i != s.known[player] || s.known[player] >= s.used + kHistory / 2) continue;
-                s.pads[player][s.known[player] % kHistory] = pad;
-                s.known[player]++;
+                // In order and without holes. The host doesn't need more than a few steps ahead.
+                if (first + i != known(player) || (s.config.host && known(player) >= s.used + kHistory / 2)) continue;
+                s.pads[player].push_back(pad);
                 s.dirty = true;
+                if (s.config.host && peer.away && !peer.suspended) {
+                    peer.away = false;
+                    add_message(Message::Kind::Back, sender);
+                }
             }
         }
     }
@@ -357,11 +495,16 @@ namespace {
         if (id != s.id) return;
         for (int i = s.config.host ? 1 : 0; i < (s.config.host ? s.config.players : 1); i++) {
             Peer& peer = s.peers[i];
-            if (!peer.present || peer.lost || !same(peer.address, from)) continue;
-            fprintf(stderr, "[Net] player %d left\n", i + 1);
-            if (s.ready) peer.lost = true;
-            else if (s.config.host) peer = {};
-            else fail(Reason::Closed);
+            if (!peer.present || peer.gone || !same(peer.address, from)) continue;
+            if (!s.ready) {
+                fprintf(stderr, "[Net] player %d left\n", i + 1);
+                if (s.config.host) peer = {};
+                else fail(Reason::Closed);
+                continue;
+            }
+            peer.gone = true;
+            if (!s.config.host) s.alone = true;
+            add_message(Message::Kind::Left, i);
         }
     }
 
@@ -376,7 +519,7 @@ namespace {
         if (s.state == State::Searching) {
             if (type == ROOM) receive_room(id, from, r);
         }
-        else if (type == SEARCH) answer_search(from);
+        else if (type == SEARCH) answer_search(from, r);
         else if (type == BYE) receive_bye(id, from);
         else if (type == REFUSED && s.state == State::Joining && s.config.room && same(from, s.peers[0].address)) fail(Reason(r.u8()));
         else if (type == HELLO) receive_hello(from, r);
@@ -385,13 +528,34 @@ namespace {
     }
 
     void send_all() {
-        s.sent = now_ms();
+        const int64_t now = now_ms();
+        s.sent = now;
         s.dirty = false;
-        if (s.config.host) {
-            for (int i = 1; i < s.players; i++) if (s.peers[i].present && !s.peers[i].lost) send_inputs(s.peers[i], i);
-        } else if (!s.peers[0].lost) {
-            send_inputs(s.peers[0], 0);
+        for (int i = s.config.host ? 1 : 0; i < (s.config.host ? s.players.load() : 1); i++) {
+            Peer& peer = s.peers[i];
+            // Without an answer, it's enough to try from time to time.
+            const bool silent = now - peer.heard >= kLostMs;
+            if (!peer.present || peer.gone || (silent && now - peer.sent < kRetryMs)) continue;
+            peer.sent = now;
+            send_inputs(peer);
         }
+    }
+
+    void watch_peers(int64_t now) {
+        if (!s.config.host) {
+            if (s.alone || now - s.peers[0].heard < kAloneMs) return;
+            s.alone = true;
+            add_message(Message::Kind::Left, 0);
+            return;
+        }
+        for (int i = 1; i < s.players; i++) {
+            Peer& peer = s.peers[i];
+            const bool silent = now - peer.heard >= kLostMs;
+            if (peer.away || peer.gone || (!silent && !peer.suspended)) continue;
+            peer.away = true;
+            add_message(silent ? Message::Kind::Lost : Message::Kind::Suspended, i);
+        }
+        fill_away(s.used + uint32_t(s.config.delay) + 1);
     }
 
     // A receive with a time limit isn't safe on Windows: it may finish after giving up and write over the stack of the thread.
@@ -412,6 +576,7 @@ namespace {
             s.sent = now;
             Writer w = packet(SEARCH);
             w.u32(kVersion);
+            w.text(s.config.name);
             for (const sockaddr_in& target : s.targets) send_to(target, w);
         } else if (s.config.host) {
             for (int i = 1; s.config.room && i < s.config.players; i++) {
@@ -445,7 +610,7 @@ namespace {
             socklen_t length = sizeof(from);
 #endif
             const auto size = recvfrom(s.socket, reinterpret_cast<char*>(buffer), sizeof(buffer), 0, reinterpret_cast<sockaddr*>(&from), &length);
-            if (size > 0) receive(buffer, size_t(size), from);
+            if (size > 0 && !signal_cut()) receive(buffer, size_t(size), from);
 
             std::lock_guard<std::mutex> lock(s.mutex);
             const int64_t now = now_ms();
@@ -453,15 +618,9 @@ namespace {
                 before_match(now);
                 continue;
             }
-            // What arrives from one player goes out to the others at once. The rest is repeated in case it was lost.
-            if ((s.config.host && s.dirty && s.players > 2) || now - s.sent >= kResendMs) send_all();
-            for (int i = s.config.host ? 1 : 0; i < (s.config.host ? s.players.load() : 1); i++) {
-                Peer& peer = s.peers[i];
-                if (!peer.present || peer.lost || now - peer.heard < kTimeoutMs) continue;
-                peer.lost = true;
-                fprintf(stderr, "[Net] lost the connection with player %d\n", i + 1);
-                fflush(stderr);
-            }
+            watch_peers(now);
+            // What arrives goes back at once, because everybody waits for it. The rest is repeated in case it was lost.
+            if ((s.config.host && s.dirty) || now - s.sent >= kResendMs) send_all();
         }
     }
 
@@ -537,7 +696,13 @@ namespace {
         s.players = 0;
         s.local = 0;
         s.id = s.seed = s.used = s.checked = s.different = 0;
-        std::fill(std::begin(s.known), std::end(s.known), 0u);
+        for (std::vector<Pad>& pads : s.pads) pads.clear();
+        s.mine_end = 0;
+        s.messages.clear();
+        s.outbox.clear();
+        s.said = 0;
+        s.alone = s.behind = false;
+        s.suspended = false;
         std::fill(std::begin(s.check_step), std::end(s.check_step), 0u);
         std::fill(std::begin(s.check_value), std::end(s.check_value), 0u);
         s.dirty = false;
@@ -549,6 +714,7 @@ namespace {
 }
 
 bool parse(const std::string& text, Config& config) {
+    if (const char* name = std::getenv("V8_NAME")) config.name = name;
     if (text.rfind("host", 0) == 0) {
         config.host = true;
         int players = 2, delay = config.delay;
@@ -601,17 +767,17 @@ bool start(const Config& config) {
     return true;
 }
 
-bool search(const std::string& address) {
+bool search(const std::string& name) {
     if (s.running) return false;
     clear();
     s.config = {};
+    s.config.name = clean_name(name);
     if (!open_socket(0)) return false;
     std::vector<sockaddr_in> own;
     networks(own, s.targets);
     sockaddr_in extra{};
     extra.sin_addr.s_addr = htonl(INADDR_BROADCAST);
     s.targets.push_back(extra);
-    if (inet_pton(AF_INET, address.c_str(), &extra.sin_addr) == 1) s.targets.push_back(extra);
     for (sockaddr_in& target : s.targets) {
         target.sin_family = AF_INET;
         target.sin_port = htons(kDefaultPort);
@@ -639,7 +805,10 @@ bool begin_match() {
     begin(count, s.config.delay);
     s.state = State::Ready;
     s.ready = true;
-    for (int i = 1; i < count; i++) send_welcome(i);
+    for (int i = 1; i < count; i++) {
+        s.peers[i].heard = now_ms();
+        send_welcome(i);
+    }
     fprintf(stderr, "[Net] the match starts with %d players\n", count);
     return true;
 }
@@ -715,7 +884,7 @@ void stop() {
     if (s.thread.joinable()) s.thread.join();
     // The others don't have to wait to find out. Three times, as it may get lost.
     for (int i = 0; i < 3 && s.state != State::Searching; i++) {
-        for (const Peer& peer : s.peers) if (peer.present && !peer.lost) send_to(peer.address, packet(BYE));
+        for (const Peer& peer : s.peers) if (peer.present && !peer.gone) send_to(peer.address, packet(BYE));
     }
     close_socket(s.socket);
     std::lock_guard<std::mutex> lock(s.mutex);
@@ -750,14 +919,15 @@ void push_local(uint32_t step) {
     pad.y = int8_t(stick);
     std::lock_guard<std::mutex> lock(s.mutex);
     const uint32_t target = step + uint32_t(s.config.delay);
-    if (s.known[s.local] != target) return;
-    s.pads[s.local][target % kHistory] = pad;
-    s.known[s.local]++;
+    s.used = step;
     if (s.config.host) {
-        // The host presses nothing for the ones that left, and the others get that like any other buttons.
-        for (int player = 1; player < s.players; player++) {
-            for (; s.peers[player].lost && s.known[player] <= target; s.known[player]++) s.pads[player][s.known[player] % kHistory] = {};
-        }
+        if (known(0) != target) return;
+        s.pads[0].push_back(pad);
+        fill_away(target + 1);
+    } else {
+        s.mine[target % kHistory] = pad;
+        s.mine_end = target + 1;
+        for (; s.alone && known(s.local) <= target;) s.pads[s.local].push_back(known(s.local) == target ? pad : Pad{});
     }
     send_all();
 }
@@ -766,17 +936,53 @@ bool read(uint32_t step, Pad pads[kMaxPlayers]) {
     std::lock_guard<std::mutex> lock(s.mutex);
     s.used = step;
     for (int player = 0; player < s.players; player++) {
-        if (step < uint32_t(s.config.delay)) {
-            pads[player] = {};
-        } else if (step < s.known[player]) {
-            pads[player] = s.pads[player][step % kHistory];
-        } else if (!s.config.host && s.peers[0].lost && player != s.local) {
-            pads[player] = {};
-        } else {
-            return false;
-        }
+        if (s.alone) while (known(player) <= step) s.pads[player].push_back({});
+        if (step >= known(player)) return false;
+        pads[player] = s.pads[player][step];
     }
     return true;
+}
+
+uint32_t pending(uint32_t step) {
+    std::lock_guard<std::mutex> lock(s.mutex);
+    if (s.config.host || s.alone || !s.behind || !s.ready) return 0;
+    uint32_t end = UINT32_MAX;
+    for (int player = 0; player < s.players; player++) end = std::min(end, known(player));
+    return end > step ? end - step : 0;
+}
+
+void set_suspended(bool suspended) {
+    s.suspended = suspended;
+}
+
+void say(const std::string& text) {
+    const std::string line = clean_name(text, kTextBytes);
+    std::lock_guard<std::mutex> lock(s.mutex);
+    if (line.empty() || !s.ready) return;
+    if (s.config.host || s.alone) add_message(Message::Kind::Text, s.local, line);
+    else if (s.outbox.size() < 16) s.outbox.push_back(line);
+}
+
+std::vector<Message> messages(size_t from) {
+    std::lock_guard<std::mutex> lock(s.mutex);
+    return from < s.messages.size() ? std::vector<Message>(s.messages.begin() + ptrdiff_t(from), s.messages.end()) : std::vector<Message>();
+}
+
+std::string player_name(int player) {
+    std::lock_guard<std::mutex> lock(s.mutex);
+    return player >= 0 && player < s.players ? name_of(player) : std::string();
+}
+
+int trouble() {
+    std::lock_guard<std::mutex> lock(s.mutex);
+    if (!s.ready || s.config.host || s.alone) return 0;
+    return now_ms() - s.peers[0].heard >= kLostMs ? 1 : s.peers[0].suspended ? 2 : s.behind ? 3 : 0;
+}
+
+std::string describe_match(size_t from) {
+    std::string text = std::to_string(ready() ? trouble() : -1) + "\n";
+    for (const Message& message : messages(from)) text += std::to_string(int(message.kind)) + "\t" + (message.player == s.local ? "1" : "0") + "\t" + player_name(message.player) + "\t" + message.text + "\n";
+    return text;
 }
 
 void check(uint32_t step, uint32_t fingerprint) {

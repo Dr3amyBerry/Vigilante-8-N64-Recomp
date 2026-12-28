@@ -57,7 +57,7 @@ public final class NativeBridge {
     // ---------- Rooms of the local network ----------
 
     /** Looks for rooms until another of these functions is called. */
-    public static native boolean nativeRoomSearch();
+    public static native boolean nativeRoomSearch(String name);
     /** Joins the room of that address, or creates one if it's empty. */
     public static native boolean nativeRoomOpen(String address, String name);
     /** Text of v8::net::describe: a line for the state, and then one for each player or room. */
@@ -66,6 +66,10 @@ public final class NativeBridge {
     /** Only for the one that created the room. */
     public static native boolean nativeRoomBegin();
     public static native void nativeRoomLeave();
+
+    /** Text of v8::net::describe_match: the trouble of the connection (-1 without a match), and then the messages from that number on. */
+    public static native String nativeMatchState(int from);
+    public static native void nativeMatchSay(String text);
 
     /** Fires combo 1 or 2 of the selected weapon. */
     public static native void nativeRequestCombo(int combo);

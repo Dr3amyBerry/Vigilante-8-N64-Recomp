@@ -30,7 +30,7 @@ public final class LobbyActivity extends Activity {
     private static final int REFRESH_MS = 250;
     // Values of State and Reason in v8_net.h
     private static final int SEARCHING = 1, JOINING = 2, WAITING = 3, READY = 4, FAILED = 5;
-    private static final int NO_ANSWER = 1, FULL = 2, PLAYING = 3, OTHER_VERSION = 4, CLOSED = 5;
+    private static final int NO_ANSWER = 1, FULL = 2, PLAYING = 3, OTHER_VERSION = 4, CLOSED = 5, RETURN = 6;
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable update = this::update;
@@ -145,7 +145,7 @@ public final class LobbyActivity extends Activity {
         message.setPadding(0, style.dp(10), 0, 0);
         right.addView(message);
         create.requestFocus();
-        if (!NativeBridge.nativeRoomSearch()) {
+        if (!NativeBridge.nativeRoomSearch(name)) {
             notice = label("No se pudo usar la red.", "The network could not be used.");
         }
     }
@@ -235,6 +235,7 @@ public final class LobbyActivity extends Activity {
             case PLAYING: return label("Esa sala ya está jugando.", "That room is already playing.");
             case OTHER_VERSION: return label("Las versiones del juego son distintas.", "You have different versions of the game.");
             case CLOSED: return label("La sala se cerró o se perdió la conexión.", "The room was closed or the connection was lost.");
+            case RETURN: return label("Volver a la partida", "Go back to the match");
             default: return "";
         }
     }
@@ -274,7 +275,7 @@ public final class LobbyActivity extends Activity {
             int reason = Integer.parseInt(room[4]);
             Button button = style.button(list, false, v -> open(room[1]));
             button.setText(room[5] + "  ·  " + room[2] + "/" + room[3] + (reason == 0 ? "" : "\n" + problem(reason)));
-            button.setEnabled(reason == 0);
+            button.setEnabled(reason == 0 || reason == RETURN);
         }
     }
 

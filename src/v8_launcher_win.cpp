@@ -132,7 +132,7 @@ namespace {
     void show_search() {
         net::stop();
         go(Screen::Search, CREATE);
-        if (!net::search()) g.notice = label(L"No se pudo usar la red.", L"The network could not be used.");
+        if (!net::search(g.settings->name)) g.notice = label(L"No se pudo usar la red.", L"The network could not be used.");
     }
 
     void open_room(const std::string& address) {
@@ -186,6 +186,7 @@ namespace {
         const std::string text = narrow(g.typed);
         if (edit == Edit::Name) {
             if (text.find_first_not_of(' ') != std::string::npos) g.settings->name = text;
+            show_search(); // The rooms keep the place of a player by name
         } else if (!text.empty()) {
             g.settings->address = text;
             open_room(text);
@@ -199,6 +200,7 @@ namespace {
             case net::Reason::Playing: return label(L"Esa sala ya está jugando.", L"That room is already playing.");
             case net::Reason::OtherVersion: return label(L"Las versiones del juego son distintas.", L"The versions of the game are different.");
             case net::Reason::Closed: return label(L"La sala se cerró o se perdió la conexión.", L"The room was closed or the connection was lost.");
+            case net::Reason::Return: return label(L"Volver a la partida", L"Go back to the match");
             default: return {};
         }
     }
@@ -335,8 +337,8 @@ namespace {
         for (size_t i = 0; i < std::min<size_t>(rooms.size(), 7); i++) {
             const net::Room& room = rooms[i];
             Item& item = right.button(ROOMS + int(i), wide(room.name) + L"  ·  " + std::to_wstring(room.players) + L"/" + std::to_wstring(room.limit), [address = room.address] { open_room(address); });
-            item.enabled = room.problem == net::Reason::None;
-            if (!item.enabled) {
+            item.enabled = room.problem == net::Reason::None || room.problem == net::Reason::Return;
+            if (room.problem != net::Reason::None) {
                 item.text += L"  ·  " + problem(room.problem);
                 item.size = 13.0f;
             }

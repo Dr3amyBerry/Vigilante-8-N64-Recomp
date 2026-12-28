@@ -107,7 +107,7 @@ Orden acordado: partida de dos, launcher para conectarse (Android y Windows), ha
 
 ### Cómo funciona
 
-- Cada aparato ejecuta el juego entero, menús incluidos, y **solo viajan los botones** ([v8_net.cpp](../src/v8_net.cpp), UDP, puerto 27864). El servidor reparte la semilla y reenvía los botones de los demás.
+- Cada aparato ejecuta el juego entero, menús incluidos, y **solo viajan los botones** ([v8_net.cpp](../src/v8_net.cpp), UDP, puerto 27864). El servidor reparte la semilla y **decide los botones de todos en cada paso**. Los demás solo usan lo que vuelve del servidor, incluso sus propios botones.
 - El juego avanza un paso cada vez que lee los mandos, y espera hasta tener los botones de todos para ese paso. Cada botón se usa 2 pasos después de pulsarlo (33 ms), que es el margen para que llegue.
 - El reloj del juego (`0x80181740`) deja de contar refrescos de pantalla y avanza con los pasos.
 - Vista única: se fuerza una sola vista (`0x80181530`) y se elige el coche del jugador local (`0x8012C714`).
@@ -124,6 +124,22 @@ Orden acordado: partida de dos, launcher para conectarse (Android y Windows), ha
 - En Windows, [v8_launcher_win.cpp](../src/v8_launcher_win.cpp) se abre al arrancar sin argumentos. Con argumentos va directo al juego, como antes. Guarda los ajustes en `v8_userdata/launcher.txt` y el registro en `v8_userdata/log.txt`. `V8_LAUNCHER_SHOT=archivo.png` lo deja oculto y lo dibuja en ese archivo al recibir `WM_APP`, para probarlo.
 - Probado: TECNO de servidor con el PC dentro, PC de servidor con el TECNO dentro, y en el PC una sala de cuatro con una caída y un quinto que no cabe. **Sin probar:** zona Wi-Fi de un teléfono y mando en el launcher de Windows.
 
+### Cuando alguien pierde la señal
+
+- El servidor espera 2 segundos. En ese rato se paran todos. Después sigue con los mandos de ese jugador en reposo.
+- El servidor guarda los botones de toda la partida. El que vuelve recibe los que le faltan y calcula esos pasos lo más rápido que puede, sin dibujar ni sonar, con el aviso «Poniéndote al día…». Al terminar, recupera su coche.
+- Salir de la aplicación en Android se trata igual, sin esperar los 2 segundos.
+- Si el juego se cerró, la sala aparece como «Volver a la partida» para quien entre con el mismo nombre. Lo recalcula todo desde el principio, así que tarda más cuanto más larga sea la partida.
+- Si el servidor se va, o no da señales en 60 segundos, los demás siguen cada uno por su cuenta.
+- Medido: en el PC, un corte de 5 segundos se recupera en unos 2, y volver tras cerrarse recalculó 1.484 pasos. En el TECNO, tras 6 segundos fuera, recuperó 1.080 pasos en 3 segundos. Siempre con la misma partida después.
+
+### Avisos y chat
+
+- El servidor guarda una lista ordenada de mensajes (texto, caídas, regresos, salidas) y la envía con los botones, así que todos ven lo mismo.
+- Se dibujan fuera del juego, porque este no dibuja mientras espera a la red: [MatchView.java](../android/app/src/main/java/com/v8recomp/launcher/MatchView.java) en Android y [v8_notices_win.cpp](../src/v8_notices_win.cpp) en Windows, una ventana transparente encima de la del juego.
+- En Android se escribe con el botón CHAT. En Windows, T abre, Enter envía y Esc cancela.
+- **Sin probar:** el chat de Windows con un teclado de verdad y a pantalla completa.
+
 ### Fallos que ya se encontraron
 
 - **Partidas que se separaban** (2 de 8). Entre escribir los botones de un paso y leerlos, el juego cedía el turno, y a veces entraba una lectura del mando local. Ahora no se cede en ese punto: 9 partidas seguidas idénticas, comparadas paso a paso.
@@ -137,7 +153,7 @@ Cuando dos partidas se separan, el registro guarda en líneas `[D]` los coches d
 
 ### Para probarlo
 
-`V8_NET=host:2` en el servidor y `V8_NET=join:IP` en el otro (`debug.v8.net` en Android). `V8_DRIVE=1` conduce solo, y `V8_TRACE=1` escribe el estado de cada paso para comparar dos registros.
+`V8_NET=host:2` en el servidor y `V8_NET=join:IP` en el otro (`debug.v8.net` en Android). `V8_DRIVE=1` conduce solo, y `V8_TRACE=1` escribe el estado de cada paso para comparar dos registros. `V8_NAME` pone el nombre, `V8_NET_CUT=paso:ms` simula una pérdida de señal y `V8_NOTICES_SHOT=prefijo` guarda en imágenes los avisos de Windows.
 
 ### Lo comprobado antes de empezar
 

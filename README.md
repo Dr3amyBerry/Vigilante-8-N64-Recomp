@@ -30,6 +30,8 @@ Al abrir `Vigilante8Recomp.exe` sin argumentos aparece el launcher, con la ROM, 
 
 Hasta cuatro jugadores, cada uno en su teléfono o PC y con su propia pantalla. Todos tienen que estar en la misma red. En **Multijugador**, uno crea la sala y los demás la ven en su lista; si no aparece, se puede escribir la dirección que muestra. Empieza el dueño de la sala. Todavía está en pruebas.
 
+Si alguien pierde la señal o se le cierra el juego, la partida sigue y puede volver a su coche. Hay chat: botón CHAT en Android y tecla T en Windows.
+
 ## Integración
 
 | Ruta | Función |
@@ -38,6 +40,8 @@ Hasta cuatro jugadores, cada uno en su teléfono o PC y con su propia pantalla. 
 | `src/android_main.cpp` | Puente JNI, ventana nativa y audio AAudio |
 | `src/main.cpp` | Ventana, audio y entrada en Windows mediante SDL2 |
 | `src/v8_launcher_win.cpp` | Launcher de Windows |
+| `src/v8_net.cpp` | Sala, partida en red, reconexión y chat |
+| `src/v8_notices_win.cpp` | Avisos y chat sobre el juego en Windows |
 | `src/v8_net.cpp` | Salas y partidas en red local |
 | `src/rt64_render_context.cpp` | Configuración gráfica y presentación de cuadros |
 | `patches/` | Cambios propios sobre N64Recomp, N64ModernRuntime, RT64, plume y zstd |

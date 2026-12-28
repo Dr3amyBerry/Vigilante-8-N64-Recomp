@@ -203,7 +203,7 @@ namespace {
 
     void audio_queue_samples(int16_t* samples, size_t sample_count) {
         std::lock_guard<std::mutex> lock(g_audio_mutex);
-        if (!g_audio_stream || !samples || sample_count < 2) return;
+        if (!g_audio_stream || !samples || sample_count < 2 || v8_catching_up()) return;
         size_t num_frames = sample_count / 2;
 
         const size_t max_frames = (g_audio_freq * 220) / 1000;
@@ -524,46 +524,31 @@ namespace {
     }
 }
 
-extern "C" {
-
-JNIEXPORT void JNICALL
-Java_com_v8recomp_launcher_NativeBridge_nativeSetInput(
-    JNIEnv*, jclass, jint buttons, jfloat stickX, jfloat stickY) {
-    g_input_buttons.store(static_cast<uint32_t>(buttons));
-    g_input_pressed.fetch_or(static_cast<uint32_t>(buttons));
-    g_input_x.store(stickX, std::memory_order_relaxed);
-    g_input_y.store(stickY, std::memory_order_relaxed);
+namespace {
+std::string text_of(JNIEnv* env, jstring value) {
+    // UTF-16 to UTF-8. The version of JNI for this writes the emojis in its own way.
+    std::string text;
+    const jsize length = value ? env->GetStringLength(value) : 0;
+    const jchar* chars = length > 0 ? env->GetStringChars(value, nullptr) : nullptr;
+    for (jsize i = 0; chars != nullptr && i < length; i++) {
+        uint32_t code = chars[i];
+        if (code >= 0xD800 && code < 0xDC00 && i + 1 < length && chars[i + 1] >= 0xDC00 && chars[i + 1] < 0xE000) {
+            code = 0x10000 + ((code - 0xD800) << 10) + (chars[++i] - 0xDC00);
+        }
+        if (code < 0x80) {
+            text += char(code);
+        } else {
+            const int extra = code < 0x800 ? 1 : code < 0x10000 ? 2 : 3;
+            text += char((0xFF00 >> (extra + 1) & 0xFF) | (code >> (6 * extra)));
+            for (int k = extra - 1; k >= 0; k--) text += char(0x80 | (code >> (6 * k) & 0x3F));
+        }
+    }
+    if (chars) env->ReleaseStringChars(value, chars);
+    return text;
 }
 
-JNIEXPORT jboolean JNICALL
-Java_com_v8recomp_launcher_NativeBridge_nativeRoomSearch(JNIEnv*, jclass) {
-    v8::net::stop();
-    return v8::net::search() ? JNI_TRUE : JNI_FALSE;
-}
-
-// Without an address, this device is the host.
-JNIEXPORT jboolean JNICALL
-Java_com_v8recomp_launcher_NativeBridge_nativeRoomOpen(JNIEnv* env, jclass, jstring jAddress, jstring jName) {
-    v8::net::stop();
-    const auto text = [&](jstring value) {
-        const char* chars = value ? env->GetStringUTFChars(value, nullptr) : nullptr;
-        std::string copy(chars ? chars : "");
-        if (chars) env->ReleaseStringUTFChars(value, chars);
-        return copy;
-    };
-    v8::net::Config config;
-    config.room = true;
-    config.address = text(jAddress);
-    config.host = config.address.empty();
-    config.name = text(jName);
-    config.players = v8::net::kMaxPlayers;
-    return v8::net::start(config) ? JNI_TRUE : JNI_FALSE;
-}
-
-JNIEXPORT jstring JNICALL
-Java_com_v8recomp_launcher_NativeBridge_nativeRoomState(JNIEnv* env, jclass) {
-    // Not as a String of Java directly: the names come from other devices and may have broken characters.
-    std::string text = v8::net::describe();
+// The names and messages come from other devices and may have broken characters, which would close the application.
+jstring java_text(JNIEnv* env, const std::string& text) {
     std::u16string wide;
     for (size_t i = 0; i < text.size();) {
         const uint8_t c = uint8_t(text[i]);
@@ -584,6 +569,53 @@ Java_com_v8recomp_launcher_NativeBridge_nativeRoomState(JNIEnv* env, jclass) {
         }
     }
     return env->NewString(reinterpret_cast<const jchar*>(wide.data()), jsize(wide.size()));
+}
+}
+
+extern "C" {
+
+JNIEXPORT void JNICALL
+Java_com_v8recomp_launcher_NativeBridge_nativeSetInput(
+    JNIEnv*, jclass, jint buttons, jfloat stickX, jfloat stickY) {
+    g_input_buttons.store(static_cast<uint32_t>(buttons));
+    g_input_pressed.fetch_or(static_cast<uint32_t>(buttons));
+    g_input_x.store(stickX, std::memory_order_relaxed);
+    g_input_y.store(stickY, std::memory_order_relaxed);
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_v8recomp_launcher_NativeBridge_nativeRoomSearch(JNIEnv* env, jclass, jstring jName) {
+    v8::net::stop();
+    return v8::net::search(text_of(env, jName)) ? JNI_TRUE : JNI_FALSE;
+}
+
+// Without an address, this device is the host.
+JNIEXPORT jboolean JNICALL
+Java_com_v8recomp_launcher_NativeBridge_nativeRoomOpen(JNIEnv* env, jclass, jstring jAddress, jstring jName) {
+    v8::net::stop();
+    v8::net::Config config;
+    config.room = true;
+    config.address = text_of(env, jAddress);
+    config.host = config.address.empty();
+    config.name = text_of(env, jName);
+    config.players = v8::net::kMaxPlayers;
+    return v8::net::start(config) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jstring JNICALL
+Java_com_v8recomp_launcher_NativeBridge_nativeRoomState(JNIEnv* env, jclass) {
+    return java_text(env, v8::net::describe());
+}
+
+// Trouble of the connection, and then the messages from that one on.
+JNIEXPORT jstring JNICALL
+Java_com_v8recomp_launcher_NativeBridge_nativeMatchState(JNIEnv* env, jclass, jint from) {
+    return java_text(env, v8::net::describe_match(size_t(std::max(from, 0))));
+}
+
+JNIEXPORT void JNICALL
+Java_com_v8recomp_launcher_NativeBridge_nativeMatchSay(JNIEnv* env, jclass, jstring jText) {
+    v8::net::say(text_of(env, jText));
 }
 
 JNIEXPORT jstring JNICALL
@@ -663,6 +695,7 @@ JNIEXPORT void JNICALL
 Java_com_v8recomp_launcher_NativeBridge_nativeSurfaceDestroyed(JNIEnv*, jclass) {
     if (!g_running.load()) return;
     LOGI("Surface destroyed, pausing the game");
+    v8::net::set_suspended(true);
     audio_set_paused(true);
     RT64::androidWindow.surfaceDestroyed();
 }
@@ -676,6 +709,7 @@ Java_com_v8recomp_launcher_NativeBridge_nativeSurfaceCreated(JNIEnv* env, jclass
         return;
     }
     LOGI("Surface created, resuming the game");
+    v8::net::set_suspended(false);
     RT64::androidWindow.surfaceCreated(win);
     audio_set_paused(false);
 }
