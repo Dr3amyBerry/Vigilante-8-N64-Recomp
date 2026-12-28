@@ -127,7 +127,8 @@ Lo que conviene comprobar pronto, por orden:
 18. **Comparar el estado paso a paso.** Un interruptor que escriba los coches en cada paso señala el paso exacto en que dos partidas se separan, y casi siempre la causa.
 19. **La sala y los launchers no dependen del juego.** `v8_net` y las pantallas sirven tal cual: solo hay que cambiar la huella de la ROM, el título y `kVersion`.
 20. **Una sola máquina decide los botones de cada paso.** Si cada aparato usa los suyos sin esperar confirmación, una pérdida de señal separa las partidas. Con el servidor decidiendo y guardándolo todo, volver a la partida es solo recalcular lo que falta.
-21. **Hace falta un modo rápido sin dibujar ni sonar.** `v8_catching_up` y `set_fast_refresh` sirven para reconectar, y también para llegar pronto a un punto de la partida en las pruebas.
+21. **Para colocar algo sobre un coche, copiar cómo el juego coloca la mira.** Da la matriz, la posición buena y los límites de la pantalla.
+22. **Hace falta un modo rápido sin dibujar ni sonar.** `v8_catching_up` y `set_fast_refresh` sirven para reconectar, y también para llegar pronto a un punto de la partida en las pruebas.
 
 **Menús con coches.** Lo aprendido en la selección de piloto:
 

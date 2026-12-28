@@ -140,6 +140,14 @@ Orden acordado: partida de dos, launcher para conectarse (Android y Windows), ha
 - En Android se escribe con el botón CHAT. En Windows, T abre, Enter envía y Esc cancela.
 - **Sin probar:** el chat de Windows con un teclado de verdad y a pantalla completa.
 
+### Nombres encima de los coches
+
+- Se dibujan con el texto del propio juego, al final de cada vista (`draw_names` en [v8_hooks.cpp](../src/v8_hooks.cpp)), con un color por jugador. En pantalla ancha usan el mismo sistema que las piezas del HUD.
+- La posición sale de `func_8012ECD4` con la matriz de la vista (`0x80198210`) y el coche en `+0x24`, donde se dibuja. `+0x48` es la de apuntar y queda desplazada. La pantalla 4:3 cubre x/z = 160/256 e y/z = 120/256.
+- La letra del juego no tiene acentos: «Íñigo» sale «Inigo». Sin letras que se puedan dibujar, sale «P2».
+- No se ocultan detrás de montañas ni edificios.
+- Probado en 16:9 y 4:3 en el PC y en el TECNO, a 60 FPS y con la misma partida.
+
 ### Fallos que ya se encontraron
 
 - **Partidas que se separaban** (2 de 8). Entre escribir los botones de un paso y leerlos, el juego cedía el turno, y a veces entraba una lectura del mando local. Ahora no se cede en ese punto: 9 partidas seguidas idénticas, comparadas paso a paso.

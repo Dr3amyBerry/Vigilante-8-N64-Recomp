@@ -24,11 +24,11 @@ El detalle técnico de cada punto está en [docs/ESTADO.md](docs/ESTADO.md).
 
 ## Para después (sin prioridad)
 
-- **Multijugador en red local**, hasta cuatro jugadores, cada uno con su pantalla. Un teléfono o un PC es el servidor. Con todos los modos y también la campaña, que en el original llega a dos jugadores. **Hecho:** partida de dos entre el TECNO y el PC, cada uno con su vista, en Versus y en la campaña de dos; sala para crear o unirse en los launchers de Android y Windows; cuatro jugadores entre cuatro copias en el PC; reconexión, avisos y chat. **Falta:** tres o cuatro aparatos de verdad, pistas y coches propios compartidos antes de empezar, cooperativo, y probar la zona Wi-Fi de un teléfono, pausa, varias misiones seguidas y combos. Ver [ESTADO](docs/ESTADO.md#multijugador-en-red-local).
+- **Multijugador en red local**, hasta cuatro jugadores, cada uno con su pantalla. Un teléfono o un PC es el servidor. Con todos los modos y también la campaña, que en el original llega a dos jugadores. **Hecho:** partida de dos entre el TECNO y el PC, cada uno con su vista, en Versus y en la campaña de dos; sala para crear o unirse en los launchers de Android y Windows; cuatro jugadores entre cuatro copias en el PC; reconexión, avisos, chat y nombres. **Falta:** tres o cuatro aparatos de verdad, pistas y coches propios compartidos antes de empezar, cooperativo, y probar la zona Wi-Fi de un teléfono, pausa, varias misiones seguidas y combos. Ver [ESTADO](docs/ESTADO.md#multijugador-en-red-local).
 - **Lo que pidió el usuario para el multijugador** (28 de diciembre de 2026):
   - ~~Reconexión automática~~: hecha. Los demás esperan 2 segundos y siguen; el que vuelve recupera su coche, también si se le cerró el juego.
   - ~~Avisos y chat dentro del juego~~: hechos. Falta probar el chat de Windows con teclado y a pantalla completa.
-  - Nombre de cada jugador encima de su coche.
+  - ~~Nombre de cada jugador encima de su coche~~: hecho.
   - ~~Sala para crear o unirse~~: hecha, en el launcher.
 - ~~**Apartado de configuración en el launcher**~~: hecho. Tres partes plegadas: Gráficos, Controles y General.
 - **Piloto automático de pruebas**: que cumpla los objetivos de la misión, y que con mucho daño escape, recoja un arma y vuelva, o vaya a curarse.

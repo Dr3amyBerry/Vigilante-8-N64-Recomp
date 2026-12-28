@@ -16,7 +16,7 @@ void v8_hook_wait_screen(uint8_t* rdram);
 void v8_hook_path(recomp_context* ctx);
 void v8_hook_views(uint8_t* rdram);
 void v8_hook_view_cameras(uint8_t* rdram, recomp_context* ctx);
-void v8_hook_view_end(uint8_t* rdram);
+void v8_hook_view_end(uint8_t* rdram, recomp_context* ctx);
 void v8_hook_view(uint8_t* rdram, recomp_context* ctx);
 gpr v8_hook_cull_width(uint8_t* rdram, gpr width);
 gpr v8_hook_flare_x(uint8_t* rdram, gpr x);

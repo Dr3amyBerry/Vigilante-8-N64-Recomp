@@ -30,7 +30,7 @@ Al abrir `Vigilante8Recomp.exe` sin argumentos aparece el launcher, con la ROM, 
 
 Hasta cuatro jugadores, cada uno en su teléfono o PC y con su propia pantalla. Todos tienen que estar en la misma red. En **Multijugador**, uno crea la sala y los demás la ven en su lista; si no aparece, se puede escribir la dirección que muestra. Empieza el dueño de la sala. Todavía está en pruebas.
 
-Si alguien pierde la señal o se le cierra el juego, la partida sigue y puede volver a su coche. Hay chat: botón CHAT en Android y tecla T en Windows.
+Si alguien pierde la señal o se le cierra el juego, la partida sigue y puede volver a su coche. Hay chat (botón CHAT en Android, tecla T en Windows) y cada coche lleva encima el nombre de su jugador.
 
 ## Integración
 

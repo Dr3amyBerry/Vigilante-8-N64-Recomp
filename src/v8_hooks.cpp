@@ -12,6 +12,9 @@
 extern "C" void yield_self_1ms(uint8_t* rdram);
 extern "C" void func_801280C0(uint8_t* rdram, recomp_context* ctx);
 extern "C" void func_80138364(uint8_t* rdram, recomp_context* ctx);
+extern "C" void func_8012ECD4(uint8_t* rdram, recomp_context* ctx);
+extern "C" void func_80133FCC(uint8_t* rdram, recomp_context* ctx);
+extern "C" void func_80134E14(uint8_t* rdram, recomp_context* ctx);
 
 #include <algorithm>
 #include <atomic>
@@ -632,6 +635,8 @@ extern "C" void v8_hook_path(recomp_context* ctx) {
     ctx->r7 |= 2;
 }
 
+namespace { void draw_names(uint8_t* rdram, recomp_context* ctx); }
+
 // Each device shows one player across the whole screen, instead of splitting it.
 extern "C" void v8_hook_views(uint8_t* rdram) {
     if (v8::net::active()) MEM_W(0, (gpr)(int32_t)0x80181530) = 0;
@@ -662,8 +667,9 @@ extern "C" void v8_hook_view_cameras(uint8_t* rdram, recomp_context* ctx) {
     }
 }
 
-extern "C" void v8_hook_view_end(uint8_t* rdram) {
+extern "C" void v8_hook_view_end(uint8_t* rdram, recomp_context* ctx) {
     if (!v8::net::active() || v8::net::players() == 0) return;
+    draw_names(rdram, ctx);
     MEM_W(0, kSeed) = g_seed_before_view;
     MEM_B(4, kSeed) = static_cast<int8_t>(g_seed_next_before_view);
     // Mark of a car that isn't drawn, as when the camera is inside. With several views the game clears it in all of them.
@@ -887,6 +893,112 @@ namespace {
     }
 }
 
+namespace {
+    // Place of a piece moved dx, dy pixels of a 640x480 screen from where the game draws it.
+    // RT64 crops what falls outside of the 4:3 area, but not if it's placed with an origin: a point across the whole
+    // screen that the rectangle keeps its distance to. It has to be subtracted from the position.
+    HudAlign hud_place(float dx, float dy, float scale, int width) {
+        const float unit = width / 640.0f, moved = 0.5f + dx / (640.0f * (scale - 1.0f));
+        const int origin = std::clamp(int(std::lround(moved * kHudOriginRight)), 0, kHudOriginRight);
+        const float rest = dx - (float(origin) / kHudOriginRight - 0.5f) * 640.0f * (scale - 1.0f);
+        return { origin, int(std::lround(rest * unit)) * 4 - (origin * width * 4) / kHudOriginRight, int(std::lround(dy * unit)) * 4 };
+    }
+
+    void hud_begin(uint8_t* rdram, recomp_context* ctx) {
+        hud_command(rdram, ctx, 0xE0525464, 0x10000064);
+        hud_command(rdram, ctx, 0x64000034, 1);
+    }
+
+    void hud_end(uint8_t* rdram, recomp_context* ctx) {
+        hud_align(rdram, ctx, { kHudOriginNone, 0, 0 });
+        hud_command(rdram, ctx, 0x64000034, 0);
+        hud_command(rdram, ctx, 0xE0525464, 0x20000000);
+    }
+
+    // The font of the game only has the characters of English: accents are removed, and the rest is skipped.
+    std::string plain_name(int player) {
+        static constexpr char kLatin[] = "AAAAAAACEEEEIIIIDNOOOOO OUUUUY  aaaaaaaceeeeiiiidnooooo ouuuuy y"; // U+00C0 to U+00FF
+        const std::string name = v8::net::player_name(player);
+        std::string text;
+        for (size_t i = 0; i < name.size() && text.size() < 16; i++) {
+            const uint8_t c = name[i];
+            if (c >= 0x20 && c < 0x7F) text += char(c);
+            else if (c == 0xC3 && i + 1 < name.size()) text += kLatin[uint8_t(name[++i]) & 0x3F];
+        }
+        if (text.find_first_not_of(' ') == std::string::npos) text = "P" + std::to_string(player + 1);
+        return text;
+    }
+
+    // Name of the other players above their cars, with the text of the game.
+    void draw_names(uint8_t* rdram, recomp_context* ctx) {
+        constexpr gpr kList = (gpr)(int32_t)0x80190AC4, kFont = (gpr)(int32_t)0x80191188, kView = (gpr)(int32_t)0x80198210;
+        static constexpr uint8_t kColors[4][3] = { { 0x80, 0x68, 0x10 }, { 0x20, 0x78, 0x80 }, { 0x38, 0x80, 0x28 }, { 0x80, 0x40, 0x70 } };
+        const gpr font = MEM_W(0, kFont);
+        if (static_cast<uint32_t>(font) - 0x80000000u >= 0x7FFF00u) return;
+        const float scale = v8::g_view_scale.load(std::memory_order_relaxed);
+        const bool wide = scale > 1.01f;
+        const int width = MEM_W(0, (gpr)(int32_t)0x801981C4), height = MEM_W(0, (gpr)(int32_t)0x80198230);
+        const uint32_t color = MEM_W(4, font);
+        const int size = MEM_BU(0xB, font), small = std::max(size * 3 / 4, 1);
+        if (width <= 0 || height <= 0 || size == 0) return;
+
+        recomp_context call = *ctx;
+        call.r29 = ADD32(ctx->r29, -0x80);
+        const gpr point = ADD32(call.r29, 0x20), rect = ADD32(call.r29, 0x30), string = ADD32(call.r29, 0x40);
+        bool begun = false;
+        for (int player = 0; player < v8::net::players(); player++) {
+            const gpr car = MEM_W(player * 4, kCars);
+            if (player == v8::net::local_player() || static_cast<uint32_t>(car) - 0x80000000u >= 0x7FFF00u || (MEM_W(0, car) & 0x4000) == 0) continue;
+            call.r4 = kView;
+            call.r5 = ADD32(car, 0x24); // Where it's drawn, as in the mark of the target
+            call.r6 = point;
+            func_8012ECD4(rdram, &call);
+            const float x = float(int32_t(MEM_W(0, point))), y = float(int32_t(MEM_W(4, point))) - float(int32_t(MEM_W(0x54, car))), z = float(int32_t(MEM_W(8, point)));
+            if (z <= 0.0f) continue;
+            // Distance to the center of the screen, in half widths of the original 4:3 picture
+            const float across = x / z * (256.0f / 160.0f), down = y / z * (256.0f / 120.0f);
+            if (std::abs(across) > scale || down > 1.0f || down < -1.2f) continue;
+
+            const std::string name = plain_name(player);
+            for (size_t i = 0; i <= name.size(); i++) MEM_B(i, string) = int8_t(name.c_str()[i]);
+            call.r4 = font;
+            call.r5 = string;
+            func_80133FCC(rdram, &call);
+            const float half = float(int32_t(call.r2)) * small / 16.0f / width; // Of the 4:3 width
+            const float limit = std::max(scale - half * 2.0f - 0.02f, 0.0f), center = std::clamp(across, -limit, limit);
+
+            MEM_B(4, font) = kColors[player & 3][0];
+            MEM_B(5, font) = kColors[player & 3][1];
+            MEM_B(6, font) = kColors[player & 3][2];
+            MEM_B(0xB, font) = int8_t(small);
+            const int unit_width = width * 16 / small, tall = height * 16 / small;
+            MEM_H(0, rect) = int16_t(wide ? 0 : std::lround(center * unit_width * 0.5f));
+            MEM_H(2, rect) = 0;
+            MEM_H(4, rect) = int16_t(unit_width);
+            MEM_H(6, rect) = int16_t(std::lround((std::max(down, -0.86f) * 0.5f + 0.5f) * tall));
+            call.r19 = MEM_W(0, kList);
+            if (wide) {
+                if (!begun) hud_begin(rdram, &call);
+                hud_align(rdram, &call, hud_place(center * 320.0f, 0.0f, scale, width));
+                MEM_W(0, kList) = call.r19;
+                begun = true;
+            }
+            call.r4 = font;
+            call.r5 = string;
+            call.r6 = rect;
+            call.r7 = 0x2 | 0x4 | 0x40 | 0x1100; // Centered, above the point, with shadow
+            func_80134E14(rdram, &call);
+            MEM_W(4, font) = color;
+            MEM_B(0xB, font) = int8_t(size);
+        }
+        if (begun) {
+            call.r19 = MEM_W(0, kList);
+            hud_end(rdram, &call);
+            MEM_W(0, kList) = call.r19;
+        }
+    }
+}
+
 void v8::set_hud_position(int piece, float x, float y) {
     if (piece < 0 || piece >= HUD_PIECES) return;
     g_hud_positions[piece].x.store(x, std::memory_order_relaxed);
@@ -905,7 +1017,6 @@ extern "C" void v8_hook_hud(uint8_t* rdram, recomp_context* ctx, int piece) {
         if (!g_hud_active) return;
         // The game draws in 320, 480 or 640 pixels, depending on the resolution picked in the pause menu.
         const int width = MEM_W(0, (gpr)(int32_t)0x801981C4);
-        const float unit = width / 640.0f;
         for (int i = 0; i < v8::HUD_PIECES; i++) {
             const HudPiece& bounds = kHudBounds[i];
             const float x = g_hud_positions[i].x.load(std::memory_order_relaxed), y = g_hud_positions[i].y.load(std::memory_order_relaxed);
@@ -920,15 +1031,9 @@ extern "C" void v8_hook_hud(uint8_t* rdram, recomp_context* ctx, int piece) {
                 dx = std::clamp(320.0f + (x * 2.0f - 1.0f) * side, 320.0f - side + half, 320.0f + side - half) - center;
                 dy = std::clamp(y * 480.0f, tall, 480.0f - tall) - middle;
             }
-            // RT64 crops what falls outside of the 4:3 area, but not if it's placed with an origin: a point across the whole
-            // screen that the rectangle keeps its distance to. It has to be subtracted from the position.
-            const float moved = 0.5f + dx / (640.0f * (scale - 1.0f));
-            const int origin = std::clamp(int(std::lround(moved * kHudOriginRight)), 0, kHudOriginRight);
-            const float rest = dx - (float(origin) / kHudOriginRight - 0.5f) * 640.0f * (scale - 1.0f);
-            g_hud_align[i] = { origin, int(std::lround(rest * unit)) * 4 - (origin * width * 4) / kHudOriginRight, int(std::lround(dy * unit)) * 4 };
+            g_hud_align[i] = hud_place(dx, dy, scale, width);
         }
-        hud_command(rdram, ctx, 0xE0525464, 0x10000064);
-        hud_command(rdram, ctx, 0x64000034, 1);
+        hud_begin(rdram, ctx);
         return;
     }
     if (!g_hud_active) return;
@@ -943,9 +1048,7 @@ extern "C" void v8_hook_hud(uint8_t* rdram, recomp_context* ctx, int piece) {
         return;
     }
     if (piece == HUD_END) {
-        hud_align(rdram, ctx, { kHudOriginNone, 0, 0 });
-        hud_command(rdram, ctx, 0x64000034, 0);
-        hud_command(rdram, ctx, 0xE0525464, 0x20000000);
+        hud_end(rdram, ctx);
         g_hud_active = false;
     } else if (piece == HUD_FIXED) {
         hud_align(rdram, ctx, { kHudOriginNone, 0, 0 });
