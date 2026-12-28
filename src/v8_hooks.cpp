@@ -1,6 +1,7 @@
 #include "v8_hooks.h"
 #include "v8_dlls.h"
 #include "v8_i18n.h"
+#include "v8_autopilot.h"
 #if __has_include("v8_combos.h")
 #include "v8_combos.h"
 #endif
@@ -113,6 +114,11 @@ namespace {
     }
 }
 
+namespace {
+    bool sync_test();
+    void sync_begin(uint8_t* rdram);
+}
+
 // Has to be called before the first arena loads.
 void v8_set_initial_resolution(int mode) {
     if (mode >= 0 && mode <= 2) g_initial_resolution = mode;
@@ -147,6 +153,7 @@ extern "C" void v8_hook_load_dll_begin(uint8_t* rdram, recomp_context* ctx) {
     g_pending_dll_path = read_n64_cstring(rdram, path_addr);
     fprintf(stderr, "[V8] LoadDLL(\"%s\")\n", g_pending_dll_path.c_str());
     sync_resolution(rdram, g_pending_dll_path);
+    if (sync_test() && to_upper_ascii(g_pending_dll_path).rfind("TERRAIN\\", 0) == 0) sync_begin(rdram);
     fflush(stderr);
 }
 
@@ -374,6 +381,58 @@ bool v8_match_running() {
     return (now_ms() - g_match_time.load(std::memory_order_relaxed)) < 250;
 }
 
+// Test switch: plays a match with the same seed and the same buttons at each step, and prints a fingerprint of the
+// simulation. Two devices that print the same lines can share a match by sending only the buttons.
+namespace {
+    int test_number(const char* env, const char* property);
+    int g_sync_step = -1;
+    bool g_sync_pending = false;
+
+    bool sync_test() {
+        static const bool on = test_number("V8_SYNC", "debug.v8.sync") != 0;
+        return on;
+    }
+
+    void sync_begin(uint8_t* rdram) {
+        fprintf(stderr, "[Sync] begin\n"); fflush(stderr);
+        MEM_W(0, (gpr)(int32_t)0x801829A0) = 0x12345678;
+        MEM_B(4, (gpr)(int32_t)0x801829A0) = 0;
+        g_sync_step = 0;
+    }
+
+    void sync_input(uint8_t* rdram) {
+        if (!g_sync_pending || g_sync_step < 0) return;
+        g_sync_pending = false;
+        uint16_t buttons = 0;
+        float x = 0.0f;
+        v8::autopilot(950 + g_sync_step, buttons, x);
+        const uint32_t written = MEM_BU(0, (gpr)(int32_t)0x80190281);
+        const uint32_t read = MEM_BU(0, (gpr)(int32_t)0x8019116C);
+        const gpr sample = (gpr)(int32_t)(0x801911D8 + (written == read ? read : (read + 1) & 7) * 24);
+        MEM_H(0, sample) = static_cast<int16_t>(buttons);
+        MEM_B(2, sample) = static_cast<int8_t>(x * 80.0f);
+        MEM_B(3, sample) = 0;
+
+        static uint32_t total = 2166136261u;
+        const auto add = [](uint32_t value) { total = (total ^ value) * 16777619u; };
+        add(MEM_W(0, (gpr)(int32_t)0x801829A0));
+        uint32_t cars = 2166136261u;
+        for (int i = 0; i < 4; i++) {
+            const gpr car = MEM_W(i * 4, (gpr)(int32_t)0x80198370);
+            if (g_sync_step == 0) { fprintf(stderr, "[Sync] car %d at %08X\n", i, static_cast<uint32_t>(car)); fflush(stderr); }
+            if (static_cast<uint32_t>(car) - 0x80000000u >= 0x7FFF00u) continue;
+            for (int k = 0; k < 0x100; k += 4) cars = (cars ^ static_cast<uint32_t>(MEM_W(k, car))) * 16777619u;
+        }
+        add(cars);
+        if (g_sync_step < 5 || g_sync_step % 60 == 0) {
+            fprintf(stderr, "[Sync] %d rng %08X cars %08X total %08X\n", g_sync_step,
+                    static_cast<uint32_t>(MEM_W(0, (gpr)(int32_t)0x801829A0)), cars, total);
+            fflush(stderr);
+        }
+        g_sync_step++;
+    }
+}
+
 extern "C" gpr v8_hook_wait_tick(uint8_t* rdram, gpr elapsed) {
     // The simulation advances once per screen refresh. If none has passed, the game draws the
     // same instant again, which wastes half of the work and overwrites the buffer on screen.
@@ -384,6 +443,12 @@ extern "C" gpr v8_hook_wait_tick(uint8_t* rdram, gpr elapsed) {
         yield_self_1ms(rdram);
         elapsed = SUB32(MEM_W(0, (gpr)(int32_t)0x80181740), MEM_W(0, (gpr)(int32_t)0x8018152C));
     }
+    if (sync_test()) {
+        // Always one step per frame. The screen refreshes that were missed are forgotten.
+        if (elapsed != 0) MEM_W(0, (gpr)(int32_t)0x80181740) = MEM_W(0, (gpr)(int32_t)0x8018152C) + 1;
+        g_sync_pending = elapsed != 0;
+        return elapsed != 0 ? 1 : 0;
+    }
     return elapsed;
 }
 
@@ -391,6 +456,7 @@ extern "C" void v8_hook_poll_yield(uint8_t* rdram) {
     // Cooperative preemption point for tight controller-polling spin loops (e.g. L_8050E2CC).
     // If no new controller ring-buffer sample has arrived yet, wait up to 1ms for external
     // VI/SI/AI/SP events so the higher-priority Audio, VI, and Controller threads run smoothly.
+    if (sync_test()) sync_input(rdram);
     uint8_t write_idx = rdram[0x190281u ^ 3u];
     uint8_t read_idx  = rdram[0x19116Cu ^ 3u];
     if (write_idx == read_idx) {

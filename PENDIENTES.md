@@ -23,5 +23,6 @@ El detalle técnico de cada punto está en [docs/ESTADO.md](docs/ESTADO.md).
 
 ## Para después (sin prioridad)
 
-- Multijugador local entre Windows y Android, con una vista propia por dispositivo y sin pantalla dividida.
+- **Multijugador en red local**, hasta cuatro jugadores, cada uno con su pantalla. Un teléfono o un PC es el servidor. Con todos los modos y también la campaña, que en el original llega a dos jugadores. Comprobado que el PC y el teléfono calculan la misma partida; ver [ESTADO](docs/ESTADO.md#multijugador-en-red-local).
+- **Pistas y coches personalizados**, con las mismas versiones en todos los aparatos de la partida.
 - Mejorar la IA de los enemigos.

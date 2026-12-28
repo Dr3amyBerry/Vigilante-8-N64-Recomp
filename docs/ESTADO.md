@@ -99,6 +99,17 @@ El botón **Gráficos** del launcher cambia de una vez la resolución, la pantal
 
 En el TECNO, Fluido no gana nada, porque la GPU no es el límite. Está pensado para teléfonos con una GPU más débil, pero no se ha probado en ninguno.
 
+## Multijugador en red local
+
+Todavía no existe. Esto es lo comprobado antes de empezarlo.
+
+- **Dos aparatos calculan la misma partida.** Con la misma semilla de azar, un paso por cuadro y los mismos botones, dos copias en el PC y el TECNO dieron huellas idénticas: 2.640 pasos entre las dos del PC y 2.100 entre el PC y el teléfono, sin ninguna diferencia. Solo se ha probado en Ski Resort, con un jugador y rivales de la máquina.
+- **Basta con enviar botones.** La partida avanza en pasos fijos de 1/60 s y en cada uno lee una muestra de los cuatro mandos (`func_80128A3C`, muestras en `0x801911D8`, 6 bytes por mando). Ahí se pueden poner los botones que llegan por la red.
+- **Semilla del azar** en `0x801829A0`. Todo el azar visto sale de `func_80133254`.
+- **Vistas.** El número de vistas depende del modo (`0x80181561`): menos de 4, una; de 4 a 7, dos; 8 o más, tres o cuatro. Los coches de los cuatro jugadores están en `0x80198370`.
+
+Para repetir la prueba: `V8_SYNC=1` en Windows con `--test-gameplay`, o `debug.v8.sync 1` y `debug.v8.autoplay 1` en Android. El registro (`[Sync]`) muestra una huella cada 60 pasos y debe ser igual en los dos. `V8_ARENA` distingue mayúsculas: `SKIRESRT` cierra el juego y `SkiResrt` funciona.
+
 ## Rendimiento
 
 **Los FPS reales no son las imágenes presentadas.** Cada cuadro del juego envía dos listas de dibujo, y las demos están fijadas a 30 FPS por el propio juego (repiten una partida grabada). La línea `Perf` del registro termina en `game/s`, que cuenta los cuadros reales. Para medir 60 FPS hay que jugar una partida o usar `--test-gameplay`.
