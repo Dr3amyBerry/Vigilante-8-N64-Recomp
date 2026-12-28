@@ -261,6 +261,7 @@ En Windows, una prueba con la ventana oculta dio entre 59 y 60,5 presentaciones 
 | Franja de píxeles ajenos en el borde inferior | Se mostraban filas que el juego no había escrito | Limitar la imagen a la altura escrita | `rt64.patch` |
 | Ritmo irregular en Windows | `Sleep()` redondea y puede saltarse un cuadro entero | Temporizador de alta resolución | `N64ModernRuntime.patch` |
 | Un cuadro del menú ampliado y a rayas al cambiar de pantalla | Mientras se dibujaban cuadros intermedios, cualquier imagen se daba por buena sin comprobarla, aunque fuera otra que aún no estaba dibujada | `shouldHoldPresent` solo se salta la comprobación en la imagen que se está dibujando. Visto una vez en el TECNO; tras el arreglo no ha salido en 6 grabaciones | `rt64.patch` |
+| Al cambiar de piloto quedaban restos del anterior: tira de otro color, texto y flecha dobles. Solo en pantalla ancha | El juego redibuja sin borrar, y la proporción cambiaba entre los dos dibujos: 320×240 da 1,333 y 640×476 da 1,345 | Tratar como 4:3 toda señal que se acerque a esa proporción, y cubrir la ventana si faltan unas pocas líneas | `rt64.patch` |
 | Pausas al presentar | La CPU esperaba a la GPU antes de enviar la imagen, y las colas esperaban en bucle activo | Presentar con semáforo y usar variables de condición | `rt64.patch` |
 | Cierre por división entre cero | La N64 no se detiene al dividir entre cero; un PC sí | Reproducir el resultado de la consola | `N64Recomp.patch` |
 | Bloqueo en los menús por el Controller Pak | El juego consultaba directamente un hardware que no existe | Responder «sin memoria conectada» | Configuración local de N64Recomp |
@@ -290,6 +291,7 @@ En Windows, una prueba con la ventana oculta dio entre 59 y 60,5 presentaciones 
 | Opción | Efecto |
 | --- | --- |
 | `--4:3` | Formato original en lugar de pantalla ancha |
+| `V8_INPUT="100:8000,300:0100:16"` | Variable de entorno que pulsa botones sola: cuadro, máscara en hexadecimal y duración. Sirve para llegar a cualquier menú |
 | `--classic` | Cadencia del juego, sin objetivo de 60 FPS |
 | `--test-gameplay` | Entra solo en una partida, gira cerca de los rivales y dispara |
 | `--size 1200x540` | Tamaño de la ventana, para probar otras proporciones |

@@ -89,6 +89,7 @@ Faltan el bucle principal (espera del refresco) y el dibujo del terreno, que han
 - **RT64 podía escribir fuera de la memoria de texturas** al saltar filas en una carga. Ya está corregido en `rt64.patch`; si se parte de un RT64 limpio, hay que llevarse ese arreglo.
 - **Una prueba necesita una referencia fiable.** La de texturas daba diferencias porque el código original también fallaba. Se vio al compararlo con una versión sencilla, sin atajos.
 - **Una captura buena no demuestra nada si el fallo es intermitente.** El recuadro del menú salía 2 de cada 9 veces, según el instante de pulsar START. Primero hay que saber cuánto falla y repetir otras tantas veces después del arreglo.
+- **La proporción de la imagen debe ser la misma en todo un menú.** El modo de vídeo cambia un cuadro después que el dibujo; un 0,8 % de diferencia dejaba restos al cambiar de piloto. Hay que recorrer los menús enteros en pantalla ancha, no solo cruzarlos.
 - **Los menús leen de la memoria lo que dibujaron antes.** La copia de la pantalla a la memoria del juego solo se puede quitar en partida.
 - **Hay pantallas que el juego dibuja una sola vez.** Cualquier regla que espere «al siguiente cuadro» necesita una salida por tiempo, o la pantalla se queda en negro.
 - **Al volver a una app de Android la superficie es otra.** Hay que cambiarla y repintar. El juego cuenta refrescos y no tiempo real, así que basta con parar los refrescos para pausarlo sin saltos.

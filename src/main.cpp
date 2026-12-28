@@ -227,7 +227,28 @@ namespace {
     float g_p1_y = 0.0f;
     SDL_GameController* g_pad = nullptr;
 
+    // Test input: V8_INPUT="100:8000,300:0100:20" holds each button mask (hexadecimal) from that tick, for 6 ticks unless a length is given.
+    bool scripted_input(uint16_t& buttons, float& x, float& y) {
+        static const char* script = std::getenv("V8_INPUT");
+        if (!script) return false;
+        static int tick = 0;
+        tick++;
+        buttons = 0;
+        for (const char* p = script; p && *p; p = std::strchr(p, ','), p = p ? p + 1 : nullptr) {
+            int start = 0, length = 6;
+            unsigned mask = 0;
+            if (std::sscanf(p, "%d:%x:%d", &start, &mask, &length) >= 2 && tick >= start && tick < start + length) buttons |= uint16_t(mask);
+        }
+        x = (buttons & N64_D_RIGHT) ? 1.0f : (buttons & N64_D_LEFT) ? -1.0f : 0.0f;
+        y = (buttons & N64_D_UP) ? 1.0f : (buttons & N64_D_DOWN) ? -1.0f : 0.0f;
+        return true;
+    }
+
     void input_poll() {
+        {
+            std::lock_guard<std::mutex> lock(g_input_mutex);
+            if (scripted_input(g_p1_buttons, g_p1_x, g_p1_y)) return;
+        }
         if (std::getenv("V8_DEMO_CAPTURE") && !v8::g_auto_gameplay_test) {
             static int tick = 0;
             std::lock_guard<std::mutex> lock(g_input_mutex);
