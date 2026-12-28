@@ -194,6 +194,18 @@ En una partida seguida de unos 5 minutos en Ski Resort la media fue de 59,0 (ant
 
 **Lo que queda.** Bajones cortos hasta 54-57 en Super Dreamland, Casino City y Ski Resort, con el solape funcionando. La GPU tiene trabajo pendiente del 65 al 80 % del tiempo, y es lo más ajustado. El procesador usa unos 2 núcleos de 8.
 
+**Retraso de los controles.** Medido en el TECNO, en Secret Base: desde que el juego lee el mando hasta que la imagen aparece en pantalla. No incluye lo que tarda Android en entregar el toque ni la espera hasta la siguiente lectura, unos 8 ms de media.
+
+| Parte | A 60 FPS, con solape | Sin solape, a unos 25 FPS |
+| --- | --- | --- |
+| El juego calcula el cuadro | 2-5 ms | 9-10 ms |
+| El juego guarda la imagen antes de pedir que se muestre | 45-48 ms | 72-75 ms |
+| Colas de RT64 | 1-17 ms | 79-84 ms |
+| Terminar el dibujo y componer la pantalla | 38-54 ms | 38-39 ms |
+| **Total** | **90-119 ms** | **199-208 ms** |
+
+El solape no añade retraso: lo reduce a la mitad, porque el juego va más rápido. La parte de 45-48 ms es del juego, que alterna tres imágenes, y acortarla sería cambiar su funcionamiento. Presentar en modo «mailbox» no mejoró nada y se descartó.
+
 Quitar la copia obligó a resolver tres cosas:
 
 - **Destellos de lente.** El juego lee la profundidad de unos pocos píxeles para saber si algo tapa la luz. `DepthProbe` contesta con los triángulos de la escena, sin usar la GPU. Coincidió con la copia en 146 de 148 lecturas; las otras 2 pueden venir de texturas con huecos, que la sonda trata como macizas.
@@ -263,6 +275,7 @@ En Windows, una prueba con la ventana oculta dio entre 59 y 60,5 presentaciones 
 | Objetos o luces de otra escena en un cuadro suelto | El cálculo de vértices de la GPU a veces dejaba datos de la escena anterior | Hacerlo en la CPU en Android | `rt64.patch` |
 | Escritura fuera de la memoria de texturas (sin efecto visible conocido) | Al saltar filas en una carga, RT64 sumaba la dirección en lugar de asignarla y podía escribir hasta 4 KB fuera | Asignarla, y saltar filas solo cuando van seguidas | `rt64.patch` |
 | «La aplicación no responde» al salir con Atrás o MENU | Se cerraba el sonido con su candado cogido, y el sonido necesitaba ese candado para terminar | Cerrar el sonido sin el candado. Seis salidas seguidas sin fallo | `src/android_main.cpp` |
+| Cierre con fallo al salir, unas veces sí y otras no | Se liberaba la memoria de la consola con los hilos del juego todavía leyéndola | No liberarla: el proceso termina justo después. Antes fallaron 2 salidas de 2; ahora, 12 de 12 bien, 4 en plena partida | `N64ModernRuntime.patch` |
 | Cierre al salir del juego a la pantalla de inicio | Android retira la superficie, no se puede recrear la cadena de imágenes y se seguía dibujando en ella | No presentar mientras no sea válida | `rt64.patch` |
 | Pantalla negra al volver al juego en Android | Al volver, Android entrega una superficie distinta y el motor seguía con la antigua | Pausar juego y sonido al salir, cambiar la superficie al volver y enviar otra vez la imagen, aunque el juego no la redibuje | `android_main.cpp`, `rt64.patch`, `plume.patch` |
 | Recuadro negro con el texto legal en el menú principal | El menú guarda trozos de su fondo desde la memoria del juego, que en Android ya no se actualizaba | Saltarse la copia solo tras 4 escenas 3D seguidas, reconocibles porque borran la profundidad de toda la pantalla | `rt64.patch` |

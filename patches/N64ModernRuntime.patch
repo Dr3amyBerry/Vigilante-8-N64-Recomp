@@ -81,6 +81,30 @@ index 04fa31ef2d59ca88cc29cfac6761f97634af03f2..bece5835cc06d38b3f4176e056ca32ef
          assert(false);
          std::exit(EXIT_FAILURE);
      }
+diff --git a/librecomp/src/recomp.cpp b/librecomp/src/recomp.cpp
+index 850689d67df54e8d474af23a525e5baa7828af0c..f7971c89f71dbfa5a2a4a2a551eb38c0d7b37088 100644
+--- a/librecomp/src/recomp.cpp
++++ b/librecomp/src/recomp.cpp
+@@ -996,17 +996,6 @@ void recomp::start(const recomp::Configuration& cfg) {
+     ultramodern::join_thread_cleaner_thread();
+     ultramodern::join_saving_thread();
+     
+-    // Free rdram.
+-    bool free_failed;
+-#ifdef _WIN32
+-    // VirtualFree returns zero on failure.
+-    free_failed = (VirtualFree(rdram, 0, MEM_RELEASE) == 0);
+-#else
+-    // munmap returns -1 on failure.
+-    free_failed = (munmap(rdram, allocation_size) == -1);
+-#endif
+-
+-    if (free_failed) {
+-        printf("Failed to free rdram\n");
+-    }
++    // rdram is not freed: the game's own threads are never joined and can still be reading it.
++    // The process ends right after this, which releases it.
+ }
 diff --git a/librecomp/src/sp.cpp b/librecomp/src/sp.cpp
 index ae0f44f3b9193482b5161fd9b8b55d5549d9fc0e..a068788606c990ecf1cdde2e5e2b93eca59fa607 100644
 --- a/librecomp/src/sp.cpp

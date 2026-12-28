@@ -115,3 +115,5 @@ Lo que conviene comprobar pronto, por orden:
 8. **Buscar esperas en el hilo equivocado.** Quien espera debe ser el que necesita el resultado, y si puede ser la GPU con un semáforo, mejor que la CPU.
 9. **Imágenes viejas en memoria reutilizada.** RT64 sigue vigilando las imágenes de los menús aunque el juego use ya esa memoria para otra cosa, y sube cada cambio. Causaba tirones de varios segundos. Antes de culpar a algo que se ve en pantalla, apuntar la dirección y el tamaño de lo que se sube.
 10. **Una o dos partidas a 60 no demuestran nada.** Los bajones intermitentes salían en la mitad de las partidas. Hacen falta al menos cuatro o cinco antes de decir que un cambio mejora o empeora.
+11. **El retraso de los controles se mide con marcas que viajan con la imagen.** Buscar la imagen por su dirección al mostrarla confunde un cuadro con otro, porque el juego alterna tres. La marca se pone cuando el juego pide mostrarla. Lo que más lo reduce es sostener los 60 FPS.
+12. **Al salir, los hilos del juego siguen vivos.** Nadie los espera. No se puede liberar nada que usen, ni cerrar el sonido con su candado cogido.
