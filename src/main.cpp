@@ -30,9 +30,15 @@
 #include "ultramodern/renderer_context.hpp"
 #include "ultramodern/ultramodern.hpp"
 #include "v8_autopilot.h"
+#include "v8_i18n.h"
+#ifdef _WIN32
+#include <io.h>
+#include "v8_launcher.h"
+#endif
 #include "v8_net.h"
 #include "xxHash/xxh3.h"
 
+void v8_set_initial_resolution(int mode);
 extern "C" void recomp_entrypoint(uint8_t* rdram, recomp_context* ctx);
 RspExitReason n_aspMain_rsp(uint8_t* rdram, uint32_t ucode_addr);
 
@@ -605,11 +611,36 @@ static LONG WINAPI v8_crash_handler(EXCEPTION_POINTERS* ep) {
 int main(int argc, char** argv) {
 #ifdef _WIN32
     SetUnhandledExceptionFilter(v8_crash_handler);
+    // There is no console. The messages go to a file, unless they were already sent somewhere.
+    const std::filesystem::path log_dir = std::filesystem::current_path() / "v8_userdata";
+    std::error_code log_error;
+    std::filesystem::create_directories(log_dir, log_error);
+    if (_get_osfhandle(_fileno(stderr)) < 0) {
+        FILE* log = nullptr;
+        _wfreopen_s(&log, (log_dir / "log.txt").c_str(), L"w", stderr);
+    }
 #endif
     fprintf(stderr, "=== Vigilante 8 (USA) N64 Static Recompilation ===\n");
     fflush(stderr);
 
     std::filesystem::path rom_path = find_rom_path(argc, argv);
+#ifdef _WIN32
+    // Without options, they are chosen in the launcher.
+    v8::launcher::Settings settings;
+    const bool launcher = argc == 1;
+    if (launcher) {
+        if (!v8::launcher::run(log_dir, rom_path, settings)) return 0;
+        rom_path = settings.rom;
+        v8::set_language(settings.spanish ? v8::Language::Spanish : v8::Language::English);
+        v8::g_widescreen = settings.widescreen;
+        v8::g_display = settings.display;
+        const int height = v8::launcher::kWindowHeights[settings.window == v8::launcher::kFullscreen ? 0 : settings.window];
+        v8::g_window_height = height;
+        v8::g_window_width = settings.widescreen ? (height * 16 + 8) / 9 / 2 * 2 : height * 4 / 3;
+        // The mode is part of the game's state, so it has to be the same for everybody in a network match.
+        v8_set_initial_resolution(settings.detail == 0 && !v8::net::active() ? 0 : 2);
+    }
+#endif
     if (rom_path.empty()) {
         fprintf(stderr, "ERROR: Could not find 'Vigilante 8 (USA).z64'. Pass its path as an argument.\n");
         return 1;
@@ -685,6 +716,16 @@ int main(int argc, char** argv) {
             i++;
         }
     }
+#ifdef _WIN32
+    if (launcher) {
+        if (settings.detail == 2) gfx_cfg.res_option = ultramodern::renderer::Resolution::Original2x;
+        if (settings.classic) gfx_cfg.rr_option = ultramodern::renderer::RefreshRate::Original;
+        if (settings.window == v8::launcher::kFullscreen) {
+            g_fullscreen = true;
+            gfx_cfg.wm_option = ultramodern::renderer::WindowMode::Fullscreen;
+        }
+    }
+#endif
     gfx_cfg.msaa_option = ultramodern::renderer::Antialiasing::None;
     gfx_cfg.ar_option = v8::g_widescreen ? ultramodern::renderer::AspectRatio::Expand
                                         : ultramodern::renderer::AspectRatio::Original;
@@ -694,7 +735,7 @@ int main(int argc, char** argv) {
     ultramodern::renderer::set_graphics_config(gfx_cfg);
 
     v8::net::Config net_cfg{};
-    if (const char* text = std::getenv("V8_NET"); text && v8::net::parse(text, net_cfg) && !(v8::net::start(net_cfg) && v8::net::wait_ready(120))) {
+    if (const char* text = std::getenv("V8_NET"); text && !v8::net::active() && v8::net::parse(text, net_cfg) && !(v8::net::start(net_cfg) && v8::net::wait_ready(120))) {
         fprintf(stderr, "ERROR: could not open the network match.\n");
         return 1;
     }

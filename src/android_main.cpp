@@ -456,7 +456,8 @@ namespace {
         detail = std::clamp(detail, 0, 2);
         char net_text[PROP_VALUE_MAX] = {};
         v8::net::Config net_cfg;
-        if (__system_property_get("debug.v8.net", net_text) > 0 && v8::net::parse(net_text, net_cfg)
+        // The launcher may have joined a room already.
+        if (!v8::net::active() && __system_property_get("debug.v8.net", net_text) > 0 && v8::net::parse(net_text, net_cfg)
             && !(v8::net::start(net_cfg) && v8::net::wait_ready(120))) {
             LOGE("Could not open the network match");
             v8::net::stop();
@@ -513,6 +514,7 @@ namespace {
         cfg.threads_callbacks = { .get_game_thread_name = get_thread_name };
 
         recomp::start(cfg);
+        v8::net::stop();
         audio_close();
         // The renderer keeps the only reference to the window, as it can replace it. It's not needed anymore, but the process
         // ends right after this.
@@ -531,6 +533,74 @@ Java_com_v8recomp_launcher_NativeBridge_nativeSetInput(
     g_input_pressed.fetch_or(static_cast<uint32_t>(buttons));
     g_input_x.store(stickX, std::memory_order_relaxed);
     g_input_y.store(stickY, std::memory_order_relaxed);
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_v8recomp_launcher_NativeBridge_nativeRoomSearch(JNIEnv*, jclass) {
+    v8::net::stop();
+    return v8::net::search() ? JNI_TRUE : JNI_FALSE;
+}
+
+// Without an address, this device is the host.
+JNIEXPORT jboolean JNICALL
+Java_com_v8recomp_launcher_NativeBridge_nativeRoomOpen(JNIEnv* env, jclass, jstring jAddress, jstring jName) {
+    v8::net::stop();
+    const auto text = [&](jstring value) {
+        const char* chars = value ? env->GetStringUTFChars(value, nullptr) : nullptr;
+        std::string copy(chars ? chars : "");
+        if (chars) env->ReleaseStringUTFChars(value, chars);
+        return copy;
+    };
+    v8::net::Config config;
+    config.room = true;
+    config.address = text(jAddress);
+    config.host = config.address.empty();
+    config.name = text(jName);
+    config.players = v8::net::kMaxPlayers;
+    return v8::net::start(config) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jstring JNICALL
+Java_com_v8recomp_launcher_NativeBridge_nativeRoomState(JNIEnv* env, jclass) {
+    // Not as a String of Java directly: the names come from other devices and may have broken characters.
+    std::string text = v8::net::describe();
+    std::u16string wide;
+    for (size_t i = 0; i < text.size();) {
+        const uint8_t c = uint8_t(text[i]);
+        const int extra = c < 0x80 ? 0 : (c >> 5) == 6 ? 1 : (c >> 4) == 14 ? 2 : (c >> 3) == 30 ? 3 : -1;
+        uint32_t code = extra <= 0 ? c : c & (0x3F >> extra);
+        bool good = extra >= 0 && i + size_t(extra) < text.size();
+        for (int k = 1; good && k <= extra; k++) {
+            good = (uint8_t(text[i + k]) & 0xC0) == 0x80;
+            code = code << 6 | (uint8_t(text[i + k]) & 0x3F);
+        }
+        i += good ? size_t(extra) + 1 : 1;
+        if (!good || (code >= 0xD800 && code < 0xE000) || code > 0x10FFFF) code = '?';
+        if (code >= 0x10000) {
+            wide += char16_t(0xD800 + ((code - 0x10000) >> 10));
+            wide += char16_t(0xDC00 + ((code - 0x10000) & 0x3FF));
+        } else {
+            wide += char16_t(code);
+        }
+    }
+    return env->NewString(reinterpret_cast<const jchar*>(wide.data()), jsize(wide.size()));
+}
+
+JNIEXPORT jstring JNICALL
+Java_com_v8recomp_launcher_NativeBridge_nativeRoomAddresses(JNIEnv* env, jclass) {
+    std::string text;
+    for (const std::string& address : v8::net::local_addresses()) text += (text.empty() ? "" : "  ·  ") + address;
+    return env->NewStringUTF(text.c_str());
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_v8recomp_launcher_NativeBridge_nativeRoomBegin(JNIEnv*, jclass) {
+    return v8::net::begin_match() ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT void JNICALL
+Java_com_v8recomp_launcher_NativeBridge_nativeRoomLeave(JNIEnv*, jclass) {
+    v8::net::stop();
 }
 
 JNIEXPORT jint JNICALL

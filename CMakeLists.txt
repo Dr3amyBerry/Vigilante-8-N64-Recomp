@@ -73,6 +73,7 @@ if(ANDROID)
 else()
     add_executable(Vigilante8Recomp
         src/main.cpp
+        $<$<BOOL:${WIN32}>:src/v8_launcher_win.cpp>
         ${V8_COMMON_SOURCES}
     )
     set(V8_TARGET Vigilante8Recomp)
@@ -101,7 +102,12 @@ target_link_libraries(${V8_TARGET} PRIVATE
 if(ANDROID)
     target_link_libraries(${V8_TARGET} PRIVATE android aaudio log)
 elseif(WIN32)
-    target_link_libraries(${V8_TARGET} PRIVATE SDL2 dwmapi d3dcompiler winmm ws2_32)
+    target_link_libraries(${V8_TARGET} PRIVATE SDL2 dwmapi d3dcompiler winmm ws2_32 gdiplus comdlg32)
+    # Without a console window. The output still goes wherever it's redirected.
+    if(MSVC)
+        target_compile_options(${V8_TARGET} PRIVATE $<$<COMPILE_LANGUAGE:CXX>:/utf-8>)
+        target_link_options(${V8_TARGET} PRIVATE /SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup)
+    endif()
     add_custom_command(TARGET Vigilante8Recomp POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
             "${SDL2_WIN32_DEPS}/lib/x64/SDL2.dll"

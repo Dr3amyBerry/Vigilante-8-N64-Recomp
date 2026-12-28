@@ -4,6 +4,7 @@
 
 #include <cstdint>
 #include <string>
+#include <vector>
 
 namespace v8::net {
     constexpr int kMaxPlayers = 4;
@@ -22,6 +23,21 @@ namespace v8::net {
         uint16_t port = kDefaultPort;
         int players = 2;              // Decided by the host
         int delay = 2;                // Steps between pressing a button and using it. Decided by the host.
+        std::string name;             // Of the local player
+        bool room = false;            // The host waits for begin_match, and joining gives up if nobody answers
+    };
+
+    enum class State { Off, Searching, Joining, Waiting, Ready, Failed };
+    enum class Reason { None, NoAnswer, Full, Playing, OtherVersion, Closed };
+    struct Room {
+        std::string name, address;    // Name of the host
+        int players = 0, limit = 0;
+        Reason problem = Reason::None; // Why it isn't possible to join
+    };
+    struct Player {
+        int number;                   // From 0. The host is always 0.
+        std::string name;
+        bool local;
     };
 
     // "host:2", "host:2:3" (players and delay) or "join:192.168.1.5". Returns false if the text says nothing.
@@ -30,6 +46,17 @@ namespace v8::net {
     // The game counts the controllers when it starts, so all the players have to arrive before. 0: no limit.
     bool wait_ready(int seconds);
     void stop();
+
+    // Looks for the rooms of the local network until stop is called.
+    bool search(const std::string& address = {});
+    std::vector<Room> rooms();
+    State state();
+    Reason reason();              // After State::Failed
+    std::vector<Player> roster(); // The host and everybody that arrived
+    bool begin_match();           // Only the host, with one more player at least
+    std::vector<std::string> local_addresses();
+    // The same as the functions above in plain text for the launchers: a line for the state, then one for each player or room.
+    std::string describe();
 
     bool active();        // There is a session, even if the others haven't arrived yet
     bool ready();         // All the players have arrived

@@ -18,7 +18,7 @@ Los escenarios y menús de Vigilante 8 son 13 módulos DLL comprimidos que el ju
 ## Qué funciona
 
 - Arranque, menús, demos y audio en Windows y Android.
-- Launcher de Android a pantalla completa, con selección de ROM verificada por SHA-256.
+- Launcher en Android y en Windows, con selección de ROM verificada, multijugador y la configuración plegada en tres partes (Gráficos, Controles y General).
 - Controles táctiles y mandos. C▲ mira hacia atrás mientras se mantiene, como en el original. Un dedo que se desliza desde otro botón ya no lo activa. Traducción al español de menús y pantallas de carga.
 - Configuración de los controles en Android, con «Configurar controles» en el launcher: sensibilidad de la palanca táctil y de la del mando, zona muerta, visibilidad de los botones táctiles y qué botón del mando hace cada acción. Los combos están en L3 y R3 de fábrica. Al asignar un botón que ya se usaba, la otra acción lo pierde y se ve como «sin asignar».
 - Un toque más corto que un cuadro ya no se pierde en Android: se guarda hasta que el juego lee los botones.
@@ -88,7 +88,7 @@ El HD 2× del launcher es distinto: conserva el modo Ultra y dobla la resolució
 
 ## Perfiles gráficos en Android
 
-El botón **Gráficos** del launcher cambia de una vez la resolución, la pantalla y los FPS. El perfil no se guarda: se deduce de los ajustes (`LauncherPrefs.getProfile`), así que al tocar uno a mano aparece «Personalizado». Medido en el TECNO en Ski Resort, unos 25 segundos por perfil y sin grabar:
+El botón **Perfil**, dentro de Gráficos en el launcher, cambia de una vez la resolución, la pantalla y los FPS. El perfil no se guarda: se deduce de los ajustes (`LauncherPrefs.getProfile`), así que al tocar uno a mano aparece «Personalizado». Medido en el TECNO en Ski Resort, unos 25 segundos por perfil y sin grabar:
 
 | Perfil | Resolución | Pantalla | FPS del juego |
 | --- | --- | --- | --- |
@@ -101,7 +101,7 @@ En el TECNO, Fluido no gana nada, porque la GPU no es el límite. Está pensado 
 
 ## Multijugador en red local
 
-**Ya funciona entre dos aparatos**, cada uno con su vista, su HUD y su blanco a pantalla completa. Falta la pantalla para crear o unirse a una partida: por ahora se activa con un interruptor de prueba. Probado entre el TECNO y el PC por Wi-Fi, a 60 FPS casi fijos: Versus (11.400 pasos iguales, y otra partida entera hasta volver al menú) y la **campaña de dos** (2 JUGADORES → Misión, 6.979 pasos iguales en Ski Resort, con rivales).
+**Ya funciona entre dos aparatos**, cada uno con su vista, su HUD y su blanco a pantalla completa. La sala se crea desde **Multijugador** en el launcher. Con cuatro jugadores se ha probado entre cuatro copias en el PC: cada una con su coche, a 60 FPS y con la misma partida. Probado entre el TECNO y el PC por Wi-Fi, a 60 FPS casi fijos: Versus (11.400 pasos iguales, y otra partida entera hasta volver al menú) y la **campaña de dos** (2 JUGADORES → Misión, 6.979 pasos iguales en Ski Resort, con rivales).
 
 Orden acordado: partida de dos, launcher para conectarse (Android y Windows), hasta cuatro jugadores, pistas y coches propios compartidos antes de empezar, y campaña de dos.
 
@@ -113,6 +113,16 @@ Orden acordado: partida de dos, launcher para conectarse (Android y Windows), ha
 - Vista única: se fuerza una sola vista (`0x80181530`) y se elige el coche del jugador local (`0x8012C714`).
 - Cada 60 pasos se compara una huella de la partida. El registro escribe `same match` o `THE MATCHES ARE DIFFERENT`.
 - En red, todos usan el mismo modo de resolución del juego, porque forma parte de su estado.
+
+### La sala
+
+- Vive en `v8_net.cpp`, así que Android y Windows comparten todo menos los botones: `search`, `start`, `roster`, `begin_match`. `describe` da el estado en texto para la pantalla.
+- Quien busca pregunta cada 0,7 s a todas las direcciones de difusión de sus redes, y cada sala responde con su nombre, jugadores y versión. Si la red no deja pasar eso, se puede escribir la dirección que muestra la sala.
+- Empieza el dueño, con quienes estén. Si alguien se va o pierde la señal, su hueco queda libre a los 3 segundos y al empezar los números se juntan. Una sala llena, jugando o con otra versión lo dice.
+- Al salir se avisa a los demás (`BYE`), que no esperan a que pase el tiempo límite.
+- En Android, `LobbyActivity` corre en el proceso del juego (`:game`) para que la conexión siga abierta al empezar.
+- En Windows, [v8_launcher_win.cpp](../src/v8_launcher_win.cpp) se abre al arrancar sin argumentos. Con argumentos va directo al juego, como antes. Guarda los ajustes en `v8_userdata/launcher.txt` y el registro en `v8_userdata/log.txt`. `V8_LAUNCHER_SHOT=archivo.png` lo deja oculto y lo dibuja en ese archivo al recibir `WM_APP`, para probarlo.
+- Probado: TECNO de servidor con el PC dentro, PC de servidor con el TECNO dentro, y en el PC una sala de cuatro con una caída y un quinto que no cabe. **Sin probar:** zona Wi-Fi de un teléfono y mando en el launcher de Windows.
 
 ### Fallos que ya se encontraron
 

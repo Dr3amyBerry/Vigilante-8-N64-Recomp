@@ -22,6 +22,14 @@ El [launcher](android/app/src/main/java/com/v8recomp/launcher/LauncherActivity.j
 - Dos botones táctiles, C1 y C2, con los combos del arma seleccionada. Cambian con el arma, se atenúan mientras recarga o si falta munición, y solo disparan esa arma.
 - Con un mando, usa la cruceta para elegir una opción, A para activarla y START para iniciar el juego.
 
+## Windows
+
+Al abrir `Vigilante8Recomp.exe` sin argumentos aparece el launcher, con la ROM, el multijugador y los ajustes de imagen, ventana, monitor, resolución, FPS e idioma. Con la ruta de la ROM como argumento va directo al juego.
+
+## Multijugador en red local
+
+Hasta cuatro jugadores, cada uno en su teléfono o PC y con su propia pantalla. Todos tienen que estar en la misma red. En **Multijugador**, uno crea la sala y los demás la ven en su lista; si no aparece, se puede escribir la dirección que muestra. Empieza el dueño de la sala. Todavía está en pruebas.
+
 ## Integración
 
 | Ruta | Función |
@@ -29,6 +37,8 @@ El [launcher](android/app/src/main/java/com/v8recomp/launcher/LauncherActivity.j
 | `android/app/src/main/` | Launcher, preferencias, entrada táctil y mandos |
 | `src/android_main.cpp` | Puente JNI, ventana nativa y audio AAudio |
 | `src/main.cpp` | Ventana, audio y entrada en Windows mediante SDL2 |
+| `src/v8_launcher_win.cpp` | Launcher de Windows |
+| `src/v8_net.cpp` | Salas y partidas en red local |
 | `src/rt64_render_context.cpp` | Configuración gráfica y presentación de cuadros |
 | `patches/` | Cambios propios sobre N64Recomp, N64ModernRuntime, RT64, plume y zstd |
 | `tools/preparar_libs.py` | Descarga las librerías en su revisión base y aplica los parches |

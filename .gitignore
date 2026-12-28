@@ -23,6 +23,7 @@
 !/include/v8_autopilot.h
 !/include/v8_hooks.h
 !/include/v8_i18n.h
+!/include/v8_launcher.h
 !/include/v8_net.h
 !/src/
 /src/*
@@ -31,6 +32,7 @@
 !/src/rt64_render_context.cpp
 !/src/register_overlays.cpp
 !/src/v8_hooks.cpp
+!/src/v8_launcher_win.cpp
 !/src/v8_net.cpp
 !/android/
 /android/*

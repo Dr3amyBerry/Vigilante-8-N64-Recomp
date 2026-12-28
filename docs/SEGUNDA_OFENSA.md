@@ -125,6 +125,7 @@ Lo que conviene comprobar pronto, por orden:
 16. **Buscar lo que depende del tiempo real antes de hacer el multijugador.** Basta con ver quién llama a `osGetCount`. En el primero, la búsqueda de caminos de los rivales tenía un límite en tiempo y otro en vueltas.
 17. **No ceder el turno entre escribir los botones y que el juego los lea.** Otro hilo puede meter una lectura del mando local y separar las partidas.
 18. **Comparar el estado paso a paso.** Un interruptor que escriba los coches en cada paso señala el paso exacto en que dos partidas se separan, y casi siempre la causa.
+19. **La sala y los launchers no dependen del juego.** `v8_net` y las pantallas sirven tal cual: solo hay que cambiar la huella de la ROM, el título y `kVersion`.
 
 **Menús con coches.** Lo aprendido en la selección de piloto:
 

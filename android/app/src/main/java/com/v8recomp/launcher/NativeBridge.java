@@ -54,6 +54,19 @@ public final class NativeBridge {
     /** Center of the radar, weapon, armor or target (0 to 3), from 0 to 1 across the screen. Negative: next to the border. */
     public static native void nativeSetHudPosition(int piece, float x, float y);
 
+    // ---------- Rooms of the local network ----------
+
+    /** Looks for rooms until another of these functions is called. */
+    public static native boolean nativeRoomSearch();
+    /** Joins the room of that address, or creates one if it's empty. */
+    public static native boolean nativeRoomOpen(String address, String name);
+    /** Text of v8::net::describe: a line for the state, and then one for each player or room. */
+    public static native String nativeRoomState();
+    public static native String nativeRoomAddresses();
+    /** Only for the one that created the room. */
+    public static native boolean nativeRoomBegin();
+    public static native void nativeRoomLeave();
+
     /** Fires combo 1 or 2 of the selected weapon. */
     public static native void nativeRequestCombo(int combo);
 }
