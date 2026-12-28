@@ -36,6 +36,7 @@
 #include "ultramodern/ultramodern.hpp"
 #include "v8_autopilot.h"
 #include "v8_hooks.h"
+#include "v8_net.h"
 #include "v8_i18n.h"
 #include "xxHash/xxh3.h"
 
@@ -254,7 +255,10 @@ namespace {
     void input_poll() {}
 
     bool input_get(int controller_num, uint16_t* buttons, float* x, float* y) {
-        if (controller_num != 0) return false;
+        *buttons = 0;
+        *x = *y = 0.0f;
+        // The buttons of the other players come from the network, but the game has to see their controllers.
+        if (controller_num != 0) return controller_num < v8::net::players();
         // A tap shorter than a frame would be over before the game looks at the buttons.
         *buttons = static_cast<uint16_t>(g_input_pressed.exchange(0) | g_input_buttons.load());
         *x = g_input_x.load(std::memory_order_relaxed);
@@ -272,6 +276,7 @@ namespace {
             if (autoplay == '1' || tick < 950) v8::autopilot(tick, *buttons, *x);
             *y = 0.0f;
         }
+        if (v8::net::active()) v8::net::capture(*buttons, *x, *y);
         return true;
     }
 
@@ -281,6 +286,7 @@ namespace {
         if (controller_num == 0) {
             return { ultramodern::input::Device::Controller, ultramodern::input::Pak::RumblePak };
         }
+        if (controller_num < v8::net::players()) return { ultramodern::input::Device::Controller, ultramodern::input::Pak::None };
         return { ultramodern::input::Device::None, ultramodern::input::Pak::None };
     }
 
@@ -425,7 +431,15 @@ namespace {
         // Detail levels of the launcher: the game's own modes of 320 and 640 wide, and the latter at twice the size.
         // The mode of 480 isn't offered because its picture doesn't fill a wide screen.
         detail = std::clamp(detail, 0, 2);
-        v8_set_initial_resolution(detail == 0 ? 0 : 2);
+        char net_text[PROP_VALUE_MAX] = {};
+        v8::net::Config net_cfg;
+        if (__system_property_get("debug.v8.net", net_text) > 0 && v8::net::parse(net_text, net_cfg)
+            && !(v8::net::start(net_cfg) && v8::net::wait_ready(120))) {
+            LOGE("Could not open the network match");
+            v8::net::stop();
+        }
+        // The mode is part of the game's state, so it has to be the same for everybody in a network match.
+        v8_set_initial_resolution(detail == 0 && !v8::net::active() ? 0 : 2);
 
         ultramodern::renderer::GraphicsConfig gfx_cfg{};
         gfx_cfg.res_option = (detail == 2) ? ultramodern::renderer::Resolution::Original2x

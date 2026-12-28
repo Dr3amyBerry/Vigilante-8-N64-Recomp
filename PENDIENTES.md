@@ -12,7 +12,8 @@ El detalle técnico de cada punto está en [docs/ESTADO.md](docs/ESTADO.md).
 6. **HUD movible en Windows**: en Android ya se coloca a los lados y el usuario puede moverlo junto con los botones táctiles. En Windows va a los lados, pero falta una pantalla para moverlo.
 7. **Configurar los controles en Windows**: el teclado y el mando tienen los botones fijos, y no hay pantalla para cambiarlos ni para mover el HUD. En Android ya se puede desde el launcher.
 8. **Modo «High» del menú de pausa** en pantalla ancha: la imagen solo ocupa tres cuartos del ancho.
-9. **Combos con mando y teclado en Windows**: los botones de combo solo existen en Android, en la pantalla táctil y en el mando (L3 y R3).
+9. **Menú de elegir piloto con dos jugadores**: en el TECNO va muy lento mientras caen los dos coches. **Prioridad**: el usuario lo ha señalado dos veces.
+10. **Combos con mando y teclado en Windows**: los botones de combo solo existen en Android, en la pantalla táctil y en el mando (L3 y R3).
 
 ## Pruebas que faltan
 
@@ -23,6 +24,13 @@ El detalle técnico de cada punto está en [docs/ESTADO.md](docs/ESTADO.md).
 
 ## Para después (sin prioridad)
 
-- **Multijugador en red local**, hasta cuatro jugadores, cada uno con su pantalla. Un teléfono o un PC es el servidor. Con todos los modos y también la campaña, que en el original llega a dos jugadores. Comprobado que el PC y el teléfono calculan la misma partida; ver [ESTADO](docs/ESTADO.md#multijugador-en-red-local).
-- **Pistas y coches personalizados**, con las mismas versiones en todos los aparatos de la partida.
+- **Multijugador en red local**, hasta cuatro jugadores, cada uno con su pantalla. Un teléfono o un PC es el servidor. Con todos los modos y también la campaña, que en el original llega a dos jugadores. **Hecho:** partida de dos entre el TECNO y el PC, cada uno con su vista, en Versus y en la campaña de dos. **Falta:** pantalla para crear o unirse (Android y Windows), tres y cuatro jugadores, pistas y coches propios compartidos antes de empezar, cooperativo, y probar pausa, varias misiones seguidas, desconexión y combos. Ver [ESTADO](docs/ESTADO.md#multijugador-en-red-local).
+- **Lo que pidió el usuario para el multijugador** (28 de diciembre de 2026):
+  - Reconexión automática. Si alguien pierde la señal, los demás siguen jugando y ven «jugador desconectado, reintentando…». Un error de uno no puede cerrar la sala ni parar al servidor.
+  - Avisos en pantalla de señal, desconexión y regreso, y un chat que también los registre.
+  - Nombre de cada jugador encima de su coche.
+  - Sala para crear o unirse. Falta decidir si va en el launcher o dentro del juego.
+- **Apartado de configuración en el launcher**: ya tiene demasiados botones en la primera pantalla.
+- **Piloto automático de pruebas**: que cumpla los objetivos de la misión, y que con mucho daño escape, recoja un arma y vuelva, o vaya a curarse.
+- **Pistas y coches personalizados**, con las mismas versiones en todos los aparatos de la partida. Solo se sabe qué archivos habría que sustituir; no hay nada hecho.
 - Mejorar la IA de los enemigos.

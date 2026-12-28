@@ -30,6 +30,7 @@
 #include "ultramodern/renderer_context.hpp"
 #include "ultramodern/ultramodern.hpp"
 #include "v8_autopilot.h"
+#include "v8_net.h"
 #include "xxHash/xxh3.h"
 
 extern "C" void recomp_entrypoint(uint8_t* rdram, recomp_context* ctx);
@@ -42,6 +43,7 @@ namespace v8 {
     bool g_auto_gameplay_test = false;
     bool g_widescreen = true;
     int g_window_width = 0;
+    int g_display = 0;
     int g_window_height = 480;
     void register_overlays();
     std::unique_ptr<ultramodern::renderer::RendererContext> create_render_context(
@@ -357,11 +359,15 @@ namespace {
     }
 
     bool input_get(int controller_num, uint16_t* buttons, float* x, float* y) {
-        if (controller_num != 0) return false;
+        *buttons = 0;
+        *x = *y = 0.0f;
+        // The buttons of the other players come from the network, but the game has to see their controllers.
+        if (controller_num != 0) return controller_num < v8::net::players();
         std::lock_guard<std::mutex> lock(g_input_mutex);
         *buttons = g_p1_buttons;
         *x = g_p1_x;
         *y = g_p1_y;
+        if (v8::net::active()) v8::net::capture(*buttons, *x, *y);
         return true;
     }
 
@@ -375,6 +381,7 @@ namespace {
         if (controller_num == 0) {
             return { ultramodern::input::Device::Controller, ultramodern::input::Pak::RumblePak };
         }
+        if (controller_num < v8::net::players()) return { ultramodern::input::Device::Controller, ultramodern::input::Pak::None };
         return { ultramodern::input::Device::None, ultramodern::input::Pak::None };
     }
 }
@@ -424,9 +431,10 @@ namespace {
             ultramodern::renderer::WindowHandle handle{};
             return handle;
         }
+        const int display = std::clamp(v8::g_display, 0, std::max(SDL_GetNumVideoDisplays() - 1, 0));
         g_window = SDL_CreateWindow(
             "Vigilante 8: Recompiled (N64)",
-            SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
+            SDL_WINDOWPOS_CENTERED_DISPLAY(display), SDL_WINDOWPOS_CENTERED_DISPLAY(display),
             v8::g_window_width > 0 ? v8::g_window_width : (v8::g_widescreen ? 854 : 640), v8::g_window_height,
             SDL_WINDOW_RESIZABLE | (std::getenv("V8_DEMO_CAPTURE") ? SDL_WINDOW_HIDDEN : SDL_WINDOW_SHOWN)
         );
@@ -516,7 +524,7 @@ namespace {
 
     std::filesystem::path find_rom_path(int argc, char** argv) {
         for (int i = 1; i < argc; i++) {
-            if (std::strcmp(argv[i], "--api") == 0) {
+            if (std::strcmp(argv[i], "--api") == 0 || std::strcmp(argv[i], "--size") == 0 || std::strcmp(argv[i], "--display") == 0) {
                 i++;
                 continue;
             }
@@ -667,6 +675,8 @@ int main(int argc, char** argv) {
                 v8::g_window_width = w;
                 v8::g_window_height = h;
             }
+        } else if (std::strcmp(argv[i], "--display") == 0 && i + 1 < argc) {
+            v8::g_display = std::atoi(argv[++i]) - 1;
         } else if (std::strcmp(argv[i], "--4:3") == 0) {
             v8::g_widescreen = false;
         } else if (std::strcmp(argv[i], "--api") == 0 && i + 1 < argc) {
@@ -682,6 +692,12 @@ int main(int argc, char** argv) {
     gfx_cfg.hpfb_option = ultramodern::renderer::HighPrecisionFramebuffer::Off;
     gfx_cfg.ds_option = 1;
     ultramodern::renderer::set_graphics_config(gfx_cfg);
+
+    v8::net::Config net_cfg{};
+    if (const char* text = std::getenv("V8_NET"); text && v8::net::parse(text, net_cfg) && !(v8::net::start(net_cfg) && v8::net::wait_ready(120))) {
+        fprintf(stderr, "ERROR: could not open the network match.\n");
+        return 1;
+    }
 
     recomp::Configuration cfg{};
     cfg.argc = argc;
@@ -721,6 +737,7 @@ int main(int argc, char** argv) {
     };
 
     recomp::start(cfg);
+    v8::net::stop();
 
     if (g_audio_dev != 0) SDL_CloseAudioDevice(g_audio_dev);
     if (g_pad) SDL_GameControllerClose(g_pad);

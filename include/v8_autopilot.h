@@ -4,6 +4,9 @@
 #include <cstdint>
 
 namespace v8 {
+    // What to press to go after the nearest rival. Returns false if there isn't one. In v8_hooks.cpp.
+    bool chase_input(uint16_t& buttons, float& stick_x);
+
     // tick: 1/60 s steps since the game started.
     inline void autopilot(int tick, uint16_t& buttons, float& stick_x) {
         constexpr uint16_t kA = 0x8000, kB = 0x4000, kZ = 0x2000, kStart = 0x1000;
@@ -15,8 +18,9 @@ namespace v8 {
             if ((tick % 90) >= 60 && (tick % 90) < 66) buttons |= kStart;
             return;
         }
-        // Stay near the starting area and keep turning, so the rivals come to fight. Driving
-        // straight ahead only climbs the edge of the arena, away from everything.
+        if (chase_input(buttons, stick_x)) return;
+        // Without a rival, stay near the starting area and keep turning. Driving straight ahead only climbs the edge
+        // of the arena, away from everything.
         const int t = tick - 950;
         const int phase = t % 720;
         const bool backing = (phase >= 300 && phase < 360) || phase >= 660;

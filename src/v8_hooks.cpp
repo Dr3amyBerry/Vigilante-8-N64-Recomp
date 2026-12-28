@@ -2,6 +2,7 @@
 #include "v8_dlls.h"
 #include "v8_i18n.h"
 #include "v8_autopilot.h"
+#include "v8_net.h"
 #if __has_include("v8_combos.h")
 #include "v8_combos.h"
 #endif
@@ -10,6 +11,7 @@
 
 extern "C" void yield_self_1ms(uint8_t* rdram);
 extern "C" void func_801280C0(uint8_t* rdram, recomp_context* ctx);
+extern "C" void func_80138364(uint8_t* rdram, recomp_context* ctx);
 
 #include <algorithm>
 #include <atomic>
@@ -114,11 +116,6 @@ namespace {
     }
 }
 
-namespace {
-    bool sync_test();
-    void sync_begin(uint8_t* rdram);
-}
-
 // Has to be called before the first arena loads.
 void v8_set_initial_resolution(int mode) {
     if (mode >= 0 && mode <= 2) g_initial_resolution = mode;
@@ -153,7 +150,6 @@ extern "C" void v8_hook_load_dll_begin(uint8_t* rdram, recomp_context* ctx) {
     g_pending_dll_path = read_n64_cstring(rdram, path_addr);
     fprintf(stderr, "[V8] LoadDLL(\"%s\")\n", g_pending_dll_path.c_str());
     sync_resolution(rdram, g_pending_dll_path);
-    if (sync_test() && to_upper_ascii(g_pending_dll_path).rfind("TERRAIN\\", 0) == 0) sync_begin(rdram);
     fflush(stderr);
 }
 
@@ -381,55 +377,286 @@ bool v8_match_running() {
     return (now_ms() - g_match_time.load(std::memory_order_relaxed)) < 250;
 }
 
-// Test switch: plays a match with the same seed and the same buttons at each step, and prints a fingerprint of the
-// simulation. Two devices that print the same lines can share a match by sending only the buttons.
+// ---------- Several devices in the same match ----------
+// The whole game, menus included, runs in steps: one each time it reads the controllers. With the same seed and the same
+// buttons at each step, two devices compute the same match, as long as nothing depends on how fast each one goes. That's why
+// the clock of the game stops counting screen refreshes and moves with the steps.
 namespace {
     int test_number(const char* env, const char* property);
-    int g_sync_step = -1;
-    bool g_sync_pending = false;
+    bool g_step_match = false;    // The next controller read is a step of a match
+    bool g_step_waited = false;   // The game already waited for the screen since the last read
+    uint32_t g_step = 0;
+    uint32_t g_step_print = 2166136261u;
+    std::atomic<uint32_t> g_refreshes{ 0 };
+    v8::net::Pad g_step_pads[v8::net::kMaxPlayers];
 
+    constexpr gpr kClock = (gpr)(int32_t)0x80181740, kMatchClock = (gpr)(int32_t)0x8018152C;
+    constexpr gpr kSeed = (gpr)(int32_t)0x801829A0, kCars = (gpr)(int32_t)0x80198370;
+
+    int32_t g_seed_before_view = 0;
+    uint8_t g_seed_next_before_view = 0;
+
+    // Test switch: a single device that plays alone in steps and prints a fingerprint of the match.
     bool sync_test() {
         static const bool on = test_number("V8_SYNC", "debug.v8.sync") != 0;
         return on;
     }
 
-    void sync_begin(uint8_t* rdram) {
-        fprintf(stderr, "[Sync] begin\n"); fflush(stderr);
-        MEM_W(0, (gpr)(int32_t)0x801829A0) = 0x12345678;
-        MEM_B(4, (gpr)(int32_t)0x801829A0) = 0;
-        g_sync_step = 0;
+    bool in_steps() {
+        return sync_test() || v8::net::active();
     }
 
-    void sync_input(uint8_t* rdram) {
-        if (!g_sync_pending || g_sync_step < 0) return;
-        g_sync_pending = false;
-        uint16_t buttons = 0;
-        float x = 0.0f;
-        v8::autopilot(950 + g_sync_step, buttons, x);
+    void wait_refresh(uint8_t* rdram) {
+        static uint32_t last = 0;
+        for (int i = 0; i < 40 && g_refreshes.load(std::memory_order_relaxed) == last; i++) yield_self_1ms(rdram);
+        last = g_refreshes.load(std::memory_order_relaxed);
+    }
+
+    // It can't ask v8_match_running: that looks at the time, and one device may start a bit later than another.
+    uint32_t fingerprint(uint8_t* rdram, bool match) {
+        uint32_t value = 2166136261u;
+        const auto add = [&](uint32_t word) { value = (value ^ word) * 16777619u; };
+        add(MEM_W(0, kSeed));
+        add(MEM_W(0, kClock));
+        if (!match) return value;
+        for (int i = 0; i < 4; i++) {
+            const gpr car = MEM_W(i * 4, kCars);
+            if (static_cast<uint32_t>(car) - 0x80000000u >= 0x7FFF00u) continue;
+            for (int k = 0; k < 0x100; k += 4) {
+                // Addresses aren't part of the match: what each device draws also takes memory, so they can be different.
+                const uint32_t word = static_cast<uint32_t>(MEM_W(k, car));
+                add(word - 0x80000000u < 0x800000u ? 0 : word);
+            }
+        }
+        return value;
+    }
+
+    // The test driver goes after the nearest rival, shoots when it's in front and backs up when it's stuck.
+    std::atomic<uint32_t> g_chase{ 0 }; // Buttons in the low half, stick from -100 to 100 above, and bit 31 when it's valid
+
+    void chase(uint8_t* rdram, bool match) {
+        static float last_x = 0.0f, last_z = 0.0f, side = 1.0f;
+        static int steps = 0, backing = 0;
+        g_chase = 0;
+        const int player = v8::net::active() ? v8::net::local_player() : 0;
+        const gpr car = MEM_W(player * 4, kCars);
+        const auto valid = [](gpr address) { return static_cast<uint32_t>(address) - 0x80000000u < 0x7FFE00u && (address & 3) == 0; };
+        if (!match || MEM_W(0, (gpr)(int32_t)0x80191178) != 0 || !valid(car)) return;
+
+        // Same list and same conditions as the automatic aim of the game (func_801487D0).
+        const gpr teams = (gpr)(int32_t)0x801A0570;
+        const float x = float(MEM_W(0x24, car)), z = float(MEM_W(0x2C, car));
+        float best = 0.0f, dx = 0.0f, dz = 0.0f;
+        gpr node = MEM_W(0, (gpr)(int32_t)0x801A03B0);
+        for (int i = 0; i < 32 && valid(node) && MEM_W(0, node) != 0; i++, node = MEM_W(0, node)) {
+            const gpr other = MEM_W(8, node);
+            if (!valid(other) || other == car || MEM_BU(4, other) == 3 || (MEM_W(0, other) & 0x4000) == 0) continue;
+            const int id = MEM_H(6, other);
+            if (id < 0 && id >= -4 && MEM_B(-1 - id, teams) == MEM_B(player, teams)) continue;
+            const float ox = float(MEM_W(0x24, other)) - x, oz = float(MEM_W(0x2C, other)) - z;
+            const float distance = std::sqrt(ox * ox + oz * oz);
+            if (best == 0.0f || distance < best) { best = distance; dx = ox; dz = oz; }
+        }
+        if (best <= 0.0f) return;
+
+        // The third column of the matrix of the car points forward.
+        const float fx = float(MEM_H(0x14, car)), fz = float(MEM_H(0x20, car));
+        const float angle = std::atan2(fz * dx - fx * dz, fx * dx + fz * dz); // Positive: to the right
+        uint32_t buttons = 0;
+        float stick = std::clamp(angle * 1.6f, -1.0f, 1.0f);
+        if (++steps % 60 == 0) {
+            const float moved = std::sqrt((x - last_x) * (x - last_x) + (z - last_z) * (z - last_z));
+            if (backing == 0 && moved < 60000.0f) {
+                backing = 70;
+                side = -side;
+            }
+            last_x = x;
+            last_z = z;
+        }
+        if (backing > 0) {
+            backing--;
+            buttons |= 0x4000;
+            stick = side;
+        } else if (std::fabs(angle) > 1.0f && steps % 30 < 10) {
+            buttons |= 0x4000; // Turns faster
+        } else if (steps % 60 < 56) { // Some loads end on a "press a button" screen
+            buttons |= 0x8000;
+        }
+        if (std::fabs(angle) < 0.35f && steps % 60 < 45) buttons |= 0x2000;
+        g_chase = 0x80000000u | uint32_t(int(stick * 100.0f) + 100) << 16 | buttons;
+    }
+
+    void next_step(uint8_t* rdram) {
+        const uint32_t step = g_step;
+        if (v8::net::active()) {
+            while (!v8::net::ready()) yield_self_1ms(rdram);
+        }
+        if (step == 0) {
+            MEM_W(0, kSeed) = sync_test() ? 0x12345678 : v8::net::seed();
+            MEM_B(4, kSeed) = 0;
+        }
+        if (!g_step_match) {
+            if (!g_step_waited) {
+                // A loop that reads the controllers without waiting for the screen would go as fast as each device can.
+                wait_refresh(rdram);
+                MEM_W(0, kClock) = MEM_W(0, kClock) + 1;
+            }
+        }
+        const bool match = g_step_match;
+        g_step_match = g_step_waited = false;
+        // 0 quest, 1 arcade, 4 versus, 6 quest for two
+        static int mode = -1;
+        if (match && MEM_B(0, (gpr)(int32_t)0x80181561) != mode) {
+            mode = MEM_B(0, (gpr)(int32_t)0x80181561);
+            fprintf(stderr, "[Net] match in mode %d from step %u\n", mode, step);
+            fflush(stderr);
+        }
+
+        if (sync_test()) {
+            uint16_t buttons = 0;
+            float x = 0.0f;
+            v8::autopilot(static_cast<int>(step), buttons, x);
+            g_step_pads[0] = { buttons, static_cast<int8_t>(x * 80.0f), 0 };
+        } else {
+            // Test switch: this player drives alone during the match, and the menus are left to the real controls.
+            static const bool drive = test_number("V8_DRIVE", "debug.v8.drive") != 0;
+            if (drive && v8_match_running()) {
+                uint16_t buttons = 0;
+                float x = 0.0f;
+                v8::autopilot(950 + static_cast<int>(step), buttons, x);
+                v8::net::capture(buttons, x, 0.0f);
+            }
+            v8::net::push_local(step);
+            while (!v8::net::read(step, g_step_pads)) yield_self_1ms(rdram);
+        }
+
+        // The game takes one sample out of a ring of 8 that is filled in the background.
         const uint32_t written = MEM_BU(0, (gpr)(int32_t)0x80190281);
         const uint32_t read = MEM_BU(0, (gpr)(int32_t)0x8019116C);
         const gpr sample = (gpr)(int32_t)(0x801911D8 + (written == read ? read : (read + 1) & 7) * 24);
-        MEM_H(0, sample) = static_cast<int16_t>(buttons);
-        MEM_B(2, sample) = static_cast<int8_t>(x * 80.0f);
-        MEM_B(3, sample) = 0;
-
-        static uint32_t total = 2166136261u;
-        const auto add = [](uint32_t value) { total = (total ^ value) * 16777619u; };
-        add(MEM_W(0, (gpr)(int32_t)0x801829A0));
-        uint32_t cars = 2166136261u;
+        const int players = sync_test() ? 1 : v8::net::players();
         for (int i = 0; i < 4; i++) {
-            const gpr car = MEM_W(i * 4, (gpr)(int32_t)0x80198370);
-            if (g_sync_step == 0) { fprintf(stderr, "[Sync] car %d at %08X\n", i, static_cast<uint32_t>(car)); fflush(stderr); }
-            if (static_cast<uint32_t>(car) - 0x80000000u >= 0x7FFF00u) continue;
-            for (int k = 0; k < 0x100; k += 4) cars = (cars ^ static_cast<uint32_t>(MEM_W(k, car))) * 16777619u;
+            const v8::net::Pad pad = i < players ? g_step_pads[i] : v8::net::Pad{};
+            MEM_H(i * 6, sample) = static_cast<int16_t>(pad.buttons & ~(v8::net::Pad::kCombo1 | v8::net::Pad::kCombo2));
+            MEM_B(i * 6 + 2, sample) = pad.x;
+            MEM_B(i * 6 + 3, sample) = pad.y;
+            MEM_B(i * 6 + 4, sample) = i < players ? 0 : 8;
         }
-        add(cars);
-        if (g_sync_step < 5 || g_sync_step % 60 == 0) {
-            fprintf(stderr, "[Sync] %d rng %08X cars %08X total %08X\n", g_sync_step,
-                    static_cast<uint32_t>(MEM_W(0, (gpr)(int32_t)0x801829A0)), cars, total);
-            fflush(stderr);
+
+        // Test switch: writes the state of every step of the first part of the match, to compare two devices word by word.
+        static const int trace = test_number("V8_TRACE", "debug.v8.trace"); // 1: 900 steps of the cars. Above: that many.
+        static int traced = 0;
+        if (trace) {
+            fprintf(stderr, "[P] %u m%d %X %X %04X%02X%02X %04X%02X%02X\n", step, match ? 1 : 0, static_cast<uint32_t>(MEM_W(0, kClock)), static_cast<uint32_t>(MEM_W(0, kSeed)),
+                    g_step_pads[0].buttons, uint8_t(g_step_pads[0].x), uint8_t(g_step_pads[0].y), g_step_pads[1].buttons, uint8_t(g_step_pads[1].x), uint8_t(g_step_pads[1].y));
         }
-        g_sync_step++;
+        if (trace && v8_match_running() && MEM_W(0, (gpr)(int32_t)0x80191178) == 0 && traced < (trace == 1 ? 900 : trace)) {
+            traced++;
+            for (int i = 0; i < 2; i++) {
+                const gpr car = MEM_W(i * 4, kCars);
+                if (static_cast<uint32_t>(car) - 0x80000000u >= 0x7FFF00u) continue;
+                char line[700];
+                int length = std::snprintf(line, sizeof(line), "[T] %u %d %X", step, i, static_cast<uint32_t>(MEM_W(0, kSeed)));
+                for (int k = 0; k < 0x100; k += 4) length += std::snprintf(line + length, sizeof(line) - length, " %X", static_cast<uint32_t>(MEM_W(k, car)));
+                fprintf(stderr, "%s\n", line);
+            }
+        }
+        if (step % 60 == 0) {
+            const uint32_t value = fingerprint(rdram, match);
+            // The cars of the last checks, to find out later what was different.
+            static struct { uint32_t step; int32_t words[v8::net::kMaxPlayers][64]; } kept[8] = {};
+            auto& state = kept[step / 60 % 8];
+            state.step = step;
+            for (int i = 0; i < v8::net::kMaxPlayers; i++) {
+                const gpr car = MEM_W(i * 4, kCars);
+                const bool valid = match && static_cast<uint32_t>(car) - 0x80000000u < 0x7FFF00u;
+                for (int k = 0; k < 64; k++) state.words[i][k] = valid ? MEM_W(k * 4, car) : 0;
+            }
+            static uint32_t reported = 0;
+            static int reports = 0;
+            const uint32_t different = v8::net::different_step();
+            const auto& bad = kept[different / 60 % 8];
+            if (different != reported && bad.step == different && reports < 3) {
+                reported = different;
+                reports++;
+                for (int i = 0; i < v8::net::players(); i++) {
+                    char line[700];
+                    int length = std::snprintf(line, sizeof(line), "[D] %u %d", different, i);
+                    for (int k = 0; k < 64; k++) length += std::snprintf(line + length, sizeof(line) - length, " %X", static_cast<uint32_t>(bad.words[i][k]));
+                    fprintf(stderr, "%s\n", line);
+                }
+            }
+            g_step_print = (g_step_print ^ value) * 16777619u;
+            if (sync_test()) {
+                fprintf(stderr, "[Sync] %u clock %d seed %08X total %08X\n", step, static_cast<int>(MEM_W(0, kClock)),
+                        static_cast<uint32_t>(MEM_W(0, kSeed)), g_step_print);
+                fflush(stderr);
+            } else {
+                v8::net::check(step, value);
+            }
+        }
+        g_step++;
+    }
+}
+
+extern "C" gpr v8_hook_clock(uint8_t* rdram, gpr next) {
+    (void)rdram;
+    g_refreshes.fetch_add(1, std::memory_order_relaxed);
+    return in_steps() ? SUB32(next, 1) : next;
+}
+
+extern "C" void v8_hook_wait_screen(uint8_t* rdram) {
+    if (!in_steps()) return;
+    MEM_W(0, kClock) = MEM_W(0, kClock) + 1;
+    g_step_waited = true;
+}
+
+// The search of the way of the rivals gives up after one frame of real time, so each device would get as far as it can.
+// The game also knows how to count turns (it does it in the demos), with this same conversion.
+extern "C" void v8_hook_path(recomp_context* ctx) {
+    if (!in_steps() || (ctx->r7 & 2) != 0) return;
+    ctx->r6 = (gpr)(int32_t)(static_cast<uint32_t>(ctx->r6) >> 11);
+    ctx->r7 |= 2;
+}
+
+// Each device shows one player across the whole screen, instead of splitting it.
+extern "C" void v8_hook_views(uint8_t* rdram) {
+    if (v8::net::active()) MEM_W(0, (gpr)(int32_t)0x80181530) = 0;
+}
+
+extern "C" void v8_hook_view(uint8_t* rdram, recomp_context* ctx) {
+    if (!v8::net::active() || v8::net::players() == 0) return;
+    const gpr car = MEM_W(v8::net::local_player() * 4, kCars);
+    if (car != 0) ctx->r16 = car;
+    // Each device draws something different, and that can't change the match.
+    g_seed_before_view = MEM_W(0, kSeed);
+    g_seed_next_before_view = MEM_BU(4, kSeed);
+}
+
+// The automatic aim looks from the camera of each player, and the game only places the ones that it draws.
+extern "C" void v8_hook_view_cameras(uint8_t* rdram, recomp_context* ctx) {
+    const int players = v8::net::active() ? v8::net::players() : 0, local = v8::net::local_player();
+    for (int i = 1; i <= players; i++) {
+        const int player = (local + i) % players; // The one on the screen goes last: its camera is the one that stays
+        const gpr car = MEM_W(player * 4, kCars);
+        if (static_cast<uint32_t>(car) - 0x80000000u >= 0x7FFF00u) continue;
+        const gpr camera = MEM_W(0xE0, car);
+        recomp_context call = *ctx;
+        call.r4 = MEM_BU(0xD1, car) == 2 ? MEM_W(0xF8, car) : camera;
+        call.r5 = MEM_H(0x8A, camera);
+        func_80138364(rdram, &call);
+        for (int k = 0; k < 32; k += 4) MEM_W(k + player * 32, (gpr)(int32_t)0x80198258) = MEM_W(k, (gpr)(int32_t)0x80198210);
+    }
+}
+
+extern "C" void v8_hook_view_end(uint8_t* rdram) {
+    if (!v8::net::active() || v8::net::players() == 0) return;
+    MEM_W(0, kSeed) = g_seed_before_view;
+    MEM_B(4, kSeed) = static_cast<int8_t>(g_seed_next_before_view);
+    // Mark of a car that isn't drawn, as when the camera is inside. With several views the game clears it in all of them.
+    for (int player = 0; player < v8::net::players(); player++) {
+        const gpr car = MEM_W(player * 4, kCars);
+        if (static_cast<uint32_t>(car) - 0x80000000u < 0x7FFF00u && (MEM_W(0, car) & 0x1000000) == 0) MEM_W(0, car) = MEM_W(0, car) & ~2;
     }
 }
 
@@ -439,15 +666,16 @@ extern "C" gpr v8_hook_wait_tick(uint8_t* rdram, gpr elapsed) {
     // Demos have their own wait. The limit avoids hanging if the refresh counter stops.
     if (MEM_W(0, (gpr)(int32_t)0x80191178) != 0) return elapsed;
     g_match_time.store(now_ms(), std::memory_order_relaxed);
+    if (in_steps()) {
+        // Always one step per frame, however long it took.
+        wait_refresh(rdram);
+        MEM_W(0, kClock) = MEM_W(0, kMatchClock) + 1;
+        g_step_match = true;
+        return 1;
+    }
     for (int i = 0; elapsed == 0 && i < 20; i++) {
         yield_self_1ms(rdram);
         elapsed = SUB32(MEM_W(0, (gpr)(int32_t)0x80181740), MEM_W(0, (gpr)(int32_t)0x8018152C));
-    }
-    if (sync_test()) {
-        // Always one step per frame. The screen refreshes that were missed are forgotten.
-        if (elapsed != 0) MEM_W(0, (gpr)(int32_t)0x80181740) = MEM_W(0, (gpr)(int32_t)0x8018152C) + 1;
-        g_sync_pending = elapsed != 0;
-        return elapsed != 0 ? 1 : 0;
     }
     return elapsed;
 }
@@ -456,7 +684,13 @@ extern "C" void v8_hook_poll_yield(uint8_t* rdram) {
     // Cooperative preemption point for tight controller-polling spin loops (e.g. L_8050E2CC).
     // If no new controller ring-buffer sample has arrived yet, wait up to 1ms for external
     // VI/SI/AI/SP events so the higher-priority Audio, VI, and Controller threads run smoothly.
-    if (sync_test()) sync_input(rdram);
+    chase(rdram, in_steps() ? g_step_match : v8_match_running());
+    if (in_steps()) {
+        // Nothing may run between writing the sample and the game reading it: a read of the local controller would slip in.
+        ultramodern::check_running_queue(rdram);
+        next_step(rdram);
+        return;
+    }
     uint8_t write_idx = rdram[0x190281u ^ 3u];
     uint8_t read_idx  = rdram[0x19116Cu ^ 3u];
     if (write_idx == read_idx) {
@@ -464,6 +698,14 @@ extern "C" void v8_hook_poll_yield(uint8_t* rdram) {
     } else {
         ultramodern::check_running_queue(rdram);
     }
+}
+
+bool v8::chase_input(uint16_t& buttons, float& stick_x) {
+    const uint32_t value = g_chase;
+    if ((value & 0x80000000u) == 0) return false;
+    buttons = uint16_t(value);
+    stick_x = float(int((value >> 16) & 0xFF) - 100) / 100.0f;
+    return true;
 }
 
 // ---------- Combo buttons ----------
@@ -511,13 +753,19 @@ int v8_combo_state() {
 
 void v8_request_combo(int combo) {
     if (combo < 1 || combo > 2) return;
+    if (v8::net::active()) {
+        v8::net::capture_combo(combo); // It comes back to every device as one more button
+        return;
+    }
     g_combo_request_time.store(now_ms(), std::memory_order_relaxed);
     g_combo_request.store(combo, std::memory_order_release);
 }
 
 extern "C" void v8_hook_combo(uint8_t* rdram, recomp_context* ctx) {
     const gpr car = ctx->r19;
-    if (MEM_H(6, car) != -1) return; // First player only
+    const int player = -1 - MEM_H(6, car); // The rivals of the machine have positive numbers
+    const bool net = v8::net::active();
+    if (net ? player < 0 || player >= v8::net::players() : player != 0) return;
 
     const uint32_t slot = MEM_BU(0xB3, car);
     const gpr weapon = slot < 3 ? MEM_W(0x110 + slot * 4, car) : 0;
@@ -532,8 +780,26 @@ extern "C" void v8_hook_combo(uint8_t* rdram, recomp_context* ctx) {
     }
     const bool reloading = MEM_HU(0xAE, car) != 0;
     const int64_t now = now_ms();
-    g_combo_state.store(type == 0 ? 0 : type | (ammo >= combo_min_ammo && !reloading ? 0x100 : 0), std::memory_order_relaxed);
-    g_combo_state_time.store(now, std::memory_order_relaxed);
+    if (!net || player == v8::net::local_player()) {
+        g_combo_state.store(type == 0 ? 0 : type | (ammo >= combo_min_ammo && !reloading ? 0x100 : 0), std::memory_order_relaxed);
+        g_combo_state_time.store(now, std::memory_order_relaxed);
+    }
+    if (net) {
+        // Every device fires it at the same step, so the time is counted in steps.
+        static struct { int combo; uint32_t limit; } requests[v8::net::kMaxPlayers];
+        auto& request = requests[player];
+        const uint16_t buttons = g_step_pads[player].buttons;
+        if (buttons & (v8::net::Pad::kCombo1 | v8::net::Pad::kCombo2)) request = { buttons & v8::net::Pad::kCombo1 ? 1 : 2, g_step + 30 };
+        if (request.combo == 0) return;
+        if (type == 0 || g_step > request.limit) {
+            request.combo = 0;
+        } else if (!reloading) {
+            MEM_W(4, ctx->r23) = weapon_combos[type - 1].sequence[request.combo - 1];
+            ctx->r21 |= 0x20000;
+            request.combo = 0;
+        }
+        return;
+    }
 
     // Test switch: 1 fires every combo of every weapon in turn, 2 only the second one.
     static const int test = test_number("V8_COMBO", "debug.v8.combo");

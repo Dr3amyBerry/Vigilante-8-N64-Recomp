@@ -101,7 +101,35 @@ En el TECNO, Fluido no gana nada, porque la GPU no es el límite. Está pensado 
 
 ## Multijugador en red local
 
-Todavía no existe. Esto es lo comprobado antes de empezarlo.
+**Ya funciona entre dos aparatos**, cada uno con su vista, su HUD y su blanco a pantalla completa. Falta la pantalla para crear o unirse a una partida: por ahora se activa con un interruptor de prueba. Probado entre el TECNO y el PC por Wi-Fi, a 60 FPS casi fijos: Versus (11.400 pasos iguales, y otra partida entera hasta volver al menú) y la **campaña de dos** (2 JUGADORES → Misión, 6.979 pasos iguales en Ski Resort, con rivales).
+
+Orden acordado: partida de dos, launcher para conectarse (Android y Windows), hasta cuatro jugadores, pistas y coches propios compartidos antes de empezar, y campaña de dos.
+
+### Cómo funciona
+
+- Cada aparato ejecuta el juego entero, menús incluidos, y **solo viajan los botones** ([v8_net.cpp](../src/v8_net.cpp), UDP, puerto 27864). El servidor reparte la semilla y reenvía los botones de los demás.
+- El juego avanza un paso cada vez que lee los mandos, y espera hasta tener los botones de todos para ese paso. Cada botón se usa 2 pasos después de pulsarlo (33 ms), que es el margen para que llegue.
+- El reloj del juego (`0x80181740`) deja de contar refrescos de pantalla y avanza con los pasos.
+- Vista única: se fuerza una sola vista (`0x80181530`) y se elige el coche del jugador local (`0x8012C714`).
+- Cada 60 pasos se compara una huella de la partida. El registro escribe `same match` o `THE MATCHES ARE DIFFERENT`.
+- En red, todos usan el mismo modo de resolución del juego, porque forma parte de su estado.
+
+### Fallos que ya se encontraron
+
+- **Partidas que se separaban** (2 de 8). Entre escribir los botones de un paso y leerlos, el juego cedía el turno, y a veces entraba una lectura del mando local. Ahora no se cede en ese punto: 9 partidas seguidas idénticas, comparadas paso a paso.
+- **Rivales que dependían de la velocidad del aparato.** Su búsqueda de caminos (`func_8013F07C`) se rinde al pasar un cuadro de tiempo real. El juego también sabe contar vueltas (lo hace en las demos), y en red se usa esa cuenta.
+- **Cierre en Windows** a los 98 segundos. `recvfrom` con tiempo límite puede terminar después de rendirse y escribir en la pila del hilo. Ahora se espera con `WSAPoll`.
+
+- **Campaña de dos que se separaba siempre.** El apuntado automático (`func_801487D0`) mira desde la cámara de cada jugador (`0x80198258`, 32 bytes por jugador), y el juego solo la calcula al dibujar esa vista. Ahora cada aparato coloca las cámaras de todos y dibuja solo la suya.
+- **Dibujar no debe cambiar la partida.** Cada aparato dibuja otra cosa, así que el azar se guarda antes de dibujar y se restaura después, y la marca de coche oculto (bit 2) se limpia en todos los coches.
+
+Cuando dos partidas se separan, el registro guarda en líneas `[D]` los coches de esa comprobación. Comparando las de los dos aparatos se ve qué dato cambió.
+
+### Para probarlo
+
+`V8_NET=host:2` en el servidor y `V8_NET=join:IP` en el otro (`debug.v8.net` en Android). `V8_DRIVE=1` conduce solo, y `V8_TRACE=1` escribe el estado de cada paso para comparar dos registros.
+
+### Lo comprobado antes de empezar
 
 - **Dos aparatos calculan la misma partida.** Con la misma semilla de azar, un paso por cuadro y los mismos botones, dos copias en el PC y el TECNO dieron huellas idénticas: 2.640 pasos entre las dos del PC y 2.100 entre el PC y el teléfono, sin ninguna diferencia. Solo se ha probado en Ski Resort, con un jugador y rivales de la máquina.
 - **Basta con enviar botones.** La partida avanza en pasos fijos de 1/60 s y en cada uno lee una muestra de los cuatro mandos (`func_80128A3C`, muestras en `0x801911D8`, 6 bytes por mando). Ahí se pueden poner los botones que llegan por la red.
@@ -342,7 +370,7 @@ En Windows, una prueba con la ventana oculta dio entre 59 y 60,5 presentaciones 
 | `--4:3` | Formato original en lugar de pantalla ancha |
 | `V8_INPUT="100:8000,300:0100:16"` | Variable de entorno que pulsa botones sola: cuadro, máscara en hexadecimal y duración. Sirve para llegar a cualquier menú |
 | `--classic` | Cadencia del juego, sin objetivo de 60 FPS |
-| `--test-gameplay` | Entra solo en una partida, gira cerca de los rivales y dispara |
+| `--test-gameplay` | Entra solo en una partida, persigue al rival más cercano y dispara |
 | `--size 1200x540` | Tamaño de la ventana, para probar otras proporciones |
 
 Con `V8_DEMO_CAPTURE=primero:largo:paso` la ventana queda oculta y se guardan imágenes `captura-NNNNNN-ANCHOxALTO.raw` (BGRA) en la carpeta actual. Por ejemplo, `700:60:1` guarda 60 cuadros seguidos desde el 700. Llega solo al título y a las demos o, con `--test-gameplay`, a una partida. Hay que cerrar el proceso a mano.
@@ -379,7 +407,7 @@ python tools/cuadros_rotos.py carpeta
 
 Lista los cuadros sueltos que no encajan con sus vecinos, cada uno con su línea del registro. Hay que grabar desde antes de abrir el juego. En 80 segundos de Ski Resort en el TECNO, la versión sin arreglar marcó 25 cuadros, y la actual ninguno en 60 segundos, incluidos los menús. El registro también indica qué memoria se dibuja (`draw`), cuál se muestra (`show`) y qué imágenes se retienen (`hold`).
 
-Para que el teléfono juegue solo, ejecuta `adb shell setprop debug.v8.autoplay 1` y vuelve a abrir el juego. Con `0` se desactiva. Con `2` solo recorre los menús y luego deja el control a la pantalla táctil, para probar los botones. Es el mismo piloto que `--test-gameplay`, en `include/v8_autopilot.h`. El anterior solo subía la montaña del borde, sin combate: sus cifras no se pueden comparar con las nuevas.
+Para que el teléfono juegue solo, ejecuta `adb shell setprop debug.v8.autoplay 1` y vuelve a abrir el juego. Con `0` se desactiva. Con `2` solo recorre los menús y luego deja el control a la pantalla táctil, para probar los botones. Es el mismo piloto que `--test-gameplay`, en `include/v8_autopilot.h`. Desde el 28 de diciembre de 2026 persigue al rival más cercano, dispara cuando lo tiene delante y retrocede si se atasca (`chase`, en `src/v8_hooks.cpp`). Antes giraba cerca de la salida, y al principio solo subía la montaña del borde: las cifras de rendimiento de cada piloto no se pueden comparar entre sí.
 
 Para ver los registros, usa `adb logcat -s V8Recomp V8Stdio`.
 

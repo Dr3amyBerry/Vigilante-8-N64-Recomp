@@ -122,3 +122,6 @@ Lo que conviene comprobar pronto, por orden:
 13. **Al salir, los hilos del juego siguen vivos.** Nadie los espera. No se puede liberar nada que usen, ni cerrar el sonido con su candado cogido.
 14. **Guardar las pulsaciones hasta que el juego las lea.** Si solo se guarda el estado actual, un toque muy corto se pierde. La configuración de los controles de Android no depende del juego y sirve para los dos.
 15. **Comprobar pronto si la partida es repetible.** Misma semilla, un paso por cuadro y mismos botones deben dar la misma huella en el PC y en el teléfono. En el primero salió exacta, y eso permite un multijugador que solo envía botones.
+16. **Buscar lo que depende del tiempo real antes de hacer el multijugador.** Basta con ver quién llama a `osGetCount`. En el primero, la búsqueda de caminos de los rivales tenía un límite en tiempo y otro en vueltas.
+17. **No ceder el turno entre escribir los botones y que el juego los lea.** Otro hilo puede meter una lectura del mando local y separar las partidas.
+18. **Comparar el estado paso a paso.** Un interruptor que escriba los coches en cada paso señala el paso exacto en que dos partidas se separan, y casi siempre la causa.

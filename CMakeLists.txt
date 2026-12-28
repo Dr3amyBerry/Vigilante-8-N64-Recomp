@@ -59,6 +59,7 @@ set(V8_COMMON_SOURCES
     src/register_overlays.cpp
     src/v8_hooks.cpp
     src/v8_i18n.cpp
+    src/v8_net.cpp
     src/n_aspMain_rsp.cpp
     RecompiledFuncs/lookup.cpp
 )
@@ -100,7 +101,7 @@ target_link_libraries(${V8_TARGET} PRIVATE
 if(ANDROID)
     target_link_libraries(${V8_TARGET} PRIVATE android aaudio log)
 elseif(WIN32)
-    target_link_libraries(${V8_TARGET} PRIVATE SDL2 dwmapi d3dcompiler winmm)
+    target_link_libraries(${V8_TARGET} PRIVATE SDL2 dwmapi d3dcompiler winmm ws2_32)
     add_custom_command(TARGET Vigilante8Recomp POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
             "${SDL2_WIN32_DEPS}/lib/x64/SDL2.dll"
