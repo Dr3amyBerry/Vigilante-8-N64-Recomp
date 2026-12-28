@@ -364,11 +364,22 @@ extern "C" int v8_hook_music_invalid(uint8_t* rdram, recomp_context* ctx) {
     return 1;
 }
 
+static std::atomic<int64_t> g_match_time{ -1000 };
+
+static int64_t now_ms() {
+    return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
+bool v8_match_running() {
+    return (now_ms() - g_match_time.load(std::memory_order_relaxed)) < 250;
+}
+
 extern "C" gpr v8_hook_wait_tick(uint8_t* rdram, gpr elapsed) {
     // The simulation advances once per screen refresh. If none has passed, the game draws the
     // same instant again, which wastes half of the work and overwrites the buffer on screen.
     // Demos have their own wait. The limit avoids hanging if the refresh counter stops.
     if (MEM_W(0, (gpr)(int32_t)0x80191178) != 0) return elapsed;
+    g_match_time.store(now_ms(), std::memory_order_relaxed);
     for (int i = 0; elapsed == 0 && i < 20; i++) {
         yield_self_1ms(rdram);
         elapsed = SUB32(MEM_W(0, (gpr)(int32_t)0x80181740), MEM_W(0, (gpr)(int32_t)0x8018152C));
@@ -414,11 +425,6 @@ namespace {
     std::atomic<int64_t> g_combo_state_time{ 0 };
     std::atomic<int> g_combo_request{ 0 };
     std::atomic<int64_t> g_combo_request_time{ 0 };
-
-    int64_t now_ms() {
-        return std::chrono::duration_cast<std::chrono::milliseconds>(
-            std::chrono::steady_clock::now().time_since_epoch()).count();
-    }
 
     int test_number(const char* env, const char* property) {
         const char* value = std::getenv(env);

@@ -27,7 +27,7 @@ Los escenarios y menús de Vigilante 8 son 13 módulos DLL comprimidos que el ju
 
 | Problema | Qué se sabe |
 | --- | --- |
-| 60 FPS sostenidos en Android | El juego dibujaba el doble de cuadros de los que se veían. Ya está corregido. El TECNO va de 19 a 50 FPS en partida, según la zona. Ver [Rendimiento](#rendimiento) |
+| 60 FPS sostenidos en Android | El juego dibujaba el doble de cuadros de los que se veían. Ya está corregido. El TECNO va a entre 57 y 60 de media en las 11 arenas, con bajones cortos en algunas. Ver [Última pasada](#última-pasada) |
 | Pantalla ancha en Android | Corregida y comprobada en Windows en las 11 arenas. En el TECNO se ha visto en cinco: Ski Resort, Casino City, Secret Base, Hoover Dam y Wild West |
 | Parpadeo de texturas y z-fighting | Una causa probable, ya corregida: el juego dibujaba sobre la imagen que se estaba mostrando. En 60 cuadros seguidos de Oil Field no hay parpadeo; en Ski Resort solo queda el de los bordes finos de árboles y huellas. Falta confirmarlo en el TECNO |
 | Logo al volver de la demo | Confirmado en Windows con una captura del título. Falta verlo en el TECNO |
@@ -158,6 +158,33 @@ Comprobado: 20 de 20 capturas idénticas píxel a píxel en Windows con y sin so
 
 Para volver a esperar a la GPU: `adb shell setprop debug.v8.sinsolape 1` y abrir de nuevo el juego. En Windows está apagado, porque ya va a 60; se enciende con `V8_SOLAPE=1`.
 
+#### Última pasada
+
+Medido el 27 de diciembre de 2026 en el TECNO: Ultra, 60 FPS, sin grabar, unos 20 segundos por arena y a 39-41 °C.
+
+| Arena | Media | Mínimo |
+| --- | --- | --- |
+| Secret Base, Wild West, Sand Factory, Valley Farms | 60,0 | 60,0 |
+| Oil Fields | 59,9 | 59,0 |
+| Aircraft Graveyard | 59,8 | 58,5 |
+| Canyonlands | 59,7 | 58,1 |
+| Hoover Dam | 59,1 | 53,2 |
+| Ski Resort (10 partidas) | 58,9 | 40,9 |
+| Casino City | 58,5 | 56,3 |
+| Super Dreamland | 58,2 | 54,6 |
+
+Qué se cambió:
+
+- **Ritmo fijo en partida.** Tras unos cuadros lentos, RT64 creía que el juego iba a 30 FPS. Empezaba a crear cuadros intermedios y apagaba el solape, y ya no se recuperaba: Canyonlands se quedaba en 30. Ahora una partida siempre se trata como un juego de 60 (`v8_match_running`).
+- **Menos huellas de memoria.** Calcularlas ocupaba 300 de cada 1000 ms del hilo gráfico. Las de texturas se guardan (0 diferencias en unos 2,9 millones de comparaciones) y, en partida, los búferes que van a la pantalla se comprueban por muestras. Solo en Android.
+- **Texturas nuevas.** El hilo gráfico esperaba entre 2 y 16 ms a que se subieran. Ahora espera el que dibuja, que es quien las necesita.
+- **La GPU espera a la pantalla por sí sola.** Se quedaba parada 4 o 5 ms por cuadro hasta que la CPU confirmaba la presentación. Con un semáforo, Canyonlands pasó de 58,1 a 59,5 de media en tres partidas alternas.
+- **Núcleos rápidos** para el hilo gráfico: de 57,8-58,5 a 59,0-59,4. Moviendo también el hilo que dibuja, el resultado era peor.
+
+En una partida seguida de unos 5 minutos en Ski Resort la media fue de 59,0 (antes 54,7): 87 de 118 lecturas en 59 o más, y una sola por debajo de 50 (49,0). Sin cierres, con la memoria estable en unos 425 MB y la batería a 38-39 °C.
+
+**Lo que queda.** El bajón de Ski Resort dura de 2 a 4 segundos y sale en cerca de la mitad de las partidas. Coincide con los cambios del icono del coche: el juego lo dibuja en cada cuadro, hay que copiarlo y la GPU se vacía cada vez. Se probó a dejar que las escenas 3D siguieran solapándose durante ese tiempo; la media no cambió (58,7 frente a 58,9) y se retiró.
+
 Quitar la copia obligó a resolver tres cosas:
 
 - **Destellos de lente.** El juego lee la profundidad de unos pocos píxeles para saber si algo tapa la luz. `DepthProbe` contesta con los triángulos de la escena, sin usar la GPU. Coincidió con la copia en 146 de 148 lecturas; las otras 2 pueden venir de texturas con huecos, que la sonda trata como macizas.
@@ -166,7 +193,7 @@ Quitar la copia obligó a resolver tres cosas:
 
 Para comparar con la variante antigua: `adb shell setprop debug.v8.copia 1` y volver a abrir el juego. Windows conserva la copia, porque ya va a 60.
 
-**Descartado con datos:** el emparejado de cuadros no llega al 1 %, y fijar el hilo gráfico a los núcleos grandes no dio una mejora clara. Quitar el descarte por profundidad de cada píxel tampoco baja el tiempo de GPU. Con un sombreado mínimo la escena sigue costando unos 15,7 ms, así que la mayor parte no son las texturas. El sonido usa el 20 % de un núcleo, pero va en paralelo y no frena.
+**Descartado con datos:** el emparejado de cuadros no llega al 1 %. Quitar el descarte por profundidad de cada píxel tampoco baja el tiempo de GPU. Con un sombreado mínimo la escena sigue costando unos 15,7 ms, así que la mayor parte no son las texturas. El sonido usa el 20 % de un núcleo, pero va en paralelo y no frena.
 
 Para repetirlo, el APK permite usar `simpleperf` por USB sin root.
 
@@ -233,6 +260,7 @@ En Windows, una prueba con la ventana oculta dio entre 59 y 60,5 presentaciones 
 | Cuadros dibujados dos veces en partida | El bucle no esperaba al refresco de pantalla | `v8_hook_wait_tick` | `src/v8_hooks.cpp` |
 | Franja de píxeles ajenos en el borde inferior | Se mostraban filas que el juego no había escrito | Limitar la imagen a la altura escrita | `rt64.patch` |
 | Ritmo irregular en Windows | `Sleep()` redondea y puede saltarse un cuadro entero | Temporizador de alta resolución | `N64ModernRuntime.patch` |
+| Un cuadro del menú ampliado y a rayas al cambiar de pantalla | Mientras se dibujaban cuadros intermedios, cualquier imagen se daba por buena sin comprobarla, aunque fuera otra que aún no estaba dibujada | `shouldHoldPresent` solo se salta la comprobación en la imagen que se está dibujando. Visto una vez en el TECNO; tras el arreglo no ha salido en 6 grabaciones | `rt64.patch` |
 | Pausas al presentar | La CPU esperaba a la GPU antes de enviar la imagen, y las colas esperaban en bucle activo | Presentar con semáforo y usar variables de condición | `rt64.patch` |
 | Cierre por división entre cero | La N64 no se detiene al dividir entre cero; un PC sí | Reproducir el resultado de la consola | `N64Recomp.patch` |
 | Bloqueo en los menús por el Controller Pak | El juego consultaba directamente un hardware que no existe | Responder «sin memoria conectada» | Configuración local de N64Recomp |

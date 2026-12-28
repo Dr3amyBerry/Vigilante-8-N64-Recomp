@@ -16,6 +16,8 @@
 #include "gbi/rt64_gbi.h"
 #include "hle/rt64_application.h"
 #include "common/rt64_black_box.h"
+#include "common/rt64_thread.h"
+#include "v8_hooks.h"
 #include "ultramodern/config.hpp"
 #include "ultramodern/renderer_context.hpp"
 #include "ultramodern/ultramodern.hpp"
@@ -277,6 +279,8 @@ namespace v8 {
         void send_dl(const OSTask* task) override {
             if (!app || !task) return;
             static bool logged_gbi = false;
+            static const bool fast_cores = (RT64::Thread::preferFastCores(), true);
+            (void)fast_cores;
             app->state->rsp->reset();
             app->interpreter->loadUCodeGBI(task->t.ucode & 0x3FFFFFF, task->t.ucode_data & 0x3FFFFFF, true);
             if (!logged_gbi) {
@@ -285,6 +289,9 @@ namespace v8 {
                 fflush(stderr);
                 logged_gbi = true;
             }
+            // A match always aims for 60. Otherwise a few slow frames in a row make RT64 take it for a game that runs at 30: it
+            // starts generating frames in between, which is slower, and the match can't get back to full speed.
+            app->state->extended.refreshRate = v8_match_running() ? 60 : UINT16_MAX;
             app->processDisplayLists(app->core.RDRAM, task->t.data_ptr & 0x3FFFFFF, 0, true);
             dl_frames++;
         }

@@ -109,3 +109,8 @@ Lo que conviene comprobar pronto, por orden:
 3. **Pasadas de dibujo separadas.** En la GPU de un móvil, un simple borrado en una pasada aparte cuesta casi 3 ms.
 4. **CPU y GPU en fila.** Si el hilo que dibuja espera a la GPU antes de preparar la escena siguiente, los dos tiempos se suman. Solaparlos fue la mayor mejora de todas: de 27 a 57 FPS. Lo hace RT64, así que debería servir tal cual si el segundo juego dibuja de forma parecida.
 5. **La GPU parada a ratos también va más lenta.** Al mantenerla ocupada, cada escena pasó a costar menos de la mitad. Un tiempo de GPU alto no siempre significa que la escena sea pesada.
+6. **RT64 adivina a cuántos FPS va el juego.** Si se equivoca tras unos cuadros lentos, crea cuadros intermedios y no se recupera. Hay que decirle el ritmo cuando se está en partida.
+7. **Las huellas de memoria cuestan más de lo que parece.** Eran un tercio del hilo gráfico.
+8. **Buscar esperas en el hilo equivocado.** Quien espera debe ser el que necesita el resultado, y si puede ser la GPU con un semáforo, mejor que la CPU.
+9. **Las imágenes que el juego dibuja para el HUD**, como el icono del coche, vacían la GPU cada vez que cambian. Es lo último que queda por resolver en el primero.
+10. **Una o dos partidas a 60 no demuestran nada.** Los bajones intermitentes salían en la mitad de las partidas. Hacen falta al menos cuatro o cinco antes de decir que un cambio mejora o empeora.

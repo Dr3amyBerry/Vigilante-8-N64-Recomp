@@ -4,7 +4,7 @@ El detalle técnico de cada punto está en [docs/ESTADO.md](docs/ESTADO.md).
 
 ## Prioridad actual: 60 FPS, pantalla ancha y fidelidad visual
 
-1. **60 FPS sostenidos en Android** en una partida, también en combate, con el modo Ultra. El TECNO va a una media de 55-58, con bajadas sueltas. Falta medir todas las arenas sin grabar, buscar la causa de esas bajadas y comprobar el retraso de los controles. En Windows ya va a 60 reales en partida.
+1. **60 FPS sostenidos en Android** en una partida, también en combate, con el modo Ultra. Medidas las 11 arenas en el TECNO: cuatro van fijas a 60 y las demás entre 58 y 60 de media, con bajones cortos. El más visible, en Ski Resort, coincide con los cambios del icono del coche. Falta quitar ese y comprobar el retraso de los controles. En Windows ya va a 60 reales en partida.
 2. **Confirmar en el TECNO** la pantalla ancha, los efectos y el parpadeo, ya corregidos en Windows.
 3. **Z-fighting** y destellos en bordes finos.
 4. **Logo de «PULSA START»** al volver de la demo: confirmado en Windows, falta verlo en el TECNO.

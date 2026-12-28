@@ -280,7 +280,7 @@ index 20485570540adaf0d97c50a67c8acfb13cfc8645..1bf3651dc52b6bbbb49720f5c13f532b
          virtual bool isVsyncEnabled() const = 0;
          virtual uint32_t getWidth() const = 0;
 diff --git a/plume_vulkan.cpp b/plume_vulkan.cpp
-index f1dd5032706fe9396c42b1a25075b11ffb308a3d..ed93aebbe39944e9077796244fff1fe1645b4e52 100644
+index f1dd5032706fe9396c42b1a25075b11ffb308a3d..57e4e6ac787011a529937e70c813ffd3d9132816 100644
 --- a/plume_vulkan.cpp
 +++ b/plume_vulkan.cpp
 @@ -1195,7 +1195,7 @@ namespace plume {
@@ -539,7 +539,22 @@ index f1dd5032706fe9396c42b1a25075b11ffb308a3d..ed93aebbe39944e9077796244fff1fe1
              assert(dstTexture != nullptr);
              assert(srcBuffer != nullptr);
  
-@@ -3627,6 +3738,11 @@ namespace plume {
+@@ -3601,11 +3712,12 @@ namespace plume {
+         submitInfo.pCommandBuffers = commandBuffers.data();
+         submitInfo.commandBufferCount = uint32_t(commandBuffers.size());
+ 
+-        const VkPipelineStageFlags waitStages = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
++        thread_local std::vector<VkPipelineStageFlags> waitStages;
++        waitStages.assign(waitSemaphoreVector.size(), VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT);
+         if (!waitSemaphoreVector.empty()) {
+             submitInfo.pWaitSemaphores = waitSemaphoreVector.data();
+             submitInfo.waitSemaphoreCount = uint32_t(waitSemaphoreVector.size());
+-            submitInfo.pWaitDstStageMask = &waitStages;
++            submitInfo.pWaitDstStageMask = waitStages.data();
+         }
+ 
+         if (!signalSemaphoreVector.empty()) {
+@@ -3627,6 +3739,11 @@ namespace plume {
  
          if (res != VK_SUCCESS) {
              fprintf(stderr, "vkQueueSubmit failed with error code 0x%X.\n", res);
@@ -551,7 +566,7 @@ index f1dd5032706fe9396c42b1a25075b11ffb308a3d..ed93aebbe39944e9077796244fff1fe1
              return;
          }
      }
-@@ -3635,9 +3751,29 @@ namespace plume {
+@@ -3635,9 +3752,29 @@ namespace plume {
          assert(fence != nullptr);
  
          VulkanCommandFence *interfaceFence = static_cast<VulkanCommandFence *>(fence);
@@ -582,7 +597,7 @@ index f1dd5032706fe9396c42b1a25075b11ffb308a3d..ed93aebbe39944e9077796244fff1fe1
              return;
          }
  
-@@ -3900,6 +4036,39 @@ namespace plume {
+@@ -3900,6 +4037,39 @@ namespace plume {
          deviceFeatures.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
          deviceFeatures.pNext = featuresChain;
          vkGetPhysicalDeviceFeatures2(physicalDevice, &deviceFeatures);
@@ -622,7 +637,7 @@ index f1dd5032706fe9396c42b1a25075b11ffb308a3d..ed93aebbe39944e9077796244fff1fe1
  
          // Check for properties.
          if (rayTracingFound) {
-@@ -4154,6 +4323,38 @@ namespace plume {
+@@ -4154,6 +4324,38 @@ namespace plume {
          if (!nullDescriptorSupported) {
              nullBuffer = createBuffer(RenderBufferDesc::DefaultBuffer(16, RenderBufferFlag::VERTEX));
          }
@@ -661,7 +676,7 @@ index f1dd5032706fe9396c42b1a25075b11ffb308a3d..ed93aebbe39944e9077796244fff1fe1
      }
  
      VulkanDevice::~VulkanDevice() {
-@@ -4429,7 +4630,31 @@ namespace plume {
+@@ -4429,7 +4631,31 @@ namespace plume {
          }
      }
  
