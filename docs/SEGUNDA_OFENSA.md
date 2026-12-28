@@ -139,6 +139,8 @@ Lo que conviene comprobar pronto, por orden:
 26. **Un juego parado no siempre está colgado.** Con tres o cuatro jugadores, el primero espera a que alguien pulse A al acabar de cargar, sin dibujar nada. Mirar la pila del hilo del juego dice en un momento si espera un botón o da vueltas.
 27. **Cuidado al dejar elegir lo que está bloqueado.** El código del menú da por hecho que no puede pasar, y tenía un bucle que solo acababa en un piloto libre.
 28. **Los sonidos son globales, no de cada coche.** Usa *libmus*, con un banco que ya está en memoria. Para meter uno nuevo basta otro banco para un solo sonido. Ojo: por encima de 44 100 Hz la biblioteca lo silencia sin avisar, y parece que no suena.
+30. **El lector y el editor de coches valen casi enteros.** `v8_car.cpp`, `v8_import.cpp` y `v8_editor.cpp` no saben nada del juego, salvo las medidas de las bases. Solo hay que rehacer el paso al formato del juego, en `v8_mods.cpp`.
+31. **Una textura rayada suele ser el `dxt` de `LoadBlock`**, no la imagen. Con 64 píxeles y 16 colores es `0x200`.
 29. **Un objeto busca sus piezas en su propio modelo.** Por eso un arma especial funciona en cualquier coche si se crea con el modelo de su dueño y ese modelo está cargado.
 
 **Menús con coches.** Lo aprendido en la selección de piloto:

@@ -1,10 +1,42 @@
 # Coches propios
 
-Un coche propio es una carpeta con un modelo `.obj`. El juego lo lee y lo convierte solo, en Windows y en Android.
+Un coche propio se hace desde el launcher, en **Mods**: se importa un modelo, se coloca y se guarda. Por dentro es una carpeta con un `.obj`, y también se puede hacer a mano. Funciona igual en Windows y en Android.
 
-**Estado (28 de diciembre de 2026):** los coches se leen, se convierten, se eligen en el selector y se juegan. Pueden llevar el arma especial de cualquier piloto y sus propios sonidos. La física es todavía la de su base. Ver [Falta](#falta).
+**Estado (28 de diciembre de 2026):** los coches se importan y se editan en el launcher, se eligen en el selector y se juegan. Pueden llevar el arma especial de cualquier piloto y sus propios sonidos. La física es todavía la de su base. Ver [Falta](#falta).
 
-## Cómo se hace uno
+## El editor
+
+En el launcher, **Mods → Importar coche**. En Windows también se puede soltar el archivo en la ventana.
+
+| Vale | Notas |
+| --- | --- |
+| `.glb` y `.gltf` | Lo más cómodo: un `.glb` lo lleva todo dentro. No vale con la geometría comprimida (Draco o meshopt); hay que exportarlo sin comprimir |
+| `.fbx` | De Blender, Maya o 3ds Max |
+| `.obj` | En Android hay que elegir a la vez el `.obj`, el `.mtl` y las imágenes. En Windows los busca en su carpeta |
+| `.zip` | Con cualquiera de los anteriores y sus imágenes dentro |
+
+El coche se ve en 3D con sus ruedas y el sitio de las armas, tal y como saldrá en el juego.
+
+| Apartado | Para qué |
+| --- | --- |
+| Colocar | Girar, inclinar, cambiar el tamaño y mover la carrocería |
+| Ruedas | Dónde va cada eje y lo ancho que es
+| Armas | Quién presta el arma especial y dónde van las armas. Se apoyan solas en la carrocería |
+| Polígonos | Una barra para reducirlos conservando las imágenes. Empieza en 4.000 triángulos y llega a 8.000. Si se ve el coche por dentro, **Caras** le da la vuelta
+| Partes | Quitar una pieza del modelo o decir que es una rueda |
+| Datos | Nombre, piloto, foto y coche base. Tocar **Foto** usa lo que se ve en ese momento |
+| Sonidos | Motor, voz y disparo, de otro piloto o de un WAV, con un botón para escucharlos |
+
+- Lo que no se ve desde fuera, como el interior, se quita al reducir. Así los triángulos se quedan en la carrocería.
+- Lo que falte sale de la base, que es Chassey si no se cambia.
+- Los sonidos del juego no se pueden escuchar en el launcher; los propios, sí.
+- El color por vértice se pierde: el modelo tiene que llevar materiales o imágenes.
+- No sirve para modelar. Para eso, Blender en un PC o [Whisk3D](https://github.com/Dante-Leoncini/Whisk3D-Editor) en el teléfono.
+- Un modelo de otra persona tiene su licencia. Conviene mirarla antes de compartirlo.
+
+Junto al coche queda `original.zip`, con el archivo importado y los ajustes. Por eso se puede volver a subir los polígonos otro día. **No viaja a los demás jugadores** y se puede borrar; sin él, el editor parte del modelo ya reducido.
+
+## Hacerlo a mano
 
 La carpeta va en `v8_userdata/cars/NOMBRE/` en Windows y en `Android/data/com.v8recomp.launcher/files/cars/NOMBRE/` en Android.
 
@@ -27,6 +59,7 @@ La carpeta va en `v8_userdata/cars/NOMBRE/` en Windows y en `Android/data/com.v8
 - **`engine`** y **`voice`** son el motor y la voz. Pueden ser los de otro piloto (`"engine": "convoy"`) o un archivo (`"engine": "v8.wav"`). **`shot`** es el archivo que suena al disparar el arma especial. Ver [Sonidos](#sonidos).
 - **`front`** y **`up`** son los ejes del archivo. Los que hay por defecto son los de Blender al exportar.
 - **`scale`** cambia el tamaño. Con 1, el coche mide de largo lo mismo que su base.
+- **`move`**, **`weapons`** y **`special_move`** mueven la carrocería, las armas y el arma especial: `[derecha, arriba, delante]`, en largos de la base, de −1 a 1. `[0, 0.1, 0]` sube una décima parte del largo.
 - **Ruedas:** los objetos o materiales que se llamen `wheel`, `rueda`, `tire`, `tyre` o `llanta` no se dibujan. Marcan dónde van las ruedas del juego.
 - **Triángulos:** el máximo es 8.000 y lo aconsejable, 4.000.
 
@@ -70,7 +103,15 @@ Así no hay que ampliar ninguna tabla de 13 elementos, que están repartidas por
 
 ## Dónde se engancha
 
-Todo está en `src/v8_mods.cpp`, con los enganches en `src/v8_hooks.cpp`. Para la partida:
+| Archivo | Qué hace |
+| --- | --- |
+| `src/v8_car.cpp` | Lee la carpeta, comprueba todo y decide dónde va cada cosa (`place`). Lo usan el juego y el editor, y por eso coinciden |
+| `src/v8_mods.cpp` | Convierte el coche al formato del juego y lo mete en la partida |
+| `src/v8_import.cpp` | Lee `.glb`, `.gltf`, `.fbx` y `.zip` |
+| `src/v8_editor.cpp` | El editor entero: apartados, cambios, reducción y vista en 3D. Cada launcher solo pinta las filas que le da |
+| `src/android_editor.cpp` | El puente del editor con Android |
+
+Los enganches están en `src/v8_hooks.cpp`. Para la partida:
 
 - `v8_hook_arena_mode`, al salir del menú: pone la base como piloto en `0x80186AE0`. Tiene que ser ahí, porque el juego **solo carga los modelos de los pilotos de la partida**. Hacerlo después lo cerraba.
 - `v8_hook_car_place`, en `func_8013C0CC` y `func_8013C164`: dice de qué jugador es el coche que se va a crear.
@@ -129,11 +170,15 @@ Es igual en los 12 coches. El alienígena es distinto y no vale como base. Entre
 
 En un coche propio, toda la carrocería va en la pieza de delante y las otras dos quedan vacías. La dañada y los restos usan los mismos puntos con los colores más oscuros. Lo demás se conserva, así que las armas salen en su sitio.
 
+**Las armas** cuelgan de marcas del modelo: `8010` delante, `8011` a `8014` techo y lados, `8015` detrás y `801F` la especial. En un coche propio se mueven a la altura que tenga la carrocería en ese punto. Las medidas de las 12 bases están en `kMeasures`, para que el editor no necesite la ROM.
+
 En algunas bases la pieza de delante no está en el origen (Clyde, Convoy). El modelo se hace para esa posición.
 
 ## Texturas
 
 La memoria de texturas de la consola admite 64 × 64 píxeles con 16 colores. Las imágenes de hasta 64 píxeles usan un trozo, las de hasta 128 usan 2 por lado y las mayores, 4. Cada trozo lleva sus 16 colores. Los triángulos que pasan de un trozo a otro se cortan por el borde, y por eso puede haber más de los que tenía el archivo.
+
+La paleta de 16 colores y 64 píxeles de ancho se carga con `LoadBlock` y `dxt = 0x200`. Con otro valor, las filas impares salen con las mitades cambiadas y la imagen parece rayada.
 
 Los materiales sin imagen comparten un trozo cada 16 colores.
 
@@ -159,6 +204,8 @@ En la red (`v8_net.cpp`), `HELLO` lleva los coches de cada uno y `WELCOME`, la l
 
 En el disco solo queda el paquete cerrado, con la huella como nombre. Sus archivos nunca se sacan.
 
+En los archivos que se importan en el editor se hace lo mismo: 192 MB y 600.000 caras como mucho, sin rutas dentro de los `.zip`. Se pasaron unos 14 minutos de modelos estropeados al azar (`.glb`, `.fbx`, `.obj` y `.zip`) con un detector de errores de memoria, sin ninguno.
+
 Se probaron unos 580 coches estropeados a propósito, y un jugador falso que ofrecía 31 paquetes tramposos (rutas hacia fuera, ejecutables, tamaños falsos, datos a medias) mientras enviaba basura. El juego no se cerró y no se escribió nada fuera de la caché.
 
 ## Datos (`VEHICLES.BIN`)
@@ -168,7 +215,6 @@ Se probaron unos 580 coches estropeados a propósito, y un jugador falso que ofr
 ## Falta
 
 - Armas especiales nuevas, programadas por quien hace el coche.
-- Un editor en el launcher: importar el modelo, colocarlo, poner las ruedas y reducir polígonos.
 - Que un coche traiga su física y su resistencia. Hoy son las de la base.
 - `V8_CAR` no vale para la campaña: los rivales dependen del piloto que se elige en el menú, y cambiarlo al salir cierra el juego. Eligiendo el coche en el selector sí funciona.
-- Simplificar solo los modelos que pasen del límite.
+- Escuchar en el launcher los sonidos del juego.

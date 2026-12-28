@@ -1,4 +1,5 @@
 #include "v8_launcher.h"
+#include "v8_editor.h"
 #include "v8_mods.h"
 #include "v8_net.h"
 
@@ -6,7 +7,9 @@
 #include <windows.h>
 #include <windowsx.h>
 #include <commdlg.h>
+#include <mmsystem.h>
 #include <objidl.h>
+#include <shellapi.h>
 
 #include <algorithm>
 namespace Gdiplus {
@@ -15,8 +18,11 @@ namespace Gdiplus {
 }
 #include <gdiplus.h>
 
+#include <chrono>
+#include <cmath>
 #include <fstream>
 #include <functional>
+#include <future>
 #include <sstream>
 #include <vector>
 
@@ -34,11 +40,12 @@ namespace {
     constexpr float kLeft = 55.0f, kRight = 540.0f, kRightWidth = 380.0f;
     constexpr DWORD kAmber = 0xffffb547, kInk = 0xff14171b, kWhite = 0xfffff6e8, kGray = 0xffc1c7cf, kButton = 0xff292e34;
 
-    enum class Screen { Home, Search, Room };
-    enum class Edit { None, Name, Address };
+    enum class Screen { Home, Search, Room, Garage, Car };
+    enum class Edit { None, Name, Address, Row };
     // Focus goes by number, because the texts and the rooms change while the screen is open.
     enum Id { NONE, PLAY, MULTI, GRAPHICS, CONTROLS, GENERAL, ASPECT, WINDOW, DISPLAY, DETAIL, RATE, LANGUAGE, ROM,
-              NAME, CREATE, ADDRESS, BACK, BEGIN, LEAVE, ROOMS = 100 };
+              NAME, CREATE, ADDRESS, BACK, BEGIN, LEAVE, MODS, IMPORT, FOLDER, SAVE, REMOVE, LESS, MORE, TABS = 60, ROOMS = 100, CARS = 200,
+              ROW = 10000, MINUS = 20000, PLUS = 30000, FILE_OF = 40000, LISTEN = 50000 }; // The last ones, plus the number of the row
 
     struct Item {
         int id = NONE;
@@ -48,6 +55,9 @@ namespace {
         DWORD color = kWhite;
         bool primary = false, enabled = true, title = false, centered = false, box = false;
         std::function<void()> action;
+        std::function<void(int)> step; // Left and right change it
+        bool pointer = false;         // Only for the mouse: with the keys, its row does the same
+        float bar = -1.0f;            // From 0 to 1
     };
 
     struct State {
@@ -63,8 +73,25 @@ namespace {
         float scale = 1.0f, left = 0.0f, top = 0.0f;
         SDL_GameController* pad = nullptr;
         uint32_t pad_held = 0;
+
+        // The editor of cars. What takes long is done in another thread, and the screen waits for it.
+        editor::Section tab = editor::PLACE;
+        int page = 0, row = 0, sure = NONE;
+        std::vector<editor::Entry> cars;
+        std::string opened;
+        std::future<std::string> work;
+        std::function<void(const std::string&)> after;
+        bool busy = false, dragging = false, sliding = false;
+        int held = NONE;
+        std::chrono::steady_clock::time_point held_since;
+        POINT mouse{};
+        float slide = 0.0f;
+        std::vector<uint32_t> view;
+        int view_width = 0, view_height = 0;
+        std::string sound;            // Has to last while it's playing
     };
     State g;
+    const RectF kView{ 24.0f, 20.0f, 536.0f, 388.0f };
 
     std::wstring wide(const std::string& text) {
         std::wstring result(MultiByteToWideChar(CP_UTF8, 0, text.data(), int(text.size()), nullptr, 0), L'\0');
@@ -157,16 +184,23 @@ namespace {
                                : label(L"Esa dirección no es válida.", L"That address isn't valid.");
     }
 
-    void pick_rom() {
+    // Empty if the user doesn't choose any. For tests, V8_LAUNCHER_PICK has the answer.
+    std::filesystem::path pick_file(const wchar_t* filter) {
+        if (const char* answer = std::getenv("V8_LAUNCHER_PICK")) return wide(answer);
         wchar_t path[1024] = {};
         OPENFILENAMEW dialog{};
         dialog.lStructSize = sizeof(dialog);
         dialog.hwndOwner = g.window;
-        dialog.lpstrFilter = L"Nintendo 64 (*.z64)\0*.z64\0";
+        dialog.lpstrFilter = filter;
         dialog.lpstrFile = path;
         dialog.nMaxFile = 1024;
         dialog.Flags = OFN_FILEMUSTEXIST | OFN_HIDEREADONLY | OFN_NOCHANGEDIR;
-        if (!GetOpenFileNameW(&dialog)) return;
+        return GetOpenFileNameW(&dialog) ? path : L"";
+    }
+
+    void pick_rom() {
+        const std::filesystem::path path = pick_file(L"Nintendo 64 (*.z64)\0*.z64\0");
+        if (path.empty()) return;
         if (check_rom(path)) {
             g.settings->rom = path;
             g.rom_ready = true;
@@ -176,9 +210,122 @@ namespace {
         }
     }
 
+    // ---------- Cars of the user ----------
+
+    std::filesystem::path cars_folder() { return g.folder / "cars"; }
+
+    // Does something in another thread. If it's quick, nobody notices.
+    void work(std::function<std::string()> action, std::function<void(const std::string&)> after) {
+        if (g.busy) return;
+        g.work = std::async(std::launch::async, std::move(action));
+        g.after = std::move(after);
+        g.busy = true;
+        if (g.work.wait_for(std::chrono::milliseconds(120)) != std::future_status::ready) return;
+        g.busy = false;
+        g.after(g.work.get());
+    }
+
+    void show_garage() {
+        editor::language(g.settings->spanish);
+        editor::close();
+        PlaySoundW(nullptr, nullptr, 0);
+        g.cars = editor::list(cars_folder());
+        g.page = 0;
+        go(Screen::Garage, IMPORT);
+    }
+
+    void show_car(const std::string& problem) {
+        if (!problem.empty()) {
+            show_garage();
+            g.notice = wide(problem);
+            return;
+        }
+        g.notice.clear();
+        g.tab = editor::PLACE;
+        g.page = 0;
+        g.sure = NONE;
+        go(Screen::Car, TABS);
+    }
+
+    void open_car(const std::string& id) {
+        g.opened = id;
+        g.notice = label(L"Abriendo…", L"Opening…");
+        work([id] { return editor::open(cars_folder(), id); }, show_car);
+    }
+
+    bool read_file(const std::filesystem::path& path, std::string& data) {
+        std::error_code error;
+        const auto size = std::filesystem::file_size(path, error);
+        if (error || size > 192 * 1024 * 1024 || !std::filesystem::is_regular_file(path, error)) return false;
+        std::ifstream file(path, std::ios::binary);
+        data.resize(size_t(size));
+        return bool(file.read(data.data(), std::streamsize(size)));
+    }
+
+    void import_car(const std::filesystem::path& path) {
+        if (path.empty()) return;
+        g.opened.clear();
+        g.notice = label(L"Importando…", L"Importing…");
+        const std::string failure = narrow(label(L"No se puede leer el archivo.", L"The file can't be read."));
+        work([path, failure] {
+            std::string data;
+            if (!read_file(path, data)) return failure;
+            // Its images are usually next to it.
+            const std::filesystem::path folder = path.parent_path();
+            return editor::import(cars_folder(), narrow(path.filename().wstring()), data, [folder](const std::string& name, std::string& content) {
+                for (const std::filesystem::path& place : { folder, folder / "textures", folder.parent_path() / "textures" }) if (read_file(place / wide(name), content)) return true;
+                return false;
+            });
+        }, show_car);
+    }
+
+    void changed(const std::string& problem) { g.notice = wide(problem); }
+
+    void change(std::function<std::string()> action) {
+        g.notice.clear();
+        g.sure = NONE;
+        work(std::move(action), changed);
+    }
+
+    void pick_for(int row) {
+        const bool photo = row == g.row && g.tab == editor::DATA;
+        const std::filesystem::path path = pick_file(photo ? L"PNG, JPG, TGA, BMP\0*.png;*.jpg;*.jpeg;*.tga;*.bmp\0" : L"WAV\0*.wav\0");
+        std::string data;
+        if (path.empty()) return;
+        if (!read_file(path, data)) g.notice = label(L"No se puede leer el archivo.", L"The file can't be read.");
+        else change([row, data = std::move(data)] { return editor::file(row, {}, data); });
+    }
+
+    void listen(int row) {
+        std::vector<int16_t> samples;
+        int rate = 0;
+        if (!editor::sound(row, samples, rate)) return;
+        PlaySoundW(nullptr, nullptr, 0);
+        const auto number = [](uint32_t value, int bytes) { std::string text; for (int i = 0; i < bytes; i++) text += char(value >> (8 * i)); return text; };
+        const uint32_t size = uint32_t(samples.size() * 2);
+        g.sound = "RIFF" + number(36 + size, 4) + "WAVEfmt " + number(16, 4) + number(1, 2) + number(1, 2) + number(uint32_t(rate), 4) + number(uint32_t(rate) * 2, 4) + number(2, 2) + number(16, 2) + "data" + number(size, 4);
+        g.sound.append(reinterpret_cast<const char*>(samples.data()), size);
+        PlaySoundW(reinterpret_cast<LPCWSTR>(g.sound.data()), nullptr, SND_MEMORY | SND_ASYNC | SND_NODEFAULT);
+    }
+
+    // The buttons that lose something ask for a second press.
+    bool sure(int id, const wchar_t* es, const wchar_t* en) {
+        if (g.sure == id) return true;
+        g.sure = id;
+        g.notice = label(es, en);
+        return false;
+    }
+
+    void leave_car() {
+        if (!editor::changed() || sure(BACK, L"Hay cambios sin guardar. Pulsa Volver otra vez para perderlos.", L"There are changes that aren't saved. Press Back again to lose them.")) {
+            g.notice.clear();
+            show_garage();
+        }
+    }
+
     void begin_edit(Edit edit) {
         g.edit = edit;
-        g.typed = wide(edit == Edit::Name ? g.settings->name : g.settings->address);
+        if (edit != Edit::Row) g.typed = wide(edit == Edit::Name ? g.settings->name : g.settings->address);
         g.notice.clear();
     }
 
@@ -187,7 +334,9 @@ namespace {
         g.edit = Edit::None;
         if (!accept || edit == Edit::None) return;
         const std::string text = narrow(g.typed);
-        if (edit == Edit::Name) {
+        if (edit == Edit::Row) {
+            change([row = g.row, text] { return editor::type(row, text); });
+        } else if (edit == Edit::Name) {
             if (text.find_first_not_of(' ') != std::string::npos) g.settings->name = text;
             show_search(); // The rooms keep the place of a player by name
         } else if (!text.empty()) {
@@ -282,6 +431,10 @@ namespace {
             g.notice.clear();
             show_search();
         }, 210.0f).enabled = g.rom_ready;
+        left.button(MODS, L"Mods", [] {
+            g.notice.clear();
+            show_garage();
+        }, 210.0f);
         left.text(L"Vigilante 8: 2nd Offense  ·  " + label(L"Próximamente", L"Coming soon"), 14.0f, kGray, 24.0f, 14.0f);
         left.center();
 
@@ -390,8 +543,137 @@ namespace {
         right.center();
     }
 
+    void build_garage() {
+        Column left{ kLeft, 430.0f };
+        left.text(L"MODS", 42.0f, kWhite, 52.0f, 0.0f, true);
+        left.text(label(L"Coches", L"Cars"), 14.0f, kAmber, 22.0f);
+        left.primary(IMPORT, label(L"Importar coche", L"Import a car"), [] { import_car(pick_file(L"GLB, FBX, OBJ, ZIP\0*.glb;*.gltf;*.fbx;*.obj;*.zip\0")); }, 300.0f);
+        left.button(FOLDER, label(L"Abrir la carpeta", L"Open the folder"), [] {
+            std::error_code error;
+            std::filesystem::create_directories(cars_folder(), error);
+            ShellExecuteW(g.window, L"open", cars_folder().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+        }, 300.0f);
+        left.button(BACK, label(L"Volver", L"Back"), [] {
+            g.notice.clear();
+            go(Screen::Home, MODS);
+        }, 300.0f);
+        left.text(!g.notice.empty() ? g.notice : label(L"Vale un modelo .glb, .fbx, .obj o un .zip con todo. También puedes soltarlo en esta ventana.",
+            L"A .glb, .fbx or .obj model, or a .zip with everything. You can also drop it in this window."), 14.0f, g.notice.empty() ? kGray : kAmber, 60.0f, 14.0f);
+        left.center();
+
+        Column right{ kRight, kRightWidth };
+        right.text(label(L"Tus coches · ", L"Your cars · ") + std::to_wstring(g.cars.size()), 18.0f, kAmber, 26.0f);
+        constexpr int kShown = 7;
+        const int pages = std::max(1, (int(g.cars.size()) + kShown - 1) / kShown);
+        g.page = std::clamp(g.page, 0, pages - 1);
+        for (int i = g.page * kShown; i < std::min(int(g.cars.size()), (g.page + 1) * kShown); i++) {
+            right.button(CARS + i, wide(g.cars[i].name), [id = g.cars[i].id] { open_car(id); }).centered = false;
+        }
+        if (pages > 1) right.button(MORE, label(L"Más · ", L"More · ") + std::to_wstring(g.page + 1) + L"/" + std::to_wstring(pages), [pages] { g.page = (g.page + 1) % pages; }, 130.0f);
+        right.text(g.cars.empty() ? label(L"Aquí salen los coches que importes.", L"The cars that you import appear here.")
+            : label(L"Elige uno para cambiarlo. En el juego salen en el selector, después del último piloto.", L"Choose one to change it. In the game they are in the selection screen, after the last driver."), 14.0f, kGray, 44.0f, 8.0f);
+        right.text(label(L"Para modelar o arreglar una malla: Blender, o Whisk3D en el teléfono.", L"To model or repair a mesh: Blender, or Whisk3D on the phone."), 13.0f, kGray, 40.0f);
+        right.center();
+    }
+
+    Item& place_item(int id, const RectF& area, const std::wstring& text, std::function<void()> action) {
+        Item item;
+        item.id = id;
+        item.area = area;
+        item.text = text;
+        item.action = std::move(action);
+        item.box = item.centered = true;
+        g.items.push_back(std::move(item));
+        return g.items.back();
+    }
+
+    void build_car() {
+        place_item(NONE, RectF(kView.X + 6, kView.GetBottom() + 4, kView.Width - 12, 24), g.busy ? label(L"Preparando…", L"Working…") : !g.notice.empty() ? g.notice : wide(editor::note()), nullptr).box = false;
+        g.items.back().size = 14.0f;
+        g.items.back().color = g.notice.empty() && !g.busy ? kGray : kAmber;
+        const float bottom = 452.0f;
+        Item& save = place_item(SAVE, RectF(kView.X + 6, bottom, 170, 46), label(L"Guardar", L"Save"), [] {
+            g.sure = NONE;
+            work([] { return editor::save(); }, [](const std::string& problem) { g.notice = problem.empty() ? label(L"Guardado. Ya está en el selector del juego.", L"Saved. It's already in the selection screen of the game.") : wide(problem); });
+        });
+        save.primary = true;
+        save.size = 18.0f;
+        place_item(BACK, RectF(kView.X + 188, bottom, 130, 46), label(L"Volver", L"Back"), leave_car);
+        if (!g.opened.empty()) place_item(REMOVE, RectF(kView.X + 330, bottom, 130, 46), label(L"Borrar", L"Delete"), [] {
+            if (!sure(REMOVE, L"Se borrará del disco. Pulsa Borrar otra vez.", L"It will be deleted from the disk. Press Delete again.")) return;
+            const std::string problem = editor::remove(cars_folder(), g.opened);
+            show_garage();
+            g.notice = wide(problem);
+        });
+
+        const float x = 578.0f, width = 358.0f;
+        Item& name = place_item(NONE, RectF(x, 16, width, 34), wide(editor::title()), nullptr);
+        name.box = name.centered = false;
+        name.title = true;
+        name.size = 27.0f;
+        float y = 56.0f;
+        for (int i = 0; i < editor::SECTIONS; i++) {
+            const float w = i < 4 ? (width - 18) / 4 : (width - 12) / 3;
+            Item& tab = place_item(TABS + i, RectF(x + float(i < 4 ? i : i - 4) * (w + 6), y + (i < 4 ? 0.0f : 36.0f), w, 30), wide(editor::section_name(editor::Section(i))), [i] {
+                g.tab = editor::Section(i);
+                g.page = 0;
+            });
+            tab.size = 13.0f;
+            if (i == g.tab) tab.color = kAmber;
+        }
+        y += 80.0f;
+        const std::vector<editor::Row> rows = editor::rows(g.tab);
+        constexpr int kShown = 8;
+        const int count = int(rows.size()), pages = count <= kShown ? 1 : (count + kShown - 2) / (kShown - 1), shown = pages > 1 ? kShown - 1 : kShown;
+        g.page = std::clamp(g.page, 0, pages - 1);
+        for (int i = g.page * shown; i < std::min(count, (g.page + 1) * shown); i++) {
+            const editor::Row& row = rows[i];
+            const int id = row.id;
+            const bool typing = g.edit == Edit::Row && g.row == id;
+            const bool slides = row.can & editor::SLIDE;
+            Item& item = place_item(ROW + id, RectF(x, y, width, slides ? 60.0f : 41.0f), wide(row.name), [row] {
+                if (row.can & editor::TYPE) {
+                    begin_edit(Edit::Row);
+                    g.row = row.id;
+                    g.typed = row.name == narrow(label(L"Nombre", L"Name")) ? wide(editor::title()) : std::wstring();
+                } else if (row.can & editor::PRESS) change([row] { return editor::press(row.id); });
+                else if (row.can & editor::OPEN) { g.row = row.id; pick_for(row.id); }
+                else if (row.can & editor::STEP) change([row] { return editor::step(row.id, 1); });
+            });
+            item.centered = false;
+            item.size = 14.0f;
+            item.detail = typing ? g.typed + L"|" : wide(row.value);
+            if (typing) item.color = kAmber;
+            if (row.can & editor::STEP) item.step = [id](int amount) { change([id, amount] { return editor::step(id, amount); }); };
+            if (slides) item.bar = g.sliding ? g.slide : row.at;
+            float right = x + width - 5;
+            const auto side = [&](int kind, const wchar_t* text, std::function<void()> action, float size = 34.0f) {
+                right -= size;
+                Item& button = place_item(kind + id, RectF(right, y + 5, size, 31), text, std::move(action));
+                button.pointer = true;
+                button.size = 16.0f;
+                right -= 4;
+            };
+            if (row.can & editor::HEAR) side(LISTEN, L"▶", [id] { listen(id); });
+            if (row.can & editor::OPEN) side(FILE_OF, label(L"Archivo", L"File").c_str(), [id] { g.row = id; pick_for(id); }, 74.0f);
+            if (row.can & editor::STEP) {
+                side(PLUS, L"+", [id] { change([id] { return editor::step(id, 1); }); });
+                side(MINUS, L"−", [id] { change([id] { return editor::step(id, -1); }); });
+            }
+            y += slides ? 65.0f : 46.0f;
+        }
+        if (pages > 1) {
+            place_item(LESS, RectF(x, y, 60, 34), L"◂", [pages] { g.page = (g.page + pages - 1) % pages; });
+            place_item(MORE, RectF(x + 150, y, 60, 34), L"▸", [pages] { g.page = (g.page + 1) % pages; });
+            Item& number = place_item(NONE, RectF(x + 62, y, 86, 34), std::to_wstring(g.page + 1) + L"/" + std::to_wstring(pages), nullptr);
+            number.box = false;
+        }
+    }
+
     void build() {
         g.items.clear();
+        if (g.screen == Screen::Garage) return build_garage();
+        if (g.screen == Screen::Car) return build_car();
         if (g.screen == Screen::Home) build_home();
         else if (g.screen == Screen::Search) build_search();
         else build_room();
@@ -423,6 +705,22 @@ namespace {
         canvas.DrawString(text.c_str(), int(text.size()), &font, area, &format, &brush);
     }
 
+    // The car, with the pixels of the screen. While another thread changes it, the last picture stays.
+    void draw_view(Gdiplus::Graphics& canvas) {
+        const int width = std::max(1, int(kView.Width * g.scale)), height = std::max(1, int(kView.Height * g.scale));
+        if (!g.busy || g.view.empty()) {
+            g.view.assign(size_t(width) * height, 0xFF1B1F24);
+            g.view_width = width;
+            g.view_height = height;
+            if (!g.busy) editor::draw(g.view.data(), width, height, g.tab);
+        }
+        Gdiplus::Bitmap picture(g.view_width, g.view_height, g.view_width * 4, PixelFormat32bppRGB, reinterpret_cast<BYTE*>(g.view.data()));
+        canvas.DrawImage(&picture, kView, 0, 0, Gdiplus::REAL(g.view_width), Gdiplus::REAL(g.view_height), Gdiplus::UnitPixel);
+        Gdiplus::Pen border(Color(0xff3a424c), 2.0f);
+        canvas.DrawRectangle(&border, kView);
+        write(canvas, label(L"Arrastra para girar · Rueda para acercar", L"Drag to turn · Wheel to zoom"), RectF(kView.X + 10, kView.GetBottom() - 26, 400, 20), 12.0f, 0xff8b939d, false, false);
+    }
+
     void draw(Gdiplus::Graphics& canvas, float width, float height) {
         canvas.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
         canvas.SetTextRenderingHint(Gdiplus::TextRenderingHintAntiAlias);
@@ -437,17 +735,27 @@ namespace {
         canvas.DrawLine(&stripe, side[0], side[3]);
         canvas.TranslateTransform(g.left, g.top);
         canvas.ScaleTransform(g.scale, g.scale);
+        if (g.screen == Screen::Car) draw_view(canvas);
         for (const Item& item : g.items) {
             RectF inside = item.area;
             DWORD color = item.color;
             if (item.box) {
                 const bool over = item.enabled && item.id != NONE && item.id == g.hover;
-                const DWORD fill = !item.enabled ? 0xff494949 : item.primary ? (over ? 0xffffc56e : kAmber) : over ? 0xff363d45 : kButton;
+                const DWORD fill = !item.enabled ? 0xff494949 : item.primary ? (over ? 0xffffc56e : kAmber) : over ? 0xff4a525c : item.pointer ? 0xff3a424c : kButton;
                 round_box(canvas, item.area, Color(fill), Color(item.id != NONE && item.id == g.focus ? kWhite : fill));
-                inside.X += 14.0f;
-                inside.Width -= 28.0f;
+                const float edge = item.area.Width < 100.0f ? 3.0f : 14.0f;
+                inside.X += edge;
+                inside.Width -= edge * 2;
                 if (!item.enabled) color = 0xffcccccc;
                 else if (item.primary) color = kInk;
+            }
+            if (item.bar >= 0.0f) {
+                const RectF bar(item.area.X + 14, item.area.GetBottom() - 13, item.area.Width - 28, 4);
+                inside.Height -= 19.0f;
+                Gdiplus::SolidBrush empty{ Color(0xff4a525c) }, full{ Color(kAmber) };
+                canvas.FillRectangle(&empty, bar);
+                canvas.FillRectangle(&full, RectF(bar.X, bar.Y, bar.Width * item.bar, bar.Height));
+                canvas.FillEllipse(&full, bar.X + bar.Width * item.bar - 6, bar.Y - 4, 12.0f, 12.0f);
             }
             if (!item.detail.empty()) {
                 write(canvas, item.detail, RectF(inside.X, inside.Y + inside.Height * 0.5f, inside.Width, inside.Height * 0.42f), 12.0f, kGray, false, false);
@@ -496,8 +804,9 @@ namespace {
     void press(int id) {
         for (const Item& item : g.items) {
             if (item.id != id || !item.enabled || !item.action) continue;
+            if (g.busy) return;
             const std::function<void()> action = item.action; // The list is built again meanwhile
-            g.focus = id;
+            if (!item.pointer) g.focus = id;
             action();
             refresh();
             return;
@@ -506,7 +815,7 @@ namespace {
 
     void move_focus(int step) {
         std::vector<int> ids;
-        for (const Item& item : g.items) if (item.id != NONE && item.enabled && item.action) ids.push_back(item.id);
+        for (const Item& item : g.items) if (item.id != NONE && item.enabled && item.action && !item.pointer) ids.push_back(item.id);
         if (ids.empty()) return;
         const auto at = std::find(ids.begin(), ids.end(), g.focus);
         const int size = int(ids.size());
@@ -517,7 +826,13 @@ namespace {
 
     // Left and right jump to the other column.
     void change_side(bool right) {
-        const auto usable = [&](const Item& item) { return item.id != NONE && item.enabled && item.action && (item.area.X >= kRight) == right; };
+        for (const Item& item : g.items) if (item.id == g.focus && item.step && !g.busy) {
+            const auto step = item.step; // The list is built again meanwhile
+            step(right ? 1 : -1);
+            refresh();
+            return;
+        }
+        const auto usable = [&](const Item& item) { return item.id != NONE && item.enabled && item.action && !item.pointer && (item.area.X >= kRight) == right; };
         for (const Item& item : g.items) if (item.id == g.focus && usable(item)) return;
         const auto first = std::find_if(g.items.begin(), g.items.end(), usable);
         if (first != g.items.end()) g.focus = first->id;
@@ -527,14 +842,46 @@ namespace {
     void back() {
         if (g.edit != Edit::None) end_edit(false);
         else if (g.screen == Screen::Room) show_search();
-        else if (g.screen == Screen::Search) press(BACK);
+        else if (g.screen != Screen::Home) press(BACK);
+        refresh();
+    }
+
+    // Position of the mouse in the bar that is being dragged
+    void drag_bar(LPARAM position) {
+        for (const Item& item : g.items) if (item.bar >= 0.0f) g.slide = std::clamp(((float(GET_X_LPARAM(position)) - g.left) / g.scale - item.area.X - 14) / (item.area.Width - 28), 0.0f, 1.0f);
+        refresh();
+    }
+
+    // The mouse in the editor: turning the car, and the bar of triangles
+    bool grab(LPARAM position) {
+        const float x = (float(GET_X_LPARAM(position)) - g.left) / g.scale, y = (float(GET_Y_LPARAM(position)) - g.top) / g.scale;
+        if (g.screen != Screen::Car || g.busy) return false;
+        g.mouse = { GET_X_LPARAM(position), GET_Y_LPARAM(position) };
+        for (const Item& item : g.items) if (item.bar >= 0.0f && item.area.Contains(x, y) && y > item.area.GetBottom() - 23) g.sliding = true;
+        g.dragging = !g.sliding && kView.Contains(x, y);
+        if (g.sliding) drag_bar(position);
+        if (g.sliding || g.dragging) SetCapture(g.window);
+        return g.sliding || g.dragging;
+    }
+
+    void release() {
+        if (GetCapture() == g.window) ReleaseCapture();
+        g.held = NONE;
+        g.dragging = false;
+        if (!g.sliding) return;
+        g.sliding = false;
+        for (const Item& item : g.items) if (item.bar >= 0.0f) {
+            change([row = item.id - ROW, at = g.slide] { return editor::slide(row, at); });
+            break;
+        }
         refresh();
     }
 
     int item_at(LPARAM position) {
         const float x = (float(GET_X_LPARAM(position)) - g.left) / g.scale, y = (float(GET_Y_LPARAM(position)) - g.top) / g.scale;
-        for (const Item& item : g.items) if (item.id != NONE && item.enabled && item.area.Contains(x, y)) return item.id;
-        return NONE;
+        int id = NONE; // The last one is on top
+        for (const Item& item : g.items) if (item.id != NONE && item.enabled && item.area.Contains(x, y)) id = item.id;
+        return id;
     }
 
     void poll_pad() {
@@ -562,11 +909,25 @@ namespace {
         if (now & 8) change_side(true);
         if (now & 16) press(g.focus);
         if (now & 32) back();
+        if (g.screen == Screen::Car && !g.busy) {
+            const float across = SDL_GameControllerGetAxis(g.pad, SDL_CONTROLLER_AXIS_RIGHTX) / 32768.0f, down = SDL_GameControllerGetAxis(g.pad, SDL_CONTROLLER_AXIS_RIGHTY) / 32768.0f;
+            if (std::abs(across) + std::abs(down) > 0.2f) {
+                editor::turn(across * 0.03f, down * 0.03f);
+                InvalidateRect(g.window, nullptr, FALSE);
+            }
+        }
     }
 
     void tick() {
         poll_pad();
-        if (g.screen == Screen::Home) return;
+        if (g.busy && g.work.valid() && g.work.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+            g.busy = false;
+            g.after(g.work.get());
+            refresh();
+        }
+        // A button that changes a value repeats while it's held.
+        if (g.held != NONE && !g.busy && std::chrono::steady_clock::now() - g.held_since > std::chrono::milliseconds(450)) press(g.held);
+        if (g.screen != Screen::Search && g.screen != Screen::Room) return;
         const net::State state = net::state();
         if (state == net::State::Ready) {
             finish(true);
@@ -616,6 +977,13 @@ namespace {
                 take_picture();
                 return 0;
             case WM_MOUSEMOVE: {
+                if (g.sliding) { drag_bar(param); return 0; }
+                if (g.dragging) {
+                    if (!g.busy) editor::turn(float(GET_X_LPARAM(param) - g.mouse.x) / (kView.Width * g.scale), float(GET_Y_LPARAM(param) - g.mouse.y) / (kView.Height * g.scale));
+                    g.mouse = { GET_X_LPARAM(param), GET_Y_LPARAM(param) };
+                    InvalidateRect(window, nullptr, FALSE);
+                    return 0;
+                }
                 const int id = item_at(param);
                 SetCursor(LoadCursor(nullptr, id != NONE ? IDC_HAND : IDC_ARROW));
                 if (id != g.hover) {
@@ -629,14 +997,41 @@ namespace {
                 break;
             case WM_LBUTTONDOWN: {
                 const int id = item_at(param);
-                if (g.edit != Edit::None) end_edit(g.edit == Edit::Name);
+                if (g.edit != Edit::None) end_edit(g.edit != Edit::Address);
                 refresh();
+                if (grab(param)) return 0;
                 press(id);
+                if (id >= MINUS && id < FILE_OF) {
+                    g.held = id;
+                    g.held_since = std::chrono::steady_clock::now();
+                }
+                return 0;
+            }
+            case WM_LBUTTONUP:
+                release();
+                return 0;
+            case WM_CAPTURECHANGED:
+                g.dragging = false;
+                return 0;
+            case WM_MOUSEWHEEL:
+                if (g.screen != Screen::Car || g.busy) return 0;
+                editor::zoom(std::pow(1.15f, float(GET_WHEEL_DELTA_WPARAM(wide_param)) / WHEEL_DELTA));
+                InvalidateRect(window, nullptr, FALSE);
+                return 0;
+            case WM_DROPFILES: {
+                const HDROP drop = reinterpret_cast<HDROP>(wide_param);
+                wchar_t path[1024] = {};
+                const bool one = DragQueryFileW(drop, 0, path, 1024) > 0;
+                DragFinish(drop);
+                if (!one || g.busy || g.screen == Screen::Search || g.screen == Screen::Room) return 0;
+                if (g.screen == Screen::Car && editor::changed()) g.notice = label(L"Guarda o cierra este coche antes de importar otro.", L"Save or close this car before importing another one.");
+                else import_car(path);
+                refresh();
                 return 0;
             }
             case WM_CHAR:
                 if (g.edit == Edit::None || wide_param < 0x20 || wide_param == 0x7F) return 0;
-                if (g.edit == Edit::Address ? g.typed.size() < 15 && (iswdigit(wint_t(wide_param)) || wide_param == L'.') : g.typed.size() < 16) g.typed += wchar_t(wide_param);
+                if (g.edit == Edit::Address ? g.typed.size() < 15 && (iswdigit(wint_t(wide_param)) || wide_param == L'.') : g.typed.size() < (g.edit == Edit::Row ? 24 : 16)) g.typed += wchar_t(wide_param);
                 refresh();
                 return 0;
             case WM_KEYDOWN:
@@ -658,7 +1053,8 @@ namespace {
                 }
                 return 0;
             case WM_CLOSE:
-                finish(false);
+                if (g.screen == Screen::Car && !g.busy && editor::changed() && !sure(BACK, L"Hay cambios sin guardar. Vuelve a cerrar para perderlos.", L"There are changes that aren't saved. Close again to lose them.")) refresh();
+                else finish(false);
                 return 0;
         }
         return DefWindowProcW(window, message, wide_param, param);
@@ -707,12 +1103,16 @@ bool run(const std::filesystem::path& folder, const std::filesystem::path& defau
         ShowWindow(g.window, SW_SHOW);
         SetForegroundWindow(g.window);
     }
+    DragAcceptFiles(g.window, TRUE);
     SetTimer(g.window, 1, 60, nullptr);
     for (MSG message; !g.done && GetMessageW(&message, nullptr, 0, 0) > 0;) {
         TranslateMessage(&message);
         DispatchMessageW(&message);
     }
     if (g.edit == Edit::Name) end_edit(true);
+    if (g.work.valid()) g.work.wait();
+    editor::close();
+    PlaySoundW(nullptr, nullptr, 0);
     save(file, settings);
     if (g.pad != nullptr) SDL_GameControllerClose(g.pad);
     SDL_QuitSubSystem(SDL_INIT_GAMECONTROLLER);

@@ -47,6 +47,21 @@
             android:screenOrientation="sensorLandscape"
             android:configChanges="orientation|screenSize|keyboardHidden|keyboard|navigation" />
 
+        <!-- In their own process: a model that breaks something doesn't close the launcher. -->
+        <activity
+            android:name=".ModsActivity"
+            android:exported="false"
+            android:process=":cars"
+            android:screenOrientation="sensorLandscape"
+            android:configChanges="orientation|screenSize|keyboardHidden|keyboard|navigation" />
+
+        <activity
+            android:name=".CarActivity"
+            android:exported="false"
+            android:process=":cars"
+            android:screenOrientation="sensorLandscape"
+            android:configChanges="orientation|screenSize|keyboardHidden|keyboard|navigation" />
+
         <!-- In the process of the game, which goes on with the same connection. -->
         <activity
             android:name=".LobbyActivity"

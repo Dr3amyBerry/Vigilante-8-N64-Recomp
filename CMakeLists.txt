@@ -5,6 +5,9 @@ set(V8_LOCAL_INPUTS
     lib/rt64/CMakeLists.txt
     lib/N64ModernRuntime/CMakeLists.txt
     lib/N64ModernRuntime/N64Recomp/include
+    lib/cgltf/cgltf.h
+    lib/meshoptimizer/src/meshoptimizer.h
+    lib/ufbx/ufbx.c
     RecompiledFuncs/lookup.cpp
     RecompiledFuncs/recomp_overlays.inl
     include/v8_dlls.h
@@ -59,15 +62,29 @@ set(V8_COMMON_SOURCES
     src/register_overlays.cpp
     src/v8_hooks.cpp
     src/v8_i18n.cpp
+    src/v8_car.cpp
+    src/v8_editor.cpp
+    src/v8_import.cpp
     src/v8_mods.cpp
     src/v8_net.cpp
     src/n_aspMain_rsp.cpp
     RecompiledFuncs/lookup.cpp
 )
 
+# Only what the editor of cars needs of each one
+add_library(v8_models STATIC
+    lib/meshoptimizer/src/allocator.cpp
+    lib/meshoptimizer/src/indexgenerator.cpp
+    lib/meshoptimizer/src/simplifier.cpp
+    lib/meshoptimizer/src/vfetchoptimizer.cpp
+    lib/ufbx/ufbx.c
+)
+target_include_directories(v8_models SYSTEM PUBLIC lib/cgltf lib/meshoptimizer/src lib/ufbx)
+
 if(ANDROID)
     add_library(v8recomp SHARED
         src/android_main.cpp
+        src/android_editor.cpp
         ${V8_COMMON_SOURCES}
     )
     set(V8_TARGET v8recomp)
@@ -99,7 +116,13 @@ target_link_libraries(${V8_TARGET} PRIVATE
     librecomp
     ultramodern
     rt64
+    miniz
+    v8_models
 )
+# A car has to be the same in every device of a match, down to the last bit.
+if(NOT MSVC)
+    set_source_files_properties(src/v8_car.cpp src/v8_mods.cpp PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
+endif()
 
 if(ANDROID)
     target_link_libraries(${V8_TARGET} PRIVATE android aaudio log)

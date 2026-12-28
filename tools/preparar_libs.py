@@ -13,7 +13,7 @@ import sys
 RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PARCHES = os.path.join(RAIZ, "patches")
 
-# (parche, carpeta, revisión base, repositorio; None = llega como submódulo del anterior)
+# (parche o librería sin cambios, carpeta, revisión base, repositorio; None = llega como submódulo del anterior)
 LIBS = [
     ("N64Recomp", "N64Recomp", "598ce2080004a5672d604dceadbda436045307b7",
      "https://github.com/N64Recomp/N64Recomp.git"),
@@ -22,7 +22,12 @@ LIBS = [
     ("rt64", "rt64", "d9817c68ffd7328cd0af383af124971489366e18", "https://github.com/rt64/rt64.git"),
     ("plume", "rt64/src/contrib/plume", "d890ac899e505fb30040e037a4037cdeca68f033", None),
     ("zstd", "rt64/src/contrib/zstd", "0ff651dd876823b99fa5c5f53292be28381aee9b", None),
+    ("meshoptimizer", "meshoptimizer", "9e1f07b159d3cb777f1c67ed31fc11fd117986f4",
+     "https://github.com/zeux/meshoptimizer.git"),
+    ("cgltf", "cgltf", "360db1a95480fe102ae9c69b27c5d101167ff5ba", "https://github.com/jkuhlmann/cgltf.git"),
+    ("ufbx", "ufbx", "29903ab594e6c569e41ec1bf683aff23a5356116", "https://github.com/ufbx/ufbx.git"),
 ]
+SIN_CAMBIOS = {"meshoptimizer", "cgltf", "ufbx"}  # Se usan tal cual, sin parche
 
 
 def git(carpeta, *args, check=True):
@@ -60,7 +65,9 @@ def main():
         if malos:
             raise SystemExit(f"{nombre}: submódulos incompletos; ejecuta 'git submodule update --init "
                              f"--recursive' en {carpeta}\n" + "\n".join(malos))
-        if args.exportar:
+        if nombre in SIN_CAMBIOS:
+            print(f"{nombre}: lista, sin parche")
+        elif args.exportar:
             nuevos = git(carpeta, "ls-files", "--others", "--exclude-standard").stdout.decode().split("\n")
             nuevos = [n for n in nuevos if n]
             if nuevos:

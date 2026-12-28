@@ -1,0 +1,58 @@
+#pragma once
+// Editor of the cars of the user, for the launchers. It says which rows it has and draws the car; each launcher only shows them, so
+// that Windows and Android have the same one. Every change makes the files of the car again and reads them like the game does.
+// Everything can be called from any thread.
+
+#include <cstdint>
+#include <filesystem>
+#include <functional>
+#include <string>
+#include <vector>
+
+namespace v8::editor {
+    enum Section { PLACE, WHEELS, WEAPONS, POLYGONS, PARTS, DATA, SOUND, SECTIONS };
+    enum Can { PRESS = 1, STEP = 2, SLIDE = 4, TYPE = 8, OPEN = 16, HEAR = 32 };
+
+    struct Row {
+        int id = 0;
+        Section section = PLACE;
+        int can = 0;                  // What can be done with it, from Can
+        std::string name, value;      // UTF-8
+        float at = 0.0f;              // Of the bar, from 0 to 1
+    };
+    struct Entry { std::string id, name; };
+
+    void language(bool spanish);
+    std::string section_name(Section section);
+    std::vector<Entry> list(const std::filesystem::path& cars);
+
+    // These return an explanation for the user if it can't be done.
+    std::string open(const std::filesystem::path& cars, const std::string& id);
+    // A model of another program, or a .zip with it. find: gives the other files that the model needs, by name.
+    using Finder = std::function<bool(const std::string& name, std::string& data)>;
+    std::string import(const std::filesystem::path& cars, const std::string& name, const std::string& data, const Finder& find);
+    std::string save();
+    std::string remove(const std::filesystem::path& cars, const std::string& id);
+    void close();
+    bool changed();                   // There is something that isn't saved
+
+    std::string title();              // Name of the car
+    std::string note();               // Triangles, or why the car can't be used
+    std::vector<Row> rows(Section section);
+    std::string press(int row);
+    std::string step(int row, int amount);
+    std::string slide(int row, float at);
+    std::string type(int row, const std::string& text);
+    std::string file(int row, const std::string& name, const std::string& data);
+    // The sound as the match will have it. 16 bits, one channel.
+    bool sound(int row, std::vector<int16_t>& samples, int& rate);
+
+    // The view. Pixels are 0xAARRGGBB, with the first row at the top.
+    void draw(uint32_t* pixels, int width, int height, Section section);
+    void turn(float across, float down); // In parts of the view
+    void zoom(float times);
+
+    // For the launcher of Android: all of it in a text. The first line has the title, the note and if there are changes. Each of the
+    // others, a row: id, what it can do, position of the bar, name and value, with tabs between them.
+    std::string describe(Section section);
+}

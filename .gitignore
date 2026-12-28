@@ -21,6 +21,8 @@
 !/include/
 /include/*
 !/include/v8_autopilot.h
+!/include/v8_car.h
+!/include/v8_editor.h
 !/include/v8_hooks.h
 !/include/v8_i18n.h
 !/include/v8_launcher.h
@@ -31,9 +33,13 @@
 /src/*
 !/src/main.cpp
 !/src/android_main.cpp
+!/src/android_editor.cpp
 !/src/rt64_render_context.cpp
 !/src/register_overlays.cpp
+!/src/v8_car.cpp
+!/src/v8_editor.cpp
 !/src/v8_hooks.cpp
+!/src/v8_import.cpp
 !/src/v8_launcher_win.cpp
 !/src/v8_mods.cpp
 !/src/v8_net.cpp

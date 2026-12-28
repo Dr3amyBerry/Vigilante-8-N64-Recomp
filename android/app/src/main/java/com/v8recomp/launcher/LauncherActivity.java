@@ -37,7 +37,7 @@ public final class LauncherActivity extends Activity implements InputManager.Inp
     private boolean busy;
     private boolean ready;
     private TextView status, heading, controls, sequel;
-    private Button play, multiplayer, select, language, profile, aspect, quality, touch, frameRate, layout, controlSettings;
+    private Button play, multiplayer, mods, select, language, profile, aspect, quality, touch, frameRate, layout, controlSettings;
     private final Button[] headers = new Button[3];
     private final LinearLayout[] contents = new LinearLayout[3];
     private int open = -1; // Part of the settings that is open
@@ -84,8 +84,15 @@ public final class LauncherActivity extends Activity implements InputManager.Inp
         game.addView(status);
         play = style.button(game, true, v -> launch(GameActivity.class));
         multiplayer = style.button(game, false, v -> launch(LobbyActivity.class));
+        mods = style.button(game, false, v -> {
+            Intent intent = new Intent(this, ModsActivity.class);
+            intent.putExtra(GameActivity.EXTRA_LANG, prefs.getLanguage());
+            startActivity(intent);
+        });
+        mods.setText("Mods");
         style.narrow(play);
         style.narrow(multiplayer);
+        style.narrow(mods);
         sequel = style.text(14, LauncherStyle.GRAY);
         sequel.setPadding(0, style.dp(16), 0, 0);
         game.addView(sequel);

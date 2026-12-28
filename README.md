@@ -32,6 +32,10 @@ Hasta cuatro jugadores, cada uno en su teléfono o PC y con su propia pantalla. 
 
 Si alguien pierde la señal o se le cierra el juego, la partida sigue y puede volver a su coche. Hay chat (botón CHAT en Android, tecla T en Windows) y cada coche lleva encima el nombre de su jugador.
 
+## Coches propios
+
+En **Mods**, dentro del launcher, se importa un modelo `.glb`, `.fbx`, `.obj` o `.zip`, se coloca viéndolo en 3D, se le reducen los polígonos y se le pone nombre, foto, arma especial y sonidos. Sale en el selector como un coche más, y en red se comparte solo con los demás jugadores. Ver [Coches propios](docs/COCHES_PROPIOS.md).
+
 ## Integración
 
 | Ruta | Función |
@@ -42,7 +46,8 @@ Si alguien pierde la señal o se le cierra el juego, la partida sigue y puede vo
 | `src/v8_launcher_win.cpp` | Launcher de Windows |
 | `src/v8_net.cpp` | Sala, partida en red, reconexión y chat |
 | `src/v8_notices_win.cpp` | Avisos y chat sobre el juego en Windows |
-| `src/v8_net.cpp` | Salas y partidas en red local |
+| `src/v8_car.cpp` y `src/v8_mods.cpp` | Lectura de los coches propios y su paso al juego |
+| `src/v8_import.cpp` y `src/v8_editor.cpp` | Importador y editor de coches de los dos launchers |
 | `src/rt64_render_context.cpp` | Configuración gráfica y presentación de cuadros |
 | `patches/` | Cambios propios sobre N64Recomp, N64ModernRuntime, RT64, plume y zstd |
 | `tools/preparar_libs.py` | Descarga las librerías en su revisión base y aplica los parches |
@@ -54,7 +59,7 @@ Si alguien pierde la señal o se le cierra el juego, la partida sigue y puede vo
 
 Una clonación de este repositorio por sí sola es insuficiente para construir el juego. La preparación de la ROM, los símbolos, las tablas de módulos y la generación del código se realizan fuera del repositorio público. Los siguientes archivos son necesarios para la compilación completa.
 
-- `lib/`, con N64Recomp, N64ModernRuntime y RT64 en su revisión base y con los parches de este repositorio. Se prepara con `python tools/preparar_libs.py`, que necesita Git y Python 3.
+- `lib/`, con N64Recomp, N64ModernRuntime, RT64, meshoptimizer, cgltf y ufbx en su revisión base y con los parches de este repositorio. Se prepara con `python tools/preparar_libs.py`, que necesita Git y Python 3.
 - `RecompiledFuncs/` con las funciones C generadas localmente, `lookup.cpp` y `recomp_overlays.inl`.
 - `include/v8_dlls.h`, `src/n_aspMain_rsp.cpp` y `src/v8_i18n.cpp`, que contienen la tabla de módulos, el código del procesador de señal y los textos para la traducción.
 
@@ -92,7 +97,7 @@ La licencia no cubre Vigilante 8, su código ni sus recursos, que pertenecen a s
 | Componente | Licencia |
 | --- | --- |
 | N64ModernRuntime | GPL-3.0 |
-| N64Recomp, RT64, plume, re-spirv, hlslpp, o1heap, miniz, im3d, sse2neon, nlohmann/json | MIT |
+| N64Recomp, RT64, plume, re-spirv, hlslpp, o1heap, miniz, im3d, sse2neon, nlohmann/json, meshoptimizer, cgltf, ufbx | MIT |
 | SPIRV-Cross | Apache-2.0 |
 | zstd, xxHash, concurrentqueue | BSD |
 | SDL2, nativefiledialog | zlib |
