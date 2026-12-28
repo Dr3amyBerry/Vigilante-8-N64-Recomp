@@ -2,6 +2,7 @@
 // The format is explained in docs/COCHES_PROPIOS.md.
 
 #include "v8_car.h"
+#include "v8_script.h"
 #include "json/json.hpp"
 
 #define STB_IMAGE_IMPLEMENTATION
@@ -36,7 +37,7 @@ namespace v8::car {
         const size_t dot = name.rfind('.');
         if (!plain_name(name) || dot == std::string::npos) return false;
         const std::string kind = lower(name.substr(dot + 1));
-        for (const char* known : { "obj", "mtl", "json", "png", "jpg", "jpeg", "tga", "bmp", "wav" }) if (kind == known) return true;
+        for (const char* known : { "obj", "mtl", "json", "png", "jpg", "jpeg", "tga", "bmp", "wav", "lua" }) if (kind == known) return true;
         return false;
     }
 
@@ -563,6 +564,11 @@ namespace v8::car {
         sounds[v8::mods::SHOT] = word("shot", "");
         if (sounds[v8::mods::SHOT].empty() && source.read("shot.wav", text)) sounds[v8::mods::SHOT] = "shot.wav";
         if (const std::string problem = read_sounds(source, sounds, car); !problem.empty()) return problem;
+
+        if (source.read("special.lua", car.script)) {
+            if (const std::string problem = script::check(car.script); !problem.empty()) return problem;
+            car.info.script = true;
+        }
 
         // The axes of the file. Blender writes -Z forward and Y up.
         const auto axis = [](const std::string& name, Vec other) {

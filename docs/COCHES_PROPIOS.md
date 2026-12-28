@@ -2,7 +2,7 @@
 
 Un coche propio se hace desde el launcher, en **Mods**: se importa un modelo, se coloca y se guarda. Por dentro es una carpeta con un `.obj`, y también se puede hacer a mano. Funciona igual en Windows y en Android.
 
-**Estado (28 de diciembre de 2026):** los coches se importan y se editan en el launcher, se eligen en el selector y se juegan. Pueden llevar el arma especial de cualquier piloto y sus propios sonidos. La física es todavía la de su base. Ver [Falta](#falta).
+**Estado (28 de diciembre de 2026):** los coches se importan y se editan en el launcher, se eligen en el selector y se juegan. Pueden llevar el arma especial de cualquier piloto o una nueva, programada en Lua, y sus propios sonidos. La física es todavía la de su base. Ver [Falta](#falta).
 
 ## El editor
 
@@ -46,6 +46,7 @@ La carpeta va en `v8_userdata/cars/NOMBRE/` en Windows y en `Android/data/com.v8
 | `.mtl` e imágenes | Los que nombre el `.obj`. Valen PNG, JPG, TGA y BMP. Sin `.mtl` se usa `texture.png` |
 | `car.json` | Opcional, con lo que se quiera cambiar |
 | `engine.wav`, `voice.wav`, `shot.wav` | Opcionales: el motor, la voz y el disparo del arma especial |
+| `special.lua` | Opcional: un arma especial nueva. Ver [ESPECIALES_LUA](ESPECIALES_LUA.md) |
 
 ```json
 { "name": "Mustang GT", "driver": "Dr3amy", "photo": "photo.png", "base": "chassey", "front": "-z", "up": "y", "scale": 1.0 }
@@ -55,7 +56,7 @@ La carpeta va en `v8_userdata/cars/NOMBRE/` en Windows y en `Android/data/com.v8
 - **`driver`** es el nombre del piloto y **`photo`**, su foto. Si hay un `photo.png` o `photo.jpg` se usa sin indicarlo. Lo que falte es de la base. Los nombres solo pueden llevar letras sin tildes ni eñes, que son las que tiene el juego.
 
 - **`base`** es el coche del juego que pone lo que falte: arma especial, motor, voces, física y resistencia. Si no se indica, es Chassey. Valen `chassey`, `clyde`, `sheila`, `torque`, `dave`, `convoy`, `loki`, `houston`, `boogie`, `beezwax`, `molo` y `sid`.
-- **`special`** es el piloto que presta su arma especial: `"special": "torque"`. Sale con su forma, sus disparos y su munición. Vale cualquiera de los de `base`.
+- **`special`** es el piloto que presta su arma especial: `"special": "torque"`. Sale con su forma, sus disparos y su munición. Vale cualquiera de los de `base`. Si el coche trae un `special.lua`, de ese piloto solo queda la forma del arma: lo que hace al disparar lo decide el script.
 - **`engine`** y **`voice`** son el motor y la voz. Pueden ser los de otro piloto (`"engine": "convoy"`) o un archivo (`"engine": "v8.wav"`). **`shot`** es el archivo que suena al disparar el arma especial. Ver [Sonidos](#sonidos).
 - **`front`** y **`up`** son los ejes del archivo. Los que hay por defecto son los de Blender al exportar.
 - **`scale`** cambia el tamaño. Con 1, el coche mide de largo lo mismo que su base.
@@ -133,6 +134,8 @@ Es un objeto con su propio modelo y una función que recibe mensajes (crear, un 
 - `v8_hook_cars_loaded`, en `0x8012B494`: el juego carga también el modelo del piloto que presta el arma, aunque nadie lo conduzca.
 - `v8_hook_special_model` y `v8_hook_special_driver`, al crear las armas del coche (`func_80146ACC`) y al recuperar la especial de una caja (`func_80155428`). La pieza del arma cuelga de la marca `0x801F` del modelo.
 
+Las que vienen en un `special.lua` se explican en [ESPECIALES_LUA](ESPECIALES_LUA.md#por-dentro).
+
 ### Los sonidos
 
 El juego usa la biblioteca *libmus*. Un sonido es una secuencia de órdenes que toca una onda, y todo cuelga de la cabecera de un banco. `0x801D3CCC` permite indicar otro banco **solo para el sonido siguiente**. Cada coche tiene el suyo a partir de `0x808A0000`, con `0x58000` bytes por jugador y las ondas sin comprimir. El juego sigue llevando el volumen, la distancia y el tono.
@@ -202,6 +205,8 @@ En la red (`v8_net.cpp`), `HELLO` lleva los coches de cada uno y `WELCOME`, la l
 3. Lo lee el mismo lector que los coches locales, con sus límites de tamaño, puntos, triángulos e imágenes.
 4. No puede sobrar nada: si trae un archivo que el coche no usa, se rechaza.
 
+Un `special.lua` corre encerrado, sin archivos ni red y con la memoria y el tiempo contados. Se probaron unos 330.000 scripts estropeados al azar, 71.000 de ellos con un detector de errores de memoria, y ninguno se salió.
+
 En el disco solo queda el paquete cerrado, con la huella como nombre. Sus archivos nunca se sacan.
 
 En los archivos que se importan en el editor se hace lo mismo: 192 MB y 600.000 caras como mucho, sin rutas dentro de los `.zip`. Se pasaron unos 14 minutos de modelos estropeados al azar (`.glb`, `.fbx`, `.obj` y `.zip`) con un detector de errores de memoria, sin ninguno.
@@ -214,7 +219,7 @@ Se probaron unos 580 coches estropeados a propósito, y un jugador falso que ofr
 
 ## Falta
 
-- Armas especiales nuevas, programadas por quien hace el coche.
+- Que el arma especial y sus disparos tengan una forma propia. Hoy se usan las del juego.
 - Que un coche traiga su física y su resistencia. Hoy son las de la base.
 - `V8_CAR` no vale para la campaña: los rivales dependen del piloto que se elige en el menú, y cambiarlo al salir cierra el juego. Eligiendo el coche en el selector sí funciona.
 - Escuchar en el launcher los sonidos del juego.

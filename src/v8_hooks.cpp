@@ -438,6 +438,9 @@ namespace {
         add(MEM_W(0, kSeed));
         add(MEM_W(0, kClock));
         if (!match) return value;
+        const uint64_t scripts = v8::special::mark();
+        add(static_cast<uint32_t>(scripts));
+        add(static_cast<uint32_t>(scripts >> 32));
         for (int i = 0; i < 4; i++) {
             const gpr car = MEM_W(i * 4, kCars);
             if (static_cast<uint32_t>(car) - 0x80000000u >= 0x7FFF00u) continue;
@@ -1492,13 +1495,18 @@ extern "C" gpr v8_hook_car_sound(uint8_t* rdram, gpr car, int kind, gpr sound) {
 
 extern "C" void v8_hook_special_shot(uint8_t* rdram, gpr car, gpr weapon) {
     int player = 0;
-    const int own = MEM_BU(0x8, weapon) == 6 ? own_car(rdram, car, player) : -1;
+    const int own = MEM_BU(0x8, weapon) == 6 && !v8_hook_special_scripted(rdram, weapon) ? own_car(rdram, car, player) : -1;
     if (own < 0 || !v8::mods::cars()[own].sounds[v8::mods::SHOT]) return;
     g_shot_place = player;
     g_shot_done = false;
 }
 
 extern "C" void v8_hook_special_shot_end(void) { g_shot_place = -1; }
+
+extern "C" void v8_own_sound(int player, int sound) {
+    g_sound_place = player;
+    g_sound_number = sound;
+}
 
 // a0 is the number of the sound and a1 its volume.
 extern "C" void v8_hook_sound(uint8_t* rdram, recomp_context* ctx) {

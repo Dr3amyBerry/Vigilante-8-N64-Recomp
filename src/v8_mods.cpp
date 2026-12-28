@@ -388,8 +388,8 @@ namespace v8::mods {
                 continue;
             }
             const Loaded& car = *known.car;
-            fprintf(stderr, "[Mods] %s: \"%s\", base %s, %d triangles, %zu textures, color %06X%s\n", id.c_str(), car.info.name.c_str(), kBases[car.info.base],
-                    car.info.triangles, car.shape.tiles.size(), car.info.color, car.shape.wheels ? ", with places for the wheels" : "");
+            fprintf(stderr, "[Mods] %s: \"%s\", base %s, %d triangles, %zu textures, color %06X%s%s\n", id.c_str(), car.info.name.c_str(), kBases[car.info.base],
+                    car.info.triangles, car.shape.tiles.size(), car.info.color, car.shape.wheels ? ", with places for the wheels" : "", car.info.script ? ", with its own special weapon" : "");
             if (g_known.emplace(mark, std::move(known)).second) g_own.push_back(mark);
         }
         if (!folders.empty()) {
@@ -518,6 +518,11 @@ namespace v8::mods {
     }
 
     const std::vector<Car>& cars() { return g_cars; }
+
+    const std::string& script(int car) {
+        static const std::string none;
+        return car >= 0 && car < int(g_loaded.size()) ? g_loaded[car]->script : none;
+    }
 
     int find(const std::string& id) {
         for (size_t i = 0; i < g_cars.size(); i++) if (g_cars[i].id == id) return int(i);

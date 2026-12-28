@@ -26,8 +26,9 @@ LIBS = [
      "https://github.com/zeux/meshoptimizer.git"),
     ("cgltf", "cgltf", "360db1a95480fe102ae9c69b27c5d101167ff5ba", "https://github.com/jkuhlmann/cgltf.git"),
     ("ufbx", "ufbx", "29903ab594e6c569e41ec1bf683aff23a5356116", "https://github.com/ufbx/ufbx.git"),
+    ("lua", "lua", "6e22fedb74cf0c9b6656e9fce8b7331db847c605", "https://github.com/lua/lua.git"),
 ]
-SIN_CAMBIOS = {"meshoptimizer", "cgltf", "ufbx"}  # Se usan tal cual, sin parche
+SIN_CAMBIOS = {"meshoptimizer", "cgltf", "ufbx", "lua"}  # Se usan tal cual, sin parche
 
 
 def git(carpeta, *args, check=True):

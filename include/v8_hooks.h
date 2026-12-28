@@ -24,6 +24,12 @@ void v8_hook_special_model(uint8_t* rdram, gpr car, gpr* model, gpr* part);
 gpr v8_hook_car_sound(uint8_t* rdram, gpr car, int kind, gpr sound);
 void v8_hook_special_shot(uint8_t* rdram, gpr car, gpr weapon);
 void v8_hook_special_shot_end(void);
+// Special weapons programmed by the users, in v8_special.cpp
+gpr v8_hook_special_function(uint8_t* rdram, recomp_context* ctx, gpr car, int mount, gpr function, int start);
+void v8_hook_special_step(uint8_t* rdram, recomp_context* ctx);
+void v8_hook_special_forget(void);
+int v8_hook_special_scripted(uint8_t* rdram, gpr weapon);
+void v8_own_sound(int player, int sound); // The next sound that starts will be this one of the car of the player
 void v8_hook_sound(uint8_t* rdram, recomp_context* ctx);
 void v8_hook_sound_end(void);
 void v8_hook_cars_forget(void);
@@ -68,6 +74,8 @@ bool v8_match_running();
 // This device is computing what it missed of a network match: nothing has to be drawn or heard.
 bool v8_catching_up();
 void v8_request_combo(int combo);
+
+namespace v8::special { uint64_t mark(); } // Of what the scripts of all the cars keep, to compare two devices
 
 namespace v8 {
     enum { HUD_RADAR, HUD_WEAPON, HUD_ARMOR, HUD_TARGET, HUD_PIECES };

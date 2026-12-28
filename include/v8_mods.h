@@ -16,6 +16,7 @@ namespace v8::mods {
         int special = 0;              // Drivers of the game whose special weapon, engine and voice it has
         int engine = 0, voice = 0;
         bool sounds[3] = {};          // Its own ones, by Sound
+        bool script = false;          // A special weapon with its own special.lua
         int triangles = 0;            // Of the drawing, once it's cut in pieces of texture
         uint32_t color = 0;           // The most common one, as 0xRRGGBB
     };
@@ -34,6 +35,7 @@ namespace v8::mods {
     // Reads the cars and gives them to the network. Before opening a room.
     void offer(const std::filesystem::path& folder, const std::filesystem::path& cache);
 
+    const std::string& script(int car); // The text of its special.lua, or empty
     int find(const std::string& id);  // -1: there isn't one
 
     // The car that a player will drive in the next match. -1: one of the game. With V8_CAR this never changes.

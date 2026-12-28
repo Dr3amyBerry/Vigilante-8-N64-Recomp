@@ -8,6 +8,8 @@
 !/docs/
 /docs/*
 !/docs/*.md
+!/docs/especiales/
+!/docs/especiales/*.lua
 !/patches/
 /patches/*
 !/patches/*.patch
@@ -29,6 +31,7 @@
 !/include/v8_mods.h
 !/include/v8_net.h
 !/include/v8_notices.h
+!/include/v8_script.h
 !/src/
 /src/*
 !/src/main.cpp
@@ -44,6 +47,8 @@
 !/src/v8_mods.cpp
 !/src/v8_net.cpp
 !/src/v8_notices_win.cpp
+!/src/v8_script.cpp
+!/src/v8_special.cpp
 !/android/
 /android/*
 !/android/build_apk.ps1

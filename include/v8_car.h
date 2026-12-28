@@ -63,7 +63,7 @@ namespace v8::car {
     struct Wave { std::vector<int16_t> samples; int rate = 0; };
     // The game's own ones are 0.5 to 2 seconds at 8000 or 11025 Hz. All the ones of a car have to fit in its place.
     constexpr uint32_t kSoundsSize = 0x58000, kSoundsStart = 0x200;
-    struct Loaded { mods::Car info; Shape shape; Photo photo; Wave sounds[3]; };
+    struct Loaded { mods::Car info; Shape shape; Photo photo; Wave sounds[3]; std::string script; };
 
     constexpr const char* kBases[] = { "chassey", "clyde", "sheila", "torque", "dave", "convoy", "loki", "houston", "boogie", "beezwax", "molo", "sid" };
     constexpr int kBaseCount = 12;

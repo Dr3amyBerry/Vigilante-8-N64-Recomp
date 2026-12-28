@@ -142,6 +142,9 @@ Lo que conviene comprobar pronto, por orden:
 30. **El lector y el editor de coches valen casi enteros.** `v8_car.cpp`, `v8_import.cpp` y `v8_editor.cpp` no saben nada del juego, salvo las medidas de las bases. Solo hay que rehacer el paso al formato del juego, en `v8_mods.cpp`.
 31. **Una textura rayada suele ser el `dxt` de `LoadBlock`**, no la imagen. Con 64 píxeles y 16 colores es `0x200`.
 29. **Un objeto busca sus piezas en su propio modelo.** Por eso un arma especial funciona en cualquier coche si se crea con el modelo de su dueño y ese modelo está cargado.
+32. **Un arma nueva es un objeto con una función nuestra.** `add_loaded_function` registra una función de C++ en una dirección que el juego no usa, y el juego la llama como a cualquiera de las suyas. Hay que localizar estas piezas: crear un objeto (`func_80137028`), ponerlo en el mundo (`func_8013A918`), quitarlo (`func_8013ABDC`), el choque de dos objetos (`func_80139488`), el daño (`func_801466D4`), el empujón (`func_801337EC`), la altura del suelo (`func_8013F698`) y el recorrido de los objetos en cada paso (`func_8013B458`). El script y sus límites (`v8_script.cpp`) valen sin tocar nada.
+33. **En un choque, el juego llama primero al objeto más antiguo.** Un disparo que decide su daño al chocar tiene que llevar 0 hasta ese momento, o el coche lo recibe antes o dos veces.
+34. **No destruir nada mientras el juego recorre una lista.** Se apunta y se hace al empezar el paso siguiente.
 
 **Menús con coches.** Lo aprendido en la selección de piloto:
 
