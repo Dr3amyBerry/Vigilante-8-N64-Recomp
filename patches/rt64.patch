@@ -1306,7 +1306,7 @@ index e1889e5aa2890e67f6aa01ab136e87374dbbd743..37c932b7a0bf654c4e0814aa39380cf1
          uint64_t workloadId = 0;
      };
 diff --git a/src/hle/rt64_present_queue.cpp b/src/hle/rt64_present_queue.cpp
-index 2afdfe2510585cdc18d2e67952118e42939e34cc..c5d55801f1a18f69c49d09438d574b46ce9db56f 100644
+index 2afdfe2510585cdc18d2e67952118e42939e34cc..608739fe42dafe3b2abe1d909ffdfa63c74a66b7 100644
 --- a/src/hle/rt64_present_queue.cpp
 +++ b/src/hle/rt64_present_queue.cpp
 @@ -4,10 +4,15 @@
@@ -1572,7 +1572,7 @@ index 2afdfe2510585cdc18d2e67952118e42939e34cc..c5d55801f1a18f69c49d09438d574b46
  
                      const bool useDownsampling = (colorTarget->downsampleMultiplier > 1);
                      if (useDownsampling) {
-@@ -354,19 +475,84 @@ namespace RT64 {
+@@ -354,19 +475,91 @@ namespace RT64 {
                      drawHook(commandList, swapChainFramebuffer);
                  }
  
@@ -1628,6 +1628,13 @@ index 2afdfe2510585cdc18d2e67952118e42939e34cc..c5d55801f1a18f69c49d09438d574b46
 +                    if (framebufferSemaphore != nullptr) {
 +                        notifySubmitted(present, framebufferSemaphore);
 +                        framebufferSemaphore.reset();
++
++                        // Nothing else here uses the framebuffers, and the next workload waits for this one with the semaphore. Don't make it
++                        // wait on the CPU until the GPU is done, as the picture can be the one that is still being drawn.
++                        if (lockedWorkloadMutex) {
++                            ext.sharedResources->workloadMutex.unlock();
++                            lockedWorkloadMutex = false;
++                        }
 +                    }
 +
 +                    // Let the swap chain wait on the draw semaphore instead of stalling
@@ -1658,7 +1665,7 @@ index 2afdfe2510585cdc18d2e67952118e42939e34cc..c5d55801f1a18f69c49d09438d574b46
                  }
              }
  
-@@ -389,21 +575,6 @@ namespace RT64 {
+@@ -389,21 +582,6 @@ namespace RT64 {
                  notifyPresentId(present);
              }
  
@@ -1680,7 +1687,7 @@ index 2afdfe2510585cdc18d2e67952118e42939e34cc..c5d55801f1a18f69c49d09438d574b46
          }
      }
  
-@@ -417,18 +588,36 @@ namespace RT64 {
+@@ -417,18 +595,36 @@ namespace RT64 {
          ext.sharedResources->interpolatedCondition.notify_all();
      }
  
@@ -1719,7 +1726,7 @@ index 2afdfe2510585cdc18d2e67952118e42939e34cc..c5d55801f1a18f69c49d09438d574b46
      }
  
      void PresentQueue::threadLoop() {
-@@ -457,12 +646,37 @@ namespace RT64 {
+@@ -457,12 +653,37 @@ namespace RT64 {
                  if (presentThreadRunning) {
                      processCursor = threadCursor;
                      threadCursor = (threadCursor + 1) % presents.size();
@@ -1758,7 +1765,7 @@ index 2afdfe2510585cdc18d2e67952118e42939e34cc..c5d55801f1a18f69c49d09438d574b46
                  const bool needsResize = ext.swapChain->needsResize() || !swapChainValid;
                  if (needsResize) {
                      ext.presentGraphicsWorker->commandList->begin();
-@@ -499,7 +713,8 @@ namespace RT64 {
+@@ -499,7 +720,8 @@ namespace RT64 {
                      }
                  }
  
@@ -1768,7 +1775,7 @@ index 2afdfe2510585cdc18d2e67952118e42939e34cc..c5d55801f1a18f69c49d09438d574b46
  
                  Present &present = presents[processCursor];
                  ext.workloadQueue->waitForWorkloadId(present.workloadId);
-@@ -521,6 +736,7 @@ namespace RT64 {
+@@ -521,6 +743,7 @@ namespace RT64 {
                          const std::scoped_lock lock(screenFbChangePoolMutex);
                          screenFbChangePool.release(present.fbOperations.front().writeChanges.id);
                          present.fbOperations.clear();

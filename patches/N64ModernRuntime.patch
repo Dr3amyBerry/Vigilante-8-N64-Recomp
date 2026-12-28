@@ -156,8 +156,21 @@ index d60c4ecb5e7de08020ec8f58c78656aab11ccd21..65ff73b1a4663c7e1912432389a2d73e
          using WindowHandle = SDL_Window*;
  #elif defined(__APPLE__)
          struct WindowHandle {
+diff --git a/ultramodern/include/ultramodern/ultramodern.hpp b/ultramodern/include/ultramodern/ultramodern.hpp
+index 46aea61ba8dafc79bb2253e63b9a2e62ede9ff33..82c2a67421a447eacdb01843aafd0fda74382515 100644
+--- a/ultramodern/include/ultramodern/ultramodern.hpp
++++ b/ultramodern/include/ultramodern/ultramodern.hpp
+@@ -79,6 +79,8 @@ void wait_for_external_message_timed(RDRAM_ARG1, u32 millis);
+ 
+ // Thread scheduling.
+ void check_running_queue(RDRAM_ARG1);
++// Show each picture as soon as the game swaps to it, instead of on the screen updates that follow.
++void set_show_on_swap(bool enabled);
+ void run_next_thread_and_wait(RDRAM_ARG1);
+ void resume_thread_and_wait(RDRAM_ARG OSThread* t);
+ void schedule_running_thread(RDRAM_ARG PTR(OSThread) t);
 diff --git a/ultramodern/src/events.cpp b/ultramodern/src/events.cpp
-index 17d7a47cb7b7d93682095db0ff7f0ad554ecc253..0629141a8d04df2ccb80d6f1d25e379e08afdc88 100644
+index 17d7a47cb7b7d93682095db0ff7f0ad554ecc253..9efdfbf0e2b8a84fb8d212cf55d86608879cc3fc 100644
 --- a/ultramodern/src/events.cpp
 +++ b/ultramodern/src/events.cpp
 @@ -5,6 +5,8 @@
@@ -217,7 +230,66 @@ index 17d7a47cb7b7d93682095db0ff7f0ad554ecc253..0629141a8d04df2ccb80d6f1d25e379e
      moodycamel::BlockingConcurrentQueue<OSTask*> sp_task_queue{};
      moodycamel::ConcurrentQueue<OSThread*> deleted_threads{};
  } events_context{};
-@@ -469,6 +499,7 @@ extern "C" void osViSetMode(RDRAM_ARG PTR(OSViMode) mode_) {
+@@ -184,6 +214,12 @@ extern moodycamel::LightweightSemaphore graphics_shutdown_ready;
+ 
+ void set_dummy_vi(bool odd);
+ 
++static std::atomic_bool show_on_swap = false;
++
++void ultramodern::set_show_on_swap(bool enabled) {
++    show_on_swap.store(enabled, std::memory_order_relaxed);
++}
++
+ void vi_thread_func() {
+     ultramodern::set_native_thread_name("VI Thread");
+     // This thread should be prioritized over every other thread in the application, as it's what allows
+@@ -229,10 +265,21 @@ void vi_thread_func() {
+ 
+         // Queue a screen update for the graphics thread with the current VI register state.
+         // Doing this before the VI update is equivalent to updating the screen after the previous frame's scanout finished.
+-        events_context.action_queue.enqueue(ScreenUpdateAction{ events_context.vi.regs });
++        {
++            std::lock_guard lock{ events_context.message_mutex };
++            const bool shown_on_swap = show_on_swap.load(std::memory_order_relaxed);
++            if (!shown_on_swap) {
++                events_context.action_queue.enqueue(ScreenUpdateAction{ events_context.vi.regs });
++            }
++
++            // Update VI registers and swap VI modes.
++            events_context.vi.update_vi();
+ 
+-        // Update VI registers and swap VI modes.
+-        events_context.vi.update_vi();
++            // The registers from before the update have the previous picture, which would go back on screen after the new one.
++            if (shown_on_swap) {
++                events_context.action_queue.enqueue(ScreenUpdateAction{ events_context.vi.regs });
++            }
++        }
+ 
+         // If the game has started, handle sending VI and AI events.
+         if (ultramodern::is_game_started()) {
+@@ -461,7 +508,19 @@ void set_dummy_vi(bool odd) {
+ 
+ extern "C" void osViSwapBuffer(RDRAM_ARG PTR(void) frameBufPtr) {
+     std::lock_guard lock{ events_context.message_mutex };
+-    events_context.vi.get_next_state()->framebuffer = frameBufPtr;
++    ViState* next_state = events_context.vi.get_next_state();
++    const ViState* cur_state = events_context.vi.get_cur_state();
++    next_state->framebuffer = frameBufPtr;
++
++    // The picture is already complete, so it can be shown now. Waiting for the next two screen updates, as the VI thread does,
++    // only adds input delay. Anything other than a new picture still goes through the VI thread.
++    const bool only_framebuffer = (next_state->mode != nullptr) && (next_state->mode == cur_state->mode) && (next_state->control == cur_state->control) &&
++        (((next_state->state | cur_state->state) & (VI_STATE_BLACK | VI_STATE_REPEATLINE)) == 0);
++    if (show_on_swap.load(std::memory_order_relaxed) && only_framebuffer) {
++        ultramodern::renderer::ViRegs regs = events_context.vi.regs;
++        regs.VI_ORIGIN_REG = osVirtualToPhysical(frameBufPtr) + next_state->mode->fldRegs[events_context.vi.field].origin;
++        events_context.action_queue.enqueue(ScreenUpdateAction{ regs });
++    }
+ }
+ 
+ extern "C" void osViSetMode(RDRAM_ARG PTR(OSViMode) mode_) {
+@@ -469,6 +528,7 @@ extern "C" void osViSetMode(RDRAM_ARG PTR(OSViMode) mode_) {
      OSViMode* mode = TO_PTR(OSViMode, mode_);
      ViState* next_state = events_context.vi.get_next_state();
      next_state->mode = mode;

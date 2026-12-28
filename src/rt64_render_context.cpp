@@ -291,7 +291,10 @@ namespace v8 {
             }
             // A match always aims for 60. Otherwise a few slow frames in a row make RT64 take it for a game that runs at 30: it
             // starts generating frames in between, which is slower, and the match can't get back to full speed.
-            app->state->extended.refreshRate = v8_match_running() ? 60 : UINT16_MAX;
+            const bool match = v8_match_running();
+            app->state->extended.refreshRate = match ? 60 : UINT16_MAX;
+            // Menus draw over the memory of other pictures, so they keep the original timing.
+            ultramodern::set_show_on_swap(match);
             app->processDisplayLists(app->core.RDRAM, task->t.data_ptr & 0x3FFFFFF, 0, true);
             dl_frames++;
         }

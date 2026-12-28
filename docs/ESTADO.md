@@ -199,19 +199,25 @@ En una partida seguida de unos 5 minutos en Ski Resort la media fue de 59,0 (ant
 | Casino City | 59,5 | 56,7 |
 | Super Dreamland | 58,8 | 54,0 |
 
-**Lo que queda.** Bajones cortos hasta 54-57 en Super Dreamland, Casino City y Ski Resort, con el solape funcionando. La GPU tiene trabajo pendiente del 65 al 80 % del tiempo, y es lo más ajustado. El procesador usa unos 2 núcleos de 8.
+**Lo que queda.** La GPU tiene trabajo pendiente del 65 al 80 % del tiempo, y es lo más ajustado. El procesador usa unos 2 núcleos de 8. Los bajones de la tabla se corrigieron después, al reducir el retraso de los controles.
 
 **Retraso de los controles.** Medido en el TECNO, en Secret Base: desde que el juego lee el mando hasta que la imagen aparece en pantalla. No incluye lo que tarda Android en entregar el toque ni la espera hasta la siguiente lectura, unos 8 ms de media.
 
-| Parte | A 60 FPS, con solape | Sin solape, a unos 25 FPS |
+| | Antes | Ahora |
 | --- | --- | --- |
-| El juego calcula el cuadro | 2-5 ms | 9-10 ms |
-| El juego guarda la imagen antes de pedir que se muestre | 45-48 ms | 72-75 ms |
-| Colas de RT64 | 1-17 ms | 79-84 ms |
-| Terminar el dibujo y componer la pantalla | 38-54 ms | 38-39 ms |
-| **Total** | **90-119 ms** | **199-208 ms** |
+| Ski Resort | 110-118 ms | 76-83 ms |
+| Casino City | 116-118 ms | 82 ms |
+| Super Dreamland | sin medir | 83 ms |
+| Hoover Dam | sin medir | 75 ms |
 
-El solape no añade retraso: lo reduce a la mitad, porque el juego va más rápido. La parte de 45-48 ms es del juego, que alterna tres imágenes, y acortarla sería cambiar su funcionamiento. Presentar en modo «mailbox» no mejoró nada y se descartó.
+Dos cambios lo consiguieron:
+
+- **Mostrar cada imagen en cuanto el juego la entrega** (`set_show_on_swap`, solo en partida). Antes se esperaba a los dos refrescos siguientes con la imagen ya terminada. Mientras está activo, el aviso de cada refresco lleva la imagen nueva: si llevara la anterior, las imágenes irían y volverían.
+- **Soltar `workloadMutex` en cuanto se envía la imagen a la GPU.** El hilo que muestra lo retenía hasta que la GPU acababa, y el que prepara la escena siguiente se quedaba parado. El orden ya lo garantiza el semáforo. También quitó los bajones que quedaban: Ski Resort, Casino City, Super Dreamland y Hoover Dam van a 60 con un mínimo de 59,6.
+
+De lo que queda, unos 40-50 ms son terminar el dibujo y que Android componga la pantalla. Unos 17 ms son del propio juego. Sin solape, el retraso subía a unos 200 ms.
+
+**Descartado:** adelantar solo el aviso de refresco bajaba Ski Resort a 48 FPS, y el modo «mailbox» no mejoró nada.
 
 Quitar la copia obligó a resolver tres cosas:
 

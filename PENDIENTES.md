@@ -4,7 +4,7 @@ El detalle técnico de cada punto está en [docs/ESTADO.md](docs/ESTADO.md).
 
 ## Prioridad actual: 60 FPS, pantalla ancha y fidelidad visual
 
-1. **60 FPS sostenidos en Android** en una partida, también en combate, con el modo Ultra. Medidas las 11 arenas en el TECNO: cuatro van fijas a 60 y las demás entre 58 y 60 de media, con bajones cortos. El tirón de varios segundos de Ski Resort y Secret Base ya está corregido. El retraso de los controles ya está medido: 90-119 ms en el TECNO, de los que unos 46 son del propio juego. En Windows ya va a 60 reales en partida.
+1. **60 FPS sostenidos en Android** en una partida, también en combate, con el modo Ultra. Medidas las 11 arenas en el TECNO: cuatro van fijas a 60 y las demás entre 58 y 60 de media, con bajones cortos. En las cuatro repetidas después, que son de las más pesadas, el mínimo es ya 59,6; falta repetir las demás. El tirón de varios segundos de Ski Resort y Secret Base ya está corregido. El retraso de los controles ya está medido: 75-83 ms en el TECNO; antes eran 110-118. En Windows ya va a 60 reales en partida.
 2. **Confirmar en el TECNO** la pantalla ancha, los efectos y el parpadeo, ya corregidos en Windows.
 3. **Z-fighting** y destellos en bordes finos.
 4. **Logo de «PULSA START»** al volver de la demo: confirmado en Windows, falta verlo en el TECNO.
