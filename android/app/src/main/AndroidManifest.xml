@@ -31,6 +31,12 @@
         </activity>
 
         <activity
+            android:name=".ControlsActivity"
+            android:exported="false"
+            android:screenOrientation="sensorLandscape"
+            android:configChanges="orientation|screenSize|keyboardHidden|keyboard|navigation" />
+
+        <activity
             android:name=".LayoutActivity"
             android:exported="false"
             android:screenOrientation="sensorLandscape"

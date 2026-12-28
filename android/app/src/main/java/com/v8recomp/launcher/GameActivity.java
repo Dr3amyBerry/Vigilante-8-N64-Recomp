@@ -31,6 +31,7 @@ public final class GameActivity extends Activity
     public static final String EXTRA_CLASSIC = "classic_fps";
     public static final String EXTRA_TOUCH_MODE = "touch_mode";
     public static final String EXTRA_LAYOUT = "layout";
+    public static final String EXTRA_GAMEPAD = "gamepad";
 
     private SurfaceView surfaceView;
     private TouchControlsView touchControls;
@@ -53,8 +54,13 @@ public final class GameActivity extends Activity
     private float padX;
     private float padY;
     private int padHatMask;
-    private int padTriggerMask;
-    private int padCStickMask;
+    private int padFixedMask;
+    private long heldKeys; // One bit for each input of GamepadMap
+    private int heldAxes;
+    private int[] gamepadMap;
+    private float touchSensitivity;
+    private float padSensitivity;
+    private float padDeadzone;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -75,6 +81,11 @@ public final class GameActivity extends Activity
         detail = getIntent().getIntExtra(EXTRA_DETAIL, LauncherPrefs.DETAIL_HIGH);
         classic = getIntent().getBooleanExtra(EXTRA_CLASSIC, false);
         touchMode = getIntent().getIntExtra(EXTRA_TOUCH_MODE, LauncherPrefs.TOUCH_AUTO);
+        gamepadMap = getIntent().getIntArrayExtra(EXTRA_GAMEPAD);
+        if (!GamepadMap.isValid(gamepadMap)) gamepadMap = GamepadMap.defaults();
+        touchSensitivity = getIntent().getIntExtra(LauncherPrefs.TOUCH_SENSITIVITY, 100) / 100.0f;
+        padSensitivity = getIntent().getIntExtra(LauncherPrefs.PAD_SENSITIVITY, 100) / 100.0f;
+        padDeadzone = getIntent().getIntExtra(LauncherPrefs.PAD_DEADZONE, 15) / 100.0f;
 
         FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(Color.BLACK);
@@ -101,6 +112,7 @@ public final class GameActivity extends Activity
         touchControls.useSideMargins = !widescreen;
         touchControls.setSpanishLabels(langCode == NativeBridge.LANG_ES);
         touchControls.setLayout(getIntent().getFloatArrayExtra(EXTRA_LAYOUT));
+        touchControls.setAlpha(getIntent().getIntExtra(LauncherPrefs.TOUCH_OPACITY, 100) / 100.0f);
         touchControls.setInputListener(this);
         if (touchMode == LauncherPrefs.TOUCH_HIDDEN) {
             showTouchControls(false);
@@ -186,6 +198,11 @@ public final class GameActivity extends Activity
             touchButtons = 0;
             touchX = 0.0f;
             touchY = 0.0f;
+            updateHeld(0, 0);
+            padFixedMask = 0;
+            padHatMask = 0;
+            padX = 0.0f;
+            padY = 0.0f;
             NativeBridge.nativeSetInput(0, 0.0f, 0.0f);
             NativeBridge.nativeSurfaceDestroyed();
         }
@@ -213,7 +230,7 @@ public final class GameActivity extends Activity
     // ---------- Zero-GC Input Merging (Touch + Hardware Gamepad) ----------
 
     private void pushCombinedInput() {
-        int combinedButtons = touchButtons | padButtons | padHatMask | padTriggerMask | padCStickMask;
+        int combinedButtons = touchButtons | padButtons | padHatMask | padFixedMask;
         float outX = (Math.abs(padX) >= Math.abs(touchX)) ? padX : touchX;
         float outY = (Math.abs(padY) >= Math.abs(touchY)) ? padY : touchY;
         NativeBridge.nativeSetInput(combinedButtons, outX, outY);
@@ -222,67 +239,65 @@ public final class GameActivity extends Activity
     @Override
     public void onTouchInputChanged(int buttons, float stickX, float stickY) {
         touchButtons = buttons;
-        touchX = stickX;
-        touchY = stickY;
+        touchX = limit(stickX * touchSensitivity);
+        touchY = limit(stickY * touchSensitivity);
         pushCombinedInput();
     }
 
-    private static boolean isGamepadSource(int source) {
-        return (source & InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD
-                || (source & InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK
-                || (source & InputDevice.SOURCE_DPAD) == InputDevice.SOURCE_DPAD;
+    private static int fixedMask(int keyCode) {
+        switch (keyCode) {
+            case KeyEvent.KEYCODE_DPAD_CENTER: return NativeBridge.N64_A;
+            case KeyEvent.KEYCODE_DPAD_UP: return NativeBridge.N64_D_UP;
+            case KeyEvent.KEYCODE_DPAD_DOWN: return NativeBridge.N64_D_DOWN;
+            case KeyEvent.KEYCODE_DPAD_LEFT: return NativeBridge.N64_D_LEFT;
+            case KeyEvent.KEYCODE_DPAD_RIGHT: return NativeBridge.N64_D_RIGHT;
+            default: return 0;
+        }
     }
 
-    private static int mapGamepadKey(int keyCode) {
-        switch (keyCode) {
-            case KeyEvent.KEYCODE_BUTTON_A:
-            case KeyEvent.KEYCODE_DPAD_CENTER:
-                return NativeBridge.N64_A;
-            case KeyEvent.KEYCODE_BUTTON_B:
-            case KeyEvent.KEYCODE_BUTTON_X:
-                return NativeBridge.N64_B;
-            case KeyEvent.KEYCODE_BUTTON_Y:
-            case KeyEvent.KEYCODE_BUTTON_R2:
-            case KeyEvent.KEYCODE_BUTTON_L2:
-                return NativeBridge.N64_Z;
-            case KeyEvent.KEYCODE_BUTTON_L1:
-                return NativeBridge.N64_L;
-            case KeyEvent.KEYCODE_BUTTON_R1:
-                return NativeBridge.N64_R;
-            case KeyEvent.KEYCODE_BUTTON_START:
-                return NativeBridge.N64_START;
-            case KeyEvent.KEYCODE_DPAD_UP:
-                return NativeBridge.N64_D_UP;
-            case KeyEvent.KEYCODE_DPAD_DOWN:
-                return NativeBridge.N64_D_DOWN;
-            case KeyEvent.KEYCODE_DPAD_LEFT:
-                return NativeBridge.N64_D_LEFT;
-            case KeyEvent.KEYCODE_DPAD_RIGHT:
-                return NativeBridge.N64_D_RIGHT;
-            default:
-                return 0;
+    /** Several buttons can do the same, so the state is worked out again from the ones that are held. */
+    private void updateHeld(long keys, int axes) {
+        long pressed = (keys | axes) & ~(heldKeys | heldAxes);
+        heldKeys = keys;
+        heldAxes = axes;
+        long held = keys | axes;
+        int buttons = 0;
+        for (int i = 0; i < gamepadMap.length; i++) {
+            if ((held >> i & 1) == 0) continue;
+            int action = gamepadMap[i];
+            buttons |= GamepadMap.mask(action);
+            if ((pressed >> i & 1) != 0 && action >= GamepadMap.COMBO_1) {
+                NativeBridge.nativeRequestCombo(action - GamepadMap.COMBO_1 + 1);
+            }
+        }
+        padButtons = buttons;
+    }
+
+    private void hideTouchControls() {
+        if (touchMode == LauncherPrefs.TOUCH_AUTO && touchControls.getVisibility() == View.VISIBLE) {
+            touchControls.resetInput();
+            showTouchControls(false);
         }
     }
 
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
         int keyCode = event.getKeyCode();
-        if (keyCode == KeyEvent.KEYCODE_BACK && !isGamepadSource(event.getSource())) {
+        if (keyCode == KeyEvent.KEYCODE_BACK && !GamepadMap.isGamepad(event.getSource())) {
             if (event.getAction() == KeyEvent.ACTION_UP) {
                 stopAndExit();
             }
             return true;
         }
-        int mask = mapGamepadKey(keyCode);
-        if (mask != 0) {
-            if (touchMode == LauncherPrefs.TOUCH_AUTO && touchControls.getVisibility() == View.VISIBLE) {
-                touchControls.resetInput();
-                showTouchControls(false);
-            }
-            if (event.getAction() == KeyEvent.ACTION_DOWN) {
-                padButtons |= mask;
-            } else if (event.getAction() == KeyEvent.ACTION_UP) {
-                padButtons &= ~mask;
+        int input = GamepadMap.inputOfKey(keyCode);
+        int mask = fixedMask(keyCode);
+        if (mask != 0 || input >= 0) {
+            hideTouchControls();
+            boolean down = event.getAction() == KeyEvent.ACTION_DOWN;
+            if (input >= 0) {
+                updateHeld(down ? heldKeys | 1L << input : heldKeys & ~(1L << input), heldAxes);
+            } else {
+                padFixedMask = down ? padFixedMask | mask : padFixedMask & ~mask;
             }
             pushCombinedInput();
             return true;
@@ -290,21 +305,24 @@ public final class GameActivity extends Activity
         return super.dispatchKeyEvent(event);
     }
 
-    private static float applyDeadzone(float v) {
-        return (Math.abs(v) < 0.14f) ? 0.0f : v;
+    // It starts from zero right after the dead zone, so that small turns are possible.
+    private float stick(float value) {
+        float size = (Math.abs(value) - padDeadzone) / (1.0f - padDeadzone);
+        return size <= 0.0f ? 0.0f : limit(Math.signum(value) * size * padSensitivity);
+    }
+
+    private static float limit(float value) {
+        return Math.max(-1.0f, Math.min(1.0f, value));
     }
 
     @Override
     public boolean dispatchGenericMotionEvent(MotionEvent event) {
         if ((event.getSource() & InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK
                 && event.getAction() == MotionEvent.ACTION_MOVE) {
-            if (touchMode == LauncherPrefs.TOUCH_AUTO && touchControls.getVisibility() == View.VISIBLE) {
-                touchControls.resetInput();
-                showTouchControls(false);
-            }
+            hideTouchControls();
 
-            padX = applyDeadzone(event.getAxisValue(MotionEvent.AXIS_X));
-            padY = -applyDeadzone(event.getAxisValue(MotionEvent.AXIS_Y));
+            padX = stick(event.getAxisValue(MotionEvent.AXIS_X));
+            padY = -stick(event.getAxisValue(MotionEvent.AXIS_Y));
 
             float hatX = event.getAxisValue(MotionEvent.AXIS_HAT_X);
             float hatY = event.getAxisValue(MotionEvent.AXIS_HAT_Y);
@@ -315,18 +333,7 @@ public final class GameActivity extends Activity
             if (hatY >  0.5f) hat |= NativeBridge.N64_D_DOWN;
             padHatMask = hat;
 
-            float lt = Math.max(event.getAxisValue(MotionEvent.AXIS_LTRIGGER), event.getAxisValue(MotionEvent.AXIS_BRAKE));
-            float rt = Math.max(event.getAxisValue(MotionEvent.AXIS_RTRIGGER), event.getAxisValue(MotionEvent.AXIS_GAS));
-            padTriggerMask = (lt > 0.35f || rt > 0.35f) ? NativeBridge.N64_Z : 0;
-
-            float rx = event.getAxisValue(MotionEvent.AXIS_Z);
-            float ry = event.getAxisValue(MotionEvent.AXIS_RZ);
-            int cMask = 0;
-            if (rx < -0.5f) cMask |= NativeBridge.N64_C_LEFT;
-            if (rx >  0.5f) cMask |= NativeBridge.N64_C_RIGHT;
-            if (ry < -0.5f) cMask |= NativeBridge.N64_C_UP;
-            if (ry >  0.5f) cMask |= NativeBridge.N64_C_DOWN;
-            padCStickMask = cMask;
+            updateHeld(heldKeys, GamepadMap.inputsOfAxes(event));
 
             pushCombinedInput();
             return true;

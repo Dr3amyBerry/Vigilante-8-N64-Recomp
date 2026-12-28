@@ -10,14 +10,15 @@ El detalle técnico de cada punto está en [docs/ESTADO.md](docs/ESTADO.md).
 4. **Logo de «PULSA START»** al volver de la demo: confirmado en Windows, falta verlo en el TECNO.
 5. **Choques entre coches**: averiguar cuándo un coche atraviesa a otro. No se ha podido reproducir; hace falta saber la arena o tener un vídeo.
 6. **HUD movible en Windows**: en Android ya se coloca a los lados y el usuario puede moverlo junto con los botones táctiles. En Windows va a los lados, pero falta una pantalla para moverlo.
-7. **Configurar los controles desde el launcher**: sensibilidad y asignación de botones, para mando, teclado y pantalla táctil. La posición de los botones táctiles ya se puede cambiar.
+7. **Configurar los controles en Windows**: el teclado y el mando tienen los botones fijos, y no hay pantalla para cambiarlos ni para mover el HUD. En Android ya se puede desde el launcher.
 8. **Modo «High» del menú de pausa** en pantalla ancha: la imagen solo ocupa tres cuartos del ancho.
-9. **Combos con mando y teclado**: los dos botones de combo solo existen en la pantalla táctil. Con mando siguen funcionando las direcciones originales.
+9. **Combos con mando y teclado en Windows**: los botones de combo solo existen en Android, en la pantalla táctil y en el mando (L3 y R3).
 
 ## Pruebas que faltan
 
 - Recorrer entero cada mapa. Las 11 arenas se han visto en Windows, pero solo cerca de la salida. En el TECNO también se han visto las 11.
-- Una partida completa con un mando real.
+- Una partida completa con un mando real, también con los botones cambiados, las palancas y la zona muerta. Hasta ahora los botones se han probado con pulsaciones simuladas.
+- El objeto amarillo de Ski Resort que está en la carretera al empezar: su cara trasera es negra del todo, en Windows y en Android. Falta saber si el original la dibuja así.
 - Importar la ROM desde cero en Android.
 - Una partida a pantalla dividida con el HUD nuevo: no debería cambiar nada, pero no se ha jugado.
 

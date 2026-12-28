@@ -247,6 +247,7 @@ namespace v8 {
 // ---------- Lock-Free Primitive Input (Zero-GC JNI) ----------
 namespace {
     std::atomic<uint32_t> g_input_buttons{ 0 };
+    std::atomic<uint32_t> g_input_pressed{ 0 }; // Pressed since the game last read them
     std::atomic<float> g_input_x{ 0.0f };
     std::atomic<float> g_input_y{ 0.0f };
 
@@ -254,7 +255,8 @@ namespace {
 
     bool input_get(int controller_num, uint16_t* buttons, float* x, float* y) {
         if (controller_num != 0) return false;
-        *buttons = static_cast<uint16_t>(g_input_buttons.load(std::memory_order_relaxed));
+        // A tap shorter than a frame would be over before the game looks at the buttons.
+        *buttons = static_cast<uint16_t>(g_input_pressed.exchange(0) | g_input_buttons.load());
         *x = g_input_x.load(std::memory_order_relaxed);
         *y = g_input_y.load(std::memory_order_relaxed);
         // Test driver: adb shell setprop debug.v8.autoplay 1, then reopen the game.
@@ -488,7 +490,8 @@ extern "C" {
 JNIEXPORT void JNICALL
 Java_com_v8recomp_launcher_NativeBridge_nativeSetInput(
     JNIEnv*, jclass, jint buttons, jfloat stickX, jfloat stickY) {
-    g_input_buttons.store(static_cast<uint32_t>(buttons), std::memory_order_relaxed);
+    g_input_buttons.store(static_cast<uint32_t>(buttons));
+    g_input_pressed.fetch_or(static_cast<uint32_t>(buttons));
     g_input_x.store(stickX, std::memory_order_relaxed);
     g_input_y.store(stickY, std::memory_order_relaxed);
 }

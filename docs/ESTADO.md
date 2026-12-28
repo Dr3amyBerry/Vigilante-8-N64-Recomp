@@ -20,6 +20,8 @@ Los escenarios y menús de Vigilante 8 son 13 módulos DLL comprimidos que el ju
 - Arranque, menús, demos y audio en Windows y Android.
 - Launcher de Android a pantalla completa, con selección de ROM verificada por SHA-256.
 - Controles táctiles y mandos. C▲ mira hacia atrás mientras se mantiene, como en el original. Un dedo que se desliza desde otro botón ya no lo activa. Traducción al español de menús y pantallas de carga.
+- Configuración de los controles en Android, con «Configurar controles» en el launcher: sensibilidad de la palanca táctil y de la del mando, zona muerta, visibilidad de los botones táctiles y qué botón del mando hace cada acción. Los combos están en L3 y R3 de fábrica. Al asignar un botón que ya se usaba, la otra acción lo pierde y se ve como «sin asignar».
+- Un toque más corto que un cuadro ya no se pierde en Android: se guarda hasta que el juego lee los botones.
 - Modos 60 FPS y Clásico. En Windows se alternan con `F10`; en Android, desde el launcher.
 - Detección del Expansion Pak (ver más abajo).
 

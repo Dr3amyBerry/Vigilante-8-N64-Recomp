@@ -11,6 +11,7 @@ public final class LauncherPrefs {
     private static final String KEY_DETAIL = "detail";
     private static final String KEY_CLASSIC = "classic_fps";
     private static final String KEY_TOUCH_MODE = "touch_mode";
+    private static final String KEY_GAMEPAD = "gamepad_map";
     private static final String KEY_LAYOUT_WIDE = "layout_wide";
     private static final String KEY_LAYOUT_CLASSIC = "layout_classic";
 
@@ -103,6 +104,52 @@ public final class LauncherPrefs {
         StringBuilder text = new StringBuilder();
         for (float value : layout) text.append(text.length() > 0 ? "," : "").append(value);
         prefs.edit().putString(widescreen ? KEY_LAYOUT_WIDE : KEY_LAYOUT_CLASSIC, text.toString()).apply();
+    }
+
+    // ---------- Controls, in percentages ----------
+
+    public static final String TOUCH_SENSITIVITY = "touch_sensitivity";
+    public static final String TOUCH_OPACITY = "touch_opacity";
+    public static final String PAD_SENSITIVITY = "pad_sensitivity";
+    public static final String PAD_DEADZONE = "pad_deadzone";
+
+    public static int sliderMin(String key) {
+        return key.equals(PAD_DEADZONE) ? 0 : key.equals(TOUCH_OPACITY) ? 20 : 50;
+    }
+
+    public static int sliderMax(String key) {
+        return key.equals(PAD_DEADZONE) ? 50 : key.equals(TOUCH_OPACITY) ? 100 : 200;
+    }
+
+    public int getSlider(String key) {
+        int value = prefs.getInt(key, key.equals(PAD_DEADZONE) ? 15 : 100);
+        return Math.max(sliderMin(key), Math.min(sliderMax(key), value));
+    }
+
+    public void setSlider(String key, int value) {
+        prefs.edit().putInt(key, value).apply();
+    }
+
+    public int[] getGamepadMap() {
+        String[] saved = prefs.getString(KEY_GAMEPAD, "").split(",");
+        int[] map = new int[saved.length];
+        try {
+            for (int i = 0; i < saved.length; i++) map[i] = Integer.parseInt(saved[i]);
+        } catch (NumberFormatException error) {
+            return GamepadMap.defaults();
+        }
+        return GamepadMap.isValid(map) ? map : GamepadMap.defaults();
+    }
+
+    public void setGamepadMap(int[] map) {
+        StringBuilder text = new StringBuilder();
+        for (int action : map) text.append(text.length() > 0 ? "," : "").append(action);
+        prefs.edit().putString(KEY_GAMEPAD, text.toString()).apply();
+    }
+
+    public void resetControls() {
+        prefs.edit().remove(KEY_GAMEPAD).remove(TOUCH_SENSITIVITY).remove(TOUCH_OPACITY)
+                .remove(PAD_SENSITIVITY).remove(PAD_DEADZONE).apply();
     }
 
     public int getTouchMode() {
