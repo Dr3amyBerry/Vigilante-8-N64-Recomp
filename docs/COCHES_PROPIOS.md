@@ -105,13 +105,29 @@ La memoria de texturas de la consola admite 64 × 64 píxeles con 16 colores. La
 
 Los materiales sin imagen comparten un trozo cada 16 colores.
 
+## Compartirlos en una sala
+
+No hay que copiar nada. Al entrar en una sala, cada uno recibe los coches de los demás a través del servidor, y todos salen en el selector de todos. La sala muestra el progreso y no deja empezar hasta que todos los tienen. Quien vuelve a una partida empezada los recibe igual.
+
+- Un coche viaja como un **paquete** (`V8CAR`): su nombre y solo los archivos que el lector ha usado. Se conoce por la huella de su contenido, así que un coche que ya tienen varios no se repite.
+- Hasta 32 coches por jugador, 64 por partida, 16 MB por coche y 128 MB en total. Lo que no cabe o no es válido se queda fuera, y la sala dice cuántos.
+- Los recibidos se guardan en `cars_cache`, junto a `cars`, para no pedirlos otra vez. Ocupa 256 MB como mucho y borra lo que lleva más tiempo sin usarse. Solo salen en partidas donde alguien los trae.
+- Todos los juegos usan la misma lista en el mismo orden. Si no, el selector se movería distinto en cada uno y separaría las partidas.
+
+En la red (`v8_net.cpp`), `HELLO` lleva los coches de cada uno y `WELCOME`, la lista de la sala. Quien recibe pide las partes con `ASK`, 64 cada vez, y llegan con `PART`. Lo que se pierde se vuelve a pedir. 10 MB del PC al TECNO por Wi-Fi tardan menos de 3 segundos.
+
 ## Archivos de otras personas
 
-Se revisa todo antes de usarlo: tamaño, número de puntos y triángulos, índices y coordenadas. Un coche solo puede leer archivos de su carpeta. Se probaron unos 430 coches estropeados a propósito y el juego no se cerró con ninguno. Otros 150, también con fotos estropeadas, se recorrieron en el selector sin problemas.
+**Un coche recibido se trata como si viniera de un enemigo.** Se comprueba en memoria antes de escribir nada:
 
-En una partida en red con un coche propio distinto cada uno, los dos juegos siguieron iguales durante 18.000 pasos. Los dos tenían ya los archivos. También entre el TECNO y el PC, eligiendo el coche en el teléfono: 4.800 pasos iguales a 60 FPS.
+1. La huella tiene que ser la anunciada.
+2. Los nombres no pueden llevar rutas, unidades ni caracteres raros, y solo se admiten las extensiones de un coche.
+3. Lo lee el mismo lector que los coches locales, con sus límites de tamaño, puntos, triángulos e imágenes.
+4. No puede sobrar nada: si trae un archivo que el coche no usa, se rechaza.
 
-**Todos tienen que tener los mismos coches.** Al entrar en una sala, cada uno envía una huella de sus archivos (`v8::mods::fingerprint`). Si alguna no coincide, en esa partida solo salen los coches del juego, porque el selector se movería distinto en cada aparato y separaría las partidas. Los archivos todavía hay que copiarlos a mano.
+En el disco solo queda el paquete cerrado, con la huella como nombre. Sus archivos nunca se sacan.
+
+Se probaron unos 580 coches estropeados a propósito, y un jugador falso que ofrecía 31 paquetes tramposos (rutas hacia fuera, ejecutables, tamaños falsos, datos a medias) mientras enviaba basura. El juego no se cerró y no se escribió nada fuera de la caché.
 
 ## Datos (`VEHICLES.BIN`)
 
@@ -121,5 +137,4 @@ En una partida en red con un coche propio distinto cada uno, los dos juegos sigu
 
 - Que un coche traiga su arma especial, sonido del motor, voces y física. Hoy todo eso es de la base.
 - `V8_CAR` no vale para la campaña: los rivales dependen del piloto que se elige en el menú, y cambiarlo al salir cierra el juego. Eligiendo el coche en el selector sí funciona.
-- Compartir los archivos en la sala, y avisar en ella cuando no todos tienen los mismos.
 - Simplificar solo los modelos que pasen del límite.

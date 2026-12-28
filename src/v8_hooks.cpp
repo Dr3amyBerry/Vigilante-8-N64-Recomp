@@ -1464,8 +1464,7 @@ extern "C" int v8_hook_selector_differ(int player, int other) {
 // The game has already moved to the next driver that isn't locked (a bit of the mask for each locked one).
 extern "C" gpr v8_hook_selector_move(int player, gpr buttons, gpr locked, gpr next) {
     auto& shown = g_shown[player];
-    const bool allowed = !v8::net::active() || v8::net::same_content();
-    const int count = allowed ? static_cast<int>(v8::mods::cars().size()) : 0, way = (buttons & 0x02000000) != 0 ? -1 : (buttons & 0x01000000) != 0 ? 1 : 0;
+    const int count = static_cast<int>(v8::mods::cars().size()), way = (buttons & 0x02000000) != 0 ? -1 : (buttons & 0x01000000) != 0 ? 1 : 0;
     if (count == 0 || way == 0) return next;
     const int driver = static_cast<int32_t>(next);
     if (shown.car < 0) {

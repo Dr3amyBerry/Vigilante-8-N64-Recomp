@@ -407,8 +407,7 @@ namespace {
 
     std::string g_cars_folder; // Set before the engine starts
     void read_cars() {
-        v8::mods::load(g_cars_folder);
-        v8::net::set_content(v8::mods::fingerprint());
+        v8::mods::offer(g_cars_folder, std::filesystem::path(g_cars_folder).parent_path() / "cars_cache");
     }
 
     void run_v8_engine(std::string rom_str, std::string user_dir_str, int lang_code, bool widescreen, int detail, bool classic) {
@@ -472,6 +471,7 @@ namespace {
             LOGE("Could not open the network match");
             v8::net::stop();
         }
+        if (v8::net::ready()) v8::mods::use(v8::net::items());
         // The mode is part of the game's state, so it has to be the same for everybody in a network match.
         v8_set_initial_resolution(detail == 0 && !v8::net::active() ? 0 : 2);
 

@@ -705,10 +705,7 @@ int main(int argc, char** argv) {
     std::filesystem::path cfg_dir = std::filesystem::current_path() / "v8_userdata";
     std::filesystem::create_directories(cfg_dir);
     recomp::register_config_path(cfg_dir);
-    if (!v8::net::active()) { // The room has already read them
-        v8::mods::load(cfg_dir / "cars");
-        v8::net::set_content(v8::mods::fingerprint());
-    }
+    if (!v8::net::active()) v8::mods::offer(cfg_dir / "cars", cfg_dir / "cars_cache"); // The room has already read them
 
     v8::register_overlays();
 
@@ -790,6 +787,7 @@ int main(int argc, char** argv) {
         fprintf(stderr, "ERROR: could not open the network match.\n");
         return 1;
     }
+    if (v8::net::ready()) v8::mods::use(v8::net::items());
 
     recomp::Configuration cfg{};
     cfg.argc = argc;

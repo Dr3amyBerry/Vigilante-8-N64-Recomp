@@ -45,6 +45,7 @@ public final class LobbyActivity extends Activity {
     private LinearLayout list;
     private TextView heading, message;
     private Button start;
+    private int percent = 100, cars, refused; // Of what is shared before the match
 
     @Override
     protected void onCreate(Bundle state) {
@@ -261,7 +262,16 @@ public final class LobbyActivity extends Activity {
             return;
         }
         List<String[]> rows = new ArrayList<>();
-        for (int i = 1; i < lines.length; i++) rows.add(lines[i].split("\t", -1));
+        for (int i = 1; i < lines.length; i++) {
+            String[] row = lines[i].split("\t", -1);
+            if (!row[0].equals("S")) {
+                rows.add(row);
+            } else if (row.length == 4) {
+                percent = Integer.parseInt(row[1]);
+                cars = Integer.parseInt(row[2]);
+                refused = Integer.parseInt(row[3]);
+            }
+        }
         if (inRoom) updateRoom(state, rows, !text.equals(shown));
         else updateSearch(rows, !text.equals(shown));
         shown = text;
@@ -297,18 +307,31 @@ public final class LobbyActivity extends Activity {
             params.topMargin = style.dp(8);
             list.addView(view, params);
         }
+        String about = cars == 0 ? "" : label("Coches propios en esta sala · ", "Custom cars in this room · ") + cars;
+        if (refused > 0) {
+            about += (about.isEmpty() ? "" : "\n") + refused + label(" no se pueden usar: no son válidos o pesan demasiado.",
+                    " can't be used: they aren't valid or are too big.");
+        }
+        if (!about.isEmpty()) {
+            TextView view = style.text(14, LauncherStyle.GRAY);
+            view.setText(about);
+            view.setPadding(0, style.dp(10), 0, 0);
+            list.addView(view);
+        }
+        boolean busy = percent < 100 && rows.size() > 1;
+        String sharing = label("Compartiendo los coches… ", "Sharing the cars… ") + percent + " %";
         if (host) {
-            boolean enough = rows.size() > 1;
+            boolean enough = rows.size() > 1 && !busy;
             if (enough && !start.isEnabled()) {
                 start.setEnabled(true);
                 start.requestFocus();
             }
             start.setEnabled(enough);
-            message.setText((enough ? label("Empieza cuando estén todos.", "Start when everybody is here.")
+            message.setText((busy ? sharing : enough ? label("Empieza cuando estén todos.", "Start when everybody is here.")
                     : label("Esperando jugadores…", "Waiting for players…"))
                     + "\n" + label("Dirección: ", "Address: ") + NativeBridge.nativeRoomAddresses());
         } else {
-            message.setText(state == WAITING ? label("Empieza el dueño de la sala.", "The owner of the room starts the match.")
+            message.setText(busy ? sharing : state == WAITING ? label("Empieza el dueño de la sala.", "The owner of the room starts the match.")
                     : label("Conectando…", "Connecting…"));
         }
     }

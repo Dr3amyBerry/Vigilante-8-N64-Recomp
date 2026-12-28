@@ -147,8 +147,7 @@ namespace {
         config.players = net::kMaxPlayers;
         g.host = config.host;
         g.notice.clear();
-        mods::load(g.folder / "cars"); // The room compares the cars of everybody
-        net::set_content(mods::fingerprint());
+        mods::offer(g.folder / "cars", g.folder / "cars_cache");
         if (net::start(config)) {
             go(Screen::Room, LEAVE);
             return;
@@ -357,17 +356,19 @@ namespace {
 
     void build_room() {
         const std::vector<net::Player> players = net::roster();
+        const net::Sharing cars = net::sharing();
+        const std::wstring busy = cars.percent < 100 && players.size() > 1 ? label(L"Compartiendo los coches… ", L"Sharing the cars… ") + std::to_wstring(cars.percent) + L" %" : L"";
         Column left{ kLeft, 430.0f };
         left.text(g.host ? label(L"TU SALA", L"YOUR ROOM") : label(L"SALA", L"ROOM"), 34.0f, kWhite, 44.0f, 0.0f, true);
         if (g.host) {
             std::wstring addresses;
             for (const std::string& address : net::local_addresses()) addresses += (addresses.empty() ? L"" : L"  ·  ") + wide(address);
             const bool enough = players.size() > 1;
-            left.text(enough ? label(L"Empieza cuando estén todos.", L"Start when everybody is here.") : label(L"Esperando jugadores…", L"Waiting for players…"), 14.0f, kGray, 22.0f, 6.0f);
+            left.text(!busy.empty() ? busy : enough ? label(L"Empieza cuando estén todos.", L"Start when everybody is here.") : label(L"Esperando jugadores…", L"Waiting for players…"), 14.0f, kGray, 22.0f, 6.0f);
             left.text(label(L"Dirección: ", L"Address: ") + addresses, 14.0f, kGray, 22.0f);
-            left.primary(BEGIN, label(L"Empezar partida", L"Start match"), [] { net::begin_match(); }, 220.0f).enabled = enough;
+            left.primary(BEGIN, label(L"Empezar partida", L"Start match"), [] { net::begin_match(); }, 220.0f).enabled = enough && busy.empty();
         } else {
-            left.text(net::state() == net::State::Joining ? label(L"Conectando…", L"Connecting…") : label(L"Empieza el dueño de la sala.", L"The owner of the room starts the match."), 14.0f, kGray, 22.0f, 6.0f);
+            left.text(!busy.empty() ? busy : net::state() == net::State::Joining ? label(L"Conectando…", L"Connecting…") : label(L"Empieza el dueño de la sala.", L"The owner of the room starts the match."), 14.0f, kGray, 22.0f, 6.0f);
         }
         left.button(LEAVE, g.host ? label(L"Cerrar sala", L"Close room") : label(L"Salir de la sala", L"Leave room"), show_search, 220.0f);
         if (g.host && players.size() < 2) {
@@ -384,6 +385,8 @@ namespace {
             item.color = player.local ? kAmber : kWhite;
             item.box = true;
         }
+        if (cars.items > 0) right.text(label(L"Coches propios en esta sala · ", L"Custom cars in this room · ") + std::to_wstring(cars.items), 14.0f, kGray, 22.0f, 10.0f);
+        if (cars.refused > 0) right.text(std::to_wstring(cars.refused) + label(L" no se pueden usar: no son válidos o pesan demasiado.", L" can't be used: they aren't valid or are too big."), 13.0f, kGray, 22.0f);
         right.center();
     }
 
@@ -579,10 +582,11 @@ namespace {
         g.last = text;
         refresh();
         // With somebody in the room, the owner only has to press the button.
-        static size_t players = 0;
         const size_t now = net::roster().size();
-        if (g.host && now >= 2 && players < 2) g.focus = BEGIN;
-        players = now;
+        const bool ready = now >= 2 && net::sharing().percent >= 100;
+        static bool before = false;
+        if (g.host && ready && !before) g.focus = BEGIN;
+        before = ready;
     }
 
     LRESULT CALLBACK procedure(HWND window, UINT message, WPARAM wide_param, LPARAM param) {

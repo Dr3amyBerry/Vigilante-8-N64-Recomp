@@ -27,6 +27,8 @@
 #include <cstring>
 #include <fstream>
 #include <map>
+#include <memory>
+#include <mutex>
 #include <sstream>
 
 namespace {
@@ -62,8 +64,17 @@ namespace {
     };
     struct Photo { int width = 0, height = 0; std::vector<uint8_t> pixels; }; // RGB
     struct Loaded { Car info; Shape shape; Photo photo; };
+    using Ready = std::shared_ptr<const Loaded>;
 
-    std::vector<Loaded> g_loaded;
+    // Every car that can be used now, by the fingerprint of its package: the ones of this device and the ones that other players
+    // have shared. The network has its own thread.
+    struct Known { Ready car; std::filesystem::path folder; std::vector<std::string> files; uint32_t size = 0; };
+    std::mutex g_mutex;
+    std::map<uint64_t, Known> g_known;
+    std::vector<uint64_t> g_own;      // In the order of the selector
+    std::filesystem::path g_cache;
+
+    std::vector<Ready> g_loaded;      // The ones of the selector
     std::vector<Car> g_cars;
     int g_chosen[4] = { -1, -1, -1, -1 };
     bool g_forced = false; // By V8_CAR
@@ -75,27 +86,115 @@ namespace {
         return text;
     }
 
-    uint32_t g_read = 0, g_all = 0; // Fingerprints of what the current car has read and of all the valid cars
+    // A car is its files, and only the ones that this reader asks for. That is what travels to the other devices, in a package:
+    // V8CAR and the version, name of the car, number of files and, for each one in order, its name and its content.
+    using Files = std::map<std::string, std::string>;
+    constexpr char kPackage[] = "V8CAR\1";
+    constexpr size_t kMaxPackage = 16 * 1024 * 1024, kMaxName = 64, kMaxFiles = 64, kMaxCache = 256 * 1024 * 1024;
 
-    void mix(uint32_t& value, const std::string& text) {
-        for (unsigned char c : text) value = (value ^ c) * 0x01000193;
-        value = (value ^ uint32_t(text.size())) * 0x01000193;
+    // Without anything that means something else for a system of files
+    bool plain_name(const std::string& name) {
+        if (name.empty() || name.size() > kMaxName || name[0] == '.' || name[0] == ' ' || name.back() == '.' || name.back() == ' ') return false;
+        for (unsigned char c : name) if (c < 0x20 || c == 0x7F || std::strchr("/\\:*?\"<>|", c) != nullptr) return false;
+        return true;
     }
 
-    bool read_file(const std::filesystem::path& path, std::string& text) {
-        std::error_code error;
-        const auto size = std::filesystem::file_size(path, error);
-        if (error || size > kMaxFile) return false;
-        std::ifstream file(path, std::ios::binary);
-        text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
-        mix(g_read, text);
-        return file.good() || file.eof();
+    bool file_name(const std::string& name) {
+        const size_t dot = name.rfind('.');
+        if (!plain_name(name) || dot == std::string::npos) return false;
+        const std::string kind = lower(name.substr(dot + 1));
+        for (const char* known : { "obj", "mtl", "json", "png", "jpg", "jpeg", "tga", "bmp" }) if (kind == known) return true;
+        return false;
     }
 
-    // Only files of the folder of the car: a name can't take us anywhere else.
-    std::filesystem::path beside(const std::filesystem::path& folder, const std::string& name) {
-        const size_t cut = name.find_last_of("/\\");
-        return folder / std::filesystem::u8path(cut == std::string::npos ? name : name.substr(cut + 1));
+    // Where the files of a car are read from: its folder, or a package that is already in memory.
+    struct Source {
+        std::filesystem::path folder;
+        const Files* files = nullptr;
+        Files used;
+
+        bool read(const std::string& wanted, std::string& data) {
+            // Only files of the folder of the car: a name can't take us anywhere else.
+            const std::string name = wanted.substr(wanted.find_last_of("/\\") + 1);
+            if (!file_name(name) || (used.size() >= kMaxFiles && used.count(name) == 0)) return false;
+            if (files != nullptr) {
+                const auto it = files->find(name);
+                if (it == files->end()) return false;
+                data = it->second;
+            } else if (!read_file(name, data)) return false;
+            used[name] = data;
+            return true;
+        }
+
+        bool read_file(const std::string& name, std::string& data) const {
+            std::error_code error;
+            std::filesystem::path path = folder / std::filesystem::u8path(name);
+            if (!std::filesystem::is_regular_file(path, error)) {
+                // Windows doesn't care about capital letters, so a car made there may have them wrong.
+                path.clear();
+                for (std::filesystem::directory_iterator it(folder, error), end; !error && it != end; it.increment(error)) {
+                    const auto other = it->path().filename().u8string(); // char8_t in C++20
+                    if (lower(std::string(other.begin(), other.end())) == lower(name)) path = it->path();
+                }
+                if (path.empty() || !std::filesystem::is_regular_file(path, error)) return false;
+            }
+            return read_whole(path, kMaxFile, data);
+        }
+
+        static bool read_whole(const std::filesystem::path& path, size_t limit, std::string& data) {
+            std::error_code error;
+            const auto size = std::filesystem::file_size(path, error);
+            if (error || size > limit) return false;
+            std::ifstream file(path, std::ios::binary);
+            data.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+            return data.size() == size;
+        }
+    };
+
+    uint64_t fingerprint(const std::string& data) {
+        uint64_t value = 0xCBF29CE484222325;
+        for (unsigned char c : data) value = (value ^ c) * 0x100000001B3;
+        return value;
+    }
+
+    std::string pack(const std::string& id, const Files& files) {
+        std::string data(kPackage, sizeof(kPackage) - 1);
+        const auto text = [&](const std::string& t) { data += char(t.size()); data += t; };
+        text(id);
+        data += char(files.size());
+        for (const auto& [name, content] : files) {
+            text(name);
+            for (int shift = 24; shift >= 0; shift -= 8) data += char(content.size() >> shift);
+            data += content;
+        }
+        return data;
+    }
+
+    // Everything is checked, as it may come from another person.
+    bool unpack(const std::string& data, std::string& id, Files& files) {
+        size_t at = sizeof(kPackage) - 1;
+        if (data.size() > kMaxPackage || data.compare(0, at, kPackage, at) != 0) return false;
+        const auto take = [&](size_t size, std::string& out) {
+            if (size > data.size() - at) return false;
+            out.assign(data, at, size);
+            at += size;
+            return true;
+        };
+        const auto text = [&](std::string& out) { return at < data.size() && take(uint8_t(data[at++]), out); };
+        if (!text(id) || !plain_name(id) || at >= data.size()) return false;
+        const size_t count = uint8_t(data[at++]);
+        if (count > kMaxFiles) return false;
+        std::string last;
+        for (size_t i = 0; i < count; i++) {
+            std::string name, length, content;
+            if (!text(name) || !file_name(name) || (i > 0 && name <= last) || !take(4, length)) return false;
+            uint32_t size = 0;
+            for (unsigned char c : length) size = size << 8 | c;
+            if (size > kMaxFile || !take(size, content)) return false;
+            files[name] = std::move(content);
+            last = name;
+        }
+        return at == data.size();
     }
 
     std::string rest_of(std::istringstream& line) {
@@ -105,9 +204,9 @@ namespace {
         return from == std::string::npos ? std::string() : text.substr(from, to - from + 1);
     }
 
-    void read_materials(const std::filesystem::path& path, std::vector<Material>& materials) {
+    void read_materials(Source& source, const std::string& name, std::vector<Material>& materials) {
         std::string text;
-        if (!read_file(path, text)) return;
+        if (!source.read(name, text)) return;
         std::istringstream lines(text);
         std::string line;
         Material* current = nullptr;
@@ -181,18 +280,18 @@ namespace {
     }
 
     // nullptr if it can't be read. It has to be freed.
-    stbi_uc* read_image(const std::filesystem::path& path, int& width, int& height) {
+    stbi_uc* read_image(Source& source, const std::string& name, int& width, int& height) {
         std::string bytes;
         int channels = 0;
-        if (!read_file(path, bytes)) return nullptr;
+        if (!source.read(name, bytes)) return nullptr;
         const auto* data = reinterpret_cast<const stbi_uc*>(bytes.data());
         if (!stbi_info_from_memory(data, int(bytes.size()), &width, &height, &channels) || width > 4096 || height > 4096 || width < 1 || height < 1) return nullptr;
         return stbi_load_from_memory(data, int(bytes.size()), &width, &height, &channels, 3);
     }
 
-    void read_photo(const std::filesystem::path& path, Photo& photo) {
+    void read_photo(Source& source, const std::string& name, Photo& photo) {
         int width = 0, height = 0;
-        stbi_uc* image = read_image(path, width, height);
+        stbi_uc* image = read_image(source, name, width, height);
         if (image == nullptr) return;
         // The one of the menu is small, so there's no need to keep a big one.
         const int part = std::max(1, std::max(width, height) / 256);
@@ -207,10 +306,10 @@ namespace {
 
     struct Picture { int first = -1, across = 1, down = 1; }; // Its tiles
 
-    Picture add_picture(const std::filesystem::path& path, std::vector<Tile>& tiles) {
+    Picture add_picture(Source& source, const std::string& name, std::vector<Tile>& tiles) {
         Picture picture;
         int width = 0, height = 0;
-        stbi_uc* image = read_image(path, width, height);
+        stbi_uc* image = read_image(source, name, width, height);
         if (image == nullptr) return picture;
         const auto pieces = [](int size) { return size <= 64 ? 1 : size <= 128 ? 2 : 4; };
         picture.across = pieces(width);
@@ -281,10 +380,10 @@ namespace {
     }
 
     // Returns an explanation if the car can't be used.
-    std::string read_car(const std::filesystem::path& folder, Loaded& car) {
+    std::string read_car(Source& source, Loaded& car) {
         nlohmann::json options = nlohmann::json::object();
         std::string text;
-        if (read_file(folder / "car.json", text)) {
+        if (source.read("car.json", text)) {
             options = nlohmann::json::parse(text, nullptr, false, true);
             if (!options.is_object()) return "car.json isn't valid";
         }
@@ -311,7 +410,7 @@ namespace {
         const auto turned = [&](Vec v) { return Vec{ dot(v, right), -dot(v, up), dot(v, front) }; };
 
         const std::string model = word("model", "model.obj");
-        if (!read_file(beside(folder, model), text)) return "there isn't a " + model + " that can be read";
+        if (!source.read(model, text)) return "there isn't a " + model + " that can be read";
         std::vector<Vec> points, normals;
         std::vector<std::array<float, 2>> places;
         std::vector<Material> materials(1);
@@ -342,7 +441,7 @@ namespace {
             } else if (kind == "o" || kind == "g") {
                 wheel_object = is_wheel(rest_of(words));
             } else if (kind == "mtllib") {
-                read_materials(beside(folder, rest_of(words)), materials);
+                read_materials(source, rest_of(words), materials);
             } else if (kind == "usemtl") {
                 const std::string name = rest_of(words);
                 material = 0;
@@ -421,8 +520,8 @@ namespace {
             if (!used[i]) continue;
             std::string image = materials[i].image;
             if (image.empty()) image = common;
-            if (image.empty() && i == 0) for (const char* name : { "texture.png", "texture.jpg" }) if (std::filesystem::exists(folder / name)) image = name;
-            if (!image.empty()) pictures[i] = add_picture(beside(folder, image), shape.tiles);
+            if (image.empty() && i == 0) for (const char* name : { "texture.png", "texture.jpg" }) if (pictures[i].first < 0) pictures[i] = add_picture(source, name, shape.tiles);
+            if (!image.empty()) pictures[i] = add_picture(source, image, shape.tiles);
             if (pictures[i].first < 0) plain.push_back(int(i));
         }
         for (size_t i = 0; i < plain.size(); i += 16) {
@@ -480,8 +579,8 @@ namespace {
         car.info.color = part(6) << 16 | part(3) << 8 | part(0);
         car.info.triangles = int(shape.faces.size());
         std::string photo = word("photo", "");
-        if (photo.empty()) for (const char* name : { "photo.png", "photo.jpg" }) if (std::filesystem::exists(folder / name)) photo = name;
-        if (!photo.empty()) read_photo(beside(folder, photo), car.photo);
+        if (photo.empty()) for (const char* name : { "photo.png", "photo.jpg" }) if (car.photo.pixels.empty()) read_photo(source, name, car.photo);
+        if (!photo.empty()) read_photo(source, photo, car.photo);
         return {};
     }
 
@@ -720,45 +819,8 @@ namespace {
 }
 
 namespace v8::mods {
-    int load(const std::filesystem::path& folder) {
-        g_loaded.clear();
-        g_cars.clear();
-        g_all = 0;
-        std::fill(std::begin(g_chosen), std::end(g_chosen), -1);
-        const auto start = std::chrono::steady_clock::now();
-        std::error_code error;
-        std::vector<std::filesystem::path> folders;
-        for (std::filesystem::directory_iterator it(folder, error), end; !error && it != end; it.increment(error)) {
-            if (it->is_directory(error)) folders.push_back(it->path());
-        }
-        std::sort(folders.begin(), folders.end());
-        for (const auto& path : folders) {
-            Loaded car;
-            const auto id = path.filename().u8string(); // char8_t in C++20
-            car.info.id.assign(id.begin(), id.end());
-            std::string problem;
-            g_read = 0x811C9DC5;
-            mix(g_read, car.info.id);
-            try {
-                problem = read_car(path, car);
-            } catch (const std::exception& e) {
-                problem = e.what();
-            }
-            if (!problem.empty()) {
-                fprintf(stderr, "[Mods] %s: %s\n", car.info.id.c_str(), problem.c_str());
-                continue;
-            }
-            fprintf(stderr, "[Mods] %s: \"%s\", base %s, %d triangles, %zu textures, color %06X%s\n", car.info.id.c_str(), car.info.name.c_str(), kBases[car.info.base],
-                    car.info.triangles, car.shape.tiles.size(), car.info.color, car.shape.wheels ? ", with places for the wheels" : "");
-            g_all = (g_all ^ g_read) * 0x01000193;
-            g_cars.push_back(car.info);
-            g_loaded.push_back(std::move(car));
-        }
-        if (!folders.empty()) {
-            const auto time = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start);
-            fprintf(stderr, "[Mods] %zu cars read in %d ms\n", g_cars.size(), int(time.count()));
-        }
-        // For tests: V8_CAR=name,name chooses the ones of the first players.
+    // For tests: V8_CAR=name,name chooses the ones of the first players.
+    static void force_cars() {
         std::string wanted;
         if (const char* text = std::getenv("V8_CAR")) wanted = text;
 #ifdef __ANDROID__
@@ -770,11 +832,193 @@ namespace v8::mods {
         g_forced = false;
         for (int player = 0; std::getline(names, name, ','); player++) choose(player, find(name));
         g_forced = !wanted.empty();
+    }
+
+    // Reads and checks a car. Returns an explanation if it can't be used.
+    static std::string prepare(Source& source, const std::string& id, Known& known, uint64_t& mark, std::string& data) {
+        auto car = std::make_shared<Loaded>();
+        car->info.id = id;
+        try {
+            if (!plain_name(id)) return "the name of the folder isn't valid";
+            if (const std::string problem = read_car(source, *car); !problem.empty()) return problem;
+        } catch (const std::exception& e) {
+            return e.what();
+        }
+        data = pack(id, source.used);
+        for (const auto& [name, content] : source.used) known.files.push_back(name);
+        mark = fingerprint(data);
+        known.size = uint32_t(data.size());
+        known.car = std::move(car);
+        return {};
+    }
+
+    static void show(const std::vector<uint64_t>& list) {
+        g_loaded.clear();
+        g_cars.clear();
+        std::fill(std::begin(g_chosen), std::end(g_chosen), -1);
+        for (const uint64_t mark : list) {
+            const auto it = g_known.find(mark);
+            if (it == g_known.end()) continue;
+            g_loaded.push_back(it->second.car);
+            g_cars.push_back(it->second.car->info);
+        }
+        force_cars();
         fflush(stderr);
+    }
+
+    int load(const std::filesystem::path& folder, const std::filesystem::path& cache) {
+        std::lock_guard<std::mutex> lock(g_mutex);
+        g_known.clear();
+        g_own.clear();
+        g_cache = cache;
+        const auto start = std::chrono::steady_clock::now();
+        std::error_code error;
+        std::vector<std::pair<std::string, std::filesystem::path>> folders;
+        for (std::filesystem::directory_iterator it(folder, error), end; !error && it != end; it.increment(error)) {
+            const auto id = it->path().filename().u8string(); // char8_t in C++20
+            if (it->is_directory(error)) folders.push_back({ std::string(id.begin(), id.end()), it->path() });
+        }
+        std::sort(folders.begin(), folders.end());
+        for (const auto& [id, path] : folders) {
+            Source source{ path };
+            Known known;
+            known.folder = path;
+            uint64_t mark = 0;
+            std::string data;
+            if (const std::string problem = prepare(source, id, known, mark, data); !problem.empty()) {
+                fprintf(stderr, "[Mods] %s: %s\n", id.c_str(), problem.c_str());
+                continue;
+            }
+            const Loaded& car = *known.car;
+            fprintf(stderr, "[Mods] %s: \"%s\", base %s, %d triangles, %zu textures, color %06X%s\n", id.c_str(), car.info.name.c_str(), kBases[car.info.base],
+                    car.info.triangles, car.shape.tiles.size(), car.info.color, car.shape.wheels ? ", with places for the wheels" : "");
+            if (g_known.emplace(mark, std::move(known)).second) g_own.push_back(mark);
+        }
+        if (!folders.empty()) {
+            const auto time = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start);
+            fprintf(stderr, "[Mods] %zu cars read in %d ms\n", g_own.size(), int(time.count()));
+        }
+        show(g_own);
         return int(g_cars.size());
     }
 
-    uint32_t fingerprint() { return g_all; }
+    void use(const std::vector<uint64_t>& list) {
+        std::lock_guard<std::mutex> lock(g_mutex);
+        show(list);
+        fprintf(stderr, "[Mods] %zu cars in this match\n", g_cars.size());
+    }
+
+    // Package that another player has shared. It only becomes a car if it is what it says and has nothing else inside.
+    static std::string accept(uint64_t mark, const std::string& data) {
+        std::string id, again;
+        Files files;
+        if (fingerprint(data) != mark || !unpack(data, id, files)) return "the package isn't valid";
+        Source source;
+        source.files = &files;
+        Known known;
+        uint64_t same = 0;
+        if (std::string problem = prepare(source, id, known, same, again); !problem.empty()) return problem;
+        if (same != mark) return "it has files that aren't of the car";
+        fprintf(stderr, "[Mods] shared car: %s, %d triangles, %u KB\n", id.c_str(), known.car->info.triangles, known.size / 1024);
+        std::lock_guard<std::mutex> lock(g_mutex);
+        g_known.emplace(mark, std::move(known));
+        return {};
+    }
+
+    static std::filesystem::path cached(uint64_t mark) {
+        char name[32];
+        std::snprintf(name, sizeof(name), "%016llx.v8car", static_cast<unsigned long long>(mark));
+        return g_cache / name;
+    }
+
+    // Makes room for a new package, starting with the ones that haven't been used for the longest time.
+    static void trim_cache(size_t coming) {
+        struct Old { std::filesystem::file_time_type time; std::filesystem::path path; uint64_t size; };
+        std::vector<Old> files;
+        uint64_t total = coming;
+        std::error_code error;
+        for (std::filesystem::directory_iterator it(g_cache, error), end; !error && it != end; it.increment(error)) {
+            std::error_code e;
+            if (it->path().extension() != ".v8car" || !it->is_regular_file(e)) continue;
+            files.push_back({ it->last_write_time(e), it->path(), uint64_t(it->file_size(e)) });
+            total += files.back().size;
+        }
+        std::sort(files.begin(), files.end(), [](const Old& a, const Old& b) { return a.time < b.time; });
+        for (const Old& file : files) {
+            if (total <= kMaxCache) break;
+            if (std::filesystem::remove(file.path, error)) total -= file.size;
+        }
+    }
+
+    std::vector<Shared> shared() {
+        std::lock_guard<std::mutex> lock(g_mutex);
+        std::vector<Shared> list;
+        for (const uint64_t mark : g_own) list.push_back({ mark, g_known[mark].size });
+        return list;
+    }
+
+    bool has(uint64_t mark) {
+        {
+            std::lock_guard<std::mutex> lock(g_mutex);
+            if (g_known.count(mark) != 0) return true;
+        }
+        std::string data;
+        if (g_cache.empty() || !Source::read_whole(cached(mark), kMaxPackage, data) || !accept(mark, data).empty()) return false;
+        std::error_code error;
+        std::filesystem::last_write_time(cached(mark), std::filesystem::file_time_type::clock::now(), error);
+        return true;
+    }
+
+    bool package(uint64_t mark, std::string& data) {
+        std::string id;
+        std::vector<std::string> files;
+        std::filesystem::path folder;
+        {
+            std::lock_guard<std::mutex> lock(g_mutex);
+            const auto it = g_known.find(mark);
+            if (it == g_known.end()) return false;
+            folder = it->second.folder;
+            files = it->second.files;
+            id = it->second.car->info.id;
+        }
+        if (folder.empty()) {
+            if (!Source::read_whole(cached(mark), kMaxPackage, data)) return false;
+        } else {
+            Source source{ folder };
+            for (const std::string& name : files) if (std::string content; !source.read(name, content)) return false;
+            data = pack(id, source.used);
+        }
+        return fingerprint(data) == mark; // Somebody may have changed its files
+    }
+
+    bool receive(uint64_t mark, const std::string& data) {
+        const std::string problem = accept(mark, data);
+        if (!problem.empty()) {
+            fprintf(stderr, "[Mods] a shared car was refused: %s\n", problem.c_str());
+            return false;
+        }
+        std::error_code error;
+        std::filesystem::create_directories(g_cache, error);
+        trim_cache(data.size());
+        // It only gets its name once it's complete.
+        const std::filesystem::path path = cached(mark);
+        std::filesystem::path part = path;
+        part += ".part";
+        std::ofstream(part, std::ios::binary).write(data.data(), std::streamsize(data.size()));
+        std::filesystem::rename(part, path, error);
+        return true;
+    }
+
+    void offer(const std::filesystem::path& folder, const std::filesystem::path& cache) {
+        load(folder, cache);
+        net::Library library;
+        for (const Shared& car : shared()) library.own.push_back({ car.mark, car.size });
+        library.has = has;
+        library.read = package;
+        library.add = receive;
+        net::set_library(std::move(library));
+    }
+
     const std::vector<Car>& cars() { return g_cars; }
 
     int find(const std::string& id) {
@@ -788,12 +1032,12 @@ namespace v8::mods {
     uint32_t build_car(uint8_t* rdram, int car, int place, uint64_t model) {
         if (car < 0 || car >= int(g_loaded.size()) || place < 0 || place >= 4) return 0;
         const uint32_t room = kRoom + uint32_t(place) * kRoomSize;
-        return build(rdram, g_loaded[car], room, model) ? room : 0;
+        return build(rdram, *g_loaded[car], room, model) ? room : 0;
     }
 
     void paint_photo(uint8_t* rdram, int car, uint64_t image) {
-        if (car < 0 || car >= int(g_loaded.size()) || g_loaded[car].photo.pixels.empty() || image == 0) return;
-        const Photo& photo = g_loaded[car].photo;
+        if (car < 0 || car >= int(g_loaded.size()) || g_loaded[car]->photo.pixels.empty() || image == 0) return;
+        const Photo& photo = g_loaded[car]->photo;
         // The game keeps the photos in squares of 16 pixels, one after the other.
         const int width = MEM_HU(4, image), height = MEM_HU(6, image), across = (width + 15) / 16;
         if (width < 1 || height < 1 || width > 640 || height > 480) return;

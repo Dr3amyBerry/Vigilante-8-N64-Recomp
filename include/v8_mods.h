@@ -18,9 +18,19 @@ namespace v8::mods {
     };
 
     // Folder with NAME/model.obj inside. Reads all of them again. Returns how many are valid.
-    int load(const std::filesystem::path& folder);
+    // cache: where the ones that other players share are kept.
+    int load(const std::filesystem::path& folder, const std::filesystem::path& cache);
     const std::vector<Car>& cars();
-    uint32_t fingerprint();           // The same with the same files, in every device. 0: no cars.
+    // To share them in a room. Each car is a package, known by the fingerprint of its content. Any thread can call these ones.
+    struct Shared { uint64_t mark; uint32_t size; };
+    std::vector<Shared> shared();                                 // The ones of this device
+    bool has(uint64_t mark);                                      // It can be used, because it's from here or arrived before
+    bool package(uint64_t mark, std::string& data);
+    bool receive(uint64_t mark, const std::string& data);         // Checks it as if it came from an enemy. False: refused.
+    void use(const std::vector<uint64_t>& list);                  // The selector has these ones and no others, in this order
+    // Reads the cars and gives them to the network. Before opening a room.
+    void offer(const std::filesystem::path& folder, const std::filesystem::path& cache);
+
     int find(const std::string& id);  // -1: there isn't one
 
     // The car that a player will drive in the next match. -1: one of the game. With V8_CAR this never changes.

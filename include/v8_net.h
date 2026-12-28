@@ -3,6 +3,7 @@
 // until it has the buttons of all the players for that step, so all the devices compute the same match.
 
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -54,7 +55,7 @@ namespace v8::net {
     State state();
     Reason reason();              // After State::Failed
     std::vector<Player> roster(); // The host and everybody that arrived
-    bool begin_match();           // Only the host, with one more player at least
+    bool begin_match();           // Only the host, with one more player at least and once everybody has the cars
     std::vector<std::string> local_addresses();
     // The same as the functions above in plain text for the launchers: a line for the state, then one for each player or room.
     std::string describe();
@@ -64,9 +65,19 @@ namespace v8::net {
     int players();
     int local_player();
     uint32_t seed();
-    // Fingerprint of the cars of the users, from before the session starts. The match can only have them if it is the same in all.
-    void set_content(uint32_t fingerprint);
-    bool same_content();
+
+    // Cars of the players. Before the match, everybody gets the ones of the others through the host.
+    struct Item { uint64_t id = 0; uint32_t size = 0; };                       // id: fingerprint of its content
+    struct Library {
+        std::vector<Item> own;
+        std::function<bool(uint64_t id)> has;                                  // It's here and can be used
+        std::function<bool(uint64_t id, std::string& data)> read;
+        std::function<bool(uint64_t id, const std::string& data)> add;         // Checks what has arrived. False: it isn't valid.
+    };
+    void set_library(Library library);       // Before start. Its functions are called from the thread of the network.
+    std::vector<uint64_t> items();           // Once it's ready: the ones of the match, in the same order for everybody
+    struct Sharing { int percent = 100, items = 0, refused = 0; };
+    Sharing sharing();                       // The match can't begin until it reaches 100
 
     // The platform calls it each time it reads the local controller. Short presses are kept until they are used.
     void capture(uint16_t buttons, float x, float y);

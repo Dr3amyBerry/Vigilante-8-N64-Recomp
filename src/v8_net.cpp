@@ -26,8 +26,10 @@ constexpr socket_t INVALID_SOCKET = -1;
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <map>
 #include <mutex>
 #include <random>
+#include <set>
 #include <thread>
 #include <vector>
 
@@ -36,7 +38,7 @@ void convert_to_n64_range(float x, float y, int8_t& stick_x, int8_t& stick_y);
 namespace v8::net {
 namespace {
     // Raise it when the packets or the game hooks change: two different versions wouldn't compute the same match.
-    constexpr uint32_t kVersion = 6;
+    constexpr uint32_t kVersion = 7;
     constexpr uint32_t kMagic = 0x5638'4E50; // "V8NP"
     constexpr uint32_t kHistory = 512;       // Own steps that the host may not have yet, a power of two
     constexpr uint32_t kMaxSteps = 48;       // Steps of one player in a packet
@@ -45,7 +47,11 @@ namespace {
     constexpr int64_t kAloneMs = 60000;                // Without news from the host, this device goes on alone
     constexpr int64_t kSearchMs = 700, kRoomMs = 3000, kAnswerMs = 6000; // Before the match starts
     constexpr size_t kNameBytes = 24, kTextBytes = 120;
-    enum : uint8_t { HELLO = 1, WELCOME = 2, INPUT = 3, SEARCH = 4, ROOM = 5, REFUSED = 6, BYE = 7 };
+    enum : uint8_t { HELLO = 1, WELCOME = 2, INPUT = 3, SEARCH = 4, ROOM = 5, REFUSED = 6, BYE = 7, ASK = 8, PART = 9 };
+    // Cars that are shared before the match: how many can each player bring, how many in a match, and what they can take.
+    constexpr size_t kMaxOwn = 32, kMaxItems = 64, kPartBytes = 1200;
+    constexpr uint32_t kMaxItemBytes = 16 * 1024 * 1024, kMaxAllBytes = 128 * 1024 * 1024, kWindow = 64;
+    constexpr int64_t kPartMs = 50;                    // Without news, the parts that are missing are asked for again
 
     struct Peer {
         bool present = false;
@@ -56,7 +62,9 @@ namespace {
         uint8_t said = 0;                 // Last of its messages that arrived
         int64_t sent = 0;
         std::string name;
-        uint32_t content = 0;             // Fingerprint of its cars
+        std::vector<Item> own;            // The cars that it brings
+        uint32_t complete = 0;            // Mark of the last list that it has whole
+        int percent = 0;
         sockaddr_in address{};
         int64_t heard = 0;
         uint32_t acked[kMaxPlayers] = {}; // First step of each player that it still doesn't have
@@ -67,6 +75,18 @@ namespace {
         uint32_t id = 0;
         int64_t heard = 0;
     };
+
+    // A car that is arriving, in parts
+    struct Download {
+        Item item;
+        int from = 0;
+        std::string data;
+        std::vector<bool> got;
+        uint32_t missing = 0, bytes = 0;
+        int asked = 0;                           // Parts that are on their way
+        int64_t heard = 0;
+    };
+    enum class Known { Unknown, Missing, Here, Bad };
 
     struct Session {
         std::mutex mutex;
@@ -82,7 +102,13 @@ namespace {
         std::atomic<bool> running{ false }, ready{ false };
         std::atomic<int> players{ 0 }, local{ 0 };
         uint32_t id = 0, seed = 0;
-        std::atomic<bool> same_content{ false };
+        Library library;
+        std::map<uint64_t, Known> known;         // What is known here about each car
+        std::vector<Item> list;                  // The ones of the match
+        std::vector<std::pair<Item, int>> wanted; // Other ones that the host is getting, and from whom
+        int refused = 0, percent = 100;
+        Download download;
+        std::vector<std::pair<uint64_t, std::string>> served; // The last ones that were read, as they're asked for in parts
         Peer peers[kMaxPlayers];                 // The host has one for each player. The others only use the first one.
         // What everybody pressed since the start. The host decides it, also for the ones that aren't answering, and the others
         // only use what comes from it, even for their own buttons. That way, nobody can compute something else.
@@ -108,7 +134,6 @@ namespace {
         std::atomic<int> stick{ 0 };
     };
     Session s;
-    std::atomic<uint32_t> g_content{ 0 };
 
     int64_t now_ms() {
         return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
@@ -120,6 +145,7 @@ namespace {
         void u8(uint8_t v) { data.push_back(v); }
         void u16(uint16_t v) { u8(uint8_t(v >> 8)); u8(uint8_t(v)); }
         void u32(uint32_t v) { u16(uint16_t(v >> 16)); u16(uint16_t(v)); }
+        void u64(uint64_t v) { u32(uint32_t(v >> 32)); u32(uint32_t(v)); }
         void text(const std::string& v) { u8(uint8_t(v.size())); data.insert(data.end(), v.begin(), v.end()); }
     };
     struct Reader {
@@ -129,6 +155,7 @@ namespace {
         uint8_t u8() { if (at >= size) { good = false; return 0; } return data[at++]; }
         uint16_t u16() { const uint16_t high = u8(); return uint16_t(high << 8 | u8()); }
         uint32_t u32() { const uint32_t high = u16(); return high << 16 | u16(); }
+        uint64_t u64() { const uint64_t high = u32(); return high << 32 | u32(); }
         std::string text() {
             const size_t length = u8();
             if (length > size - at) { good = false; return {}; }
@@ -253,6 +280,202 @@ namespace {
         send_to(peer.address, w);
     }
 
+    bool same(const sockaddr_in& a, const sockaddr_in& b) {
+        return a.sin_addr.s_addr == b.sin_addr.s_addr && a.sin_port == b.sin_port;
+    }
+
+    void write_items(Writer& w, const std::vector<Item>& items) {
+        w.u8(uint8_t(items.size()));
+        for (const Item& item : items) {
+            w.u64(item.id);
+            w.u32(item.size);
+        }
+    }
+
+    std::vector<Item> read_items(Reader& r, size_t limit) {
+        const size_t count = r.u8();
+        std::vector<Item> items;
+        if (count > limit) r.good = false;
+        for (size_t i = 0; i < count && r.good; i++) {
+            const uint64_t id = r.u64();
+            items.push_back({ id, r.u32() });
+        }
+        return items;
+    }
+
+    // A list of cars in a number, so that a player can say which one it has. Never 0.
+    uint32_t mark_of(const std::vector<Item>& items) {
+        uint32_t mark = 0x811C9DC5;
+        for (const Item& item : items) for (int shift = 0; shift < 64; shift += 8) mark = (mark ^ uint8_t(item.id >> shift)) * 0x01000193;
+        return mark | 1;
+    }
+
+    bool list_here() {
+        return std::all_of(s.list.begin(), s.list.end(), [](const Item& item) { return s.known[item.id] == Known::Here; });
+    }
+
+    // The host puts together the cars of everybody who is in the room.
+    void gather() {
+        std::vector<Item> list;
+        s.wanted.clear();
+        s.refused = 0;
+        uint64_t total = 0;
+        std::set<uint64_t> seen;
+        const auto add = [&](const Item& item, int from) {
+            if (!seen.insert(item.id).second) return;
+            const Known known = s.known[item.id];
+            if (known == Known::Bad || item.size == 0 || item.size > kMaxItemBytes || total + item.size > kMaxAllBytes || list.size() + s.wanted.size() >= kMaxItems) {
+                s.refused++;
+                return;
+            }
+            total += item.size;
+            if (known == Known::Here) list.push_back(item);
+            else s.wanted.push_back({ item, from });
+        };
+        for (const Item& item : s.library.own) add(item, 0);
+        for (int i = 1; i < s.config.players; i++) if (s.peers[i].present) for (const Item& item : s.peers[i].own) add(item, i);
+        s.list = std::move(list);
+    }
+
+    // How much of the cars this device has
+    int own_percent() {
+        uint64_t total = 0, here = s.download.bytes;
+        const auto add = [&](const Item& item) {
+            total += item.size;
+            if (s.known[item.id] == Known::Here) here += item.size;
+        };
+        for (const Item& item : s.list) add(item);
+        for (const auto& [item, from] : s.wanted) add(item);
+        const bool whole = s.wanted.empty() && list_here();
+        return whole ? 100 : total == 0 ? 0 : int(std::min<uint64_t>(here * 100 / total, 99));
+    }
+
+    // Everybody has all the cars. Only the host knows.
+    bool shared() {
+        if (!s.wanted.empty()) return false;
+        for (int i = 1; i < s.config.players; i++) if (s.peers[i].present && s.peers[i].complete != mark_of(s.list)) return false;
+        return true;
+    }
+
+    // Asks for the first parts that are missing, all at once. Without an answer, it does it again.
+    void ask_parts(int64_t now) {
+        Download& d = s.download;
+        const uint32_t count = uint32_t(d.got.size());
+        uint32_t first = 0;
+        while (first < count && d.got[first]) first++;
+        uint64_t mask = 0;
+        d.asked = 0;
+        for (uint32_t i = 0; i < kWindow && first + i < count; i++) {
+            if (d.got[first + i]) continue;
+            mask |= uint64_t(1) << i;
+            d.asked++;
+        }
+        d.heard = now;
+        Writer w = packet(ASK);
+        w.u64(d.item.id);
+        w.u32(first);
+        w.u64(mask);
+        send_to(s.peers[d.from].address, w);
+    }
+
+    void get_cars(int64_t now) {
+        Download& d = s.download;
+        const auto wants = [&](const Item& item, int from) { return s.known[item.id] == Known::Missing && s.peers[from].present; };
+        std::vector<std::pair<Item, int>> wanted = s.wanted;
+        if (!s.config.host) for (const Item& item : s.list) wanted.push_back({ item, 0 });
+        const auto current = std::find_if(wanted.begin(), wanted.end(), [&](const auto& w) { return w.first.id == d.item.id && w.first.size == d.item.size && w.second == d.from; });
+        if (d.item.size != 0 && (current == wanted.end() || !wants(d.item, d.from))) d = {};
+        if (d.item.size == 0) {
+            for (const auto& [item, from] : wanted) {
+                if (!wants(item, from) || item.size == 0 || item.size > kMaxItemBytes) continue;
+                d.item = item;
+                d.from = from;
+                d.data.resize(item.size);
+                d.missing = uint32_t((item.size + kPartBytes - 1) / kPartBytes);
+                d.got.assign(d.missing, false);
+                break;
+            }
+            if (d.item.size == 0) return;
+        }
+        if (d.missing > 0 && (d.asked <= 0 || now - d.heard >= kPartMs)) ask_parts(now);
+    }
+
+    void receive_part(const sockaddr_in& from, Reader& r) {
+        Download& d = s.download;
+        const uint64_t id = r.u64();
+        const uint32_t part = r.u32();
+        if (!r.good || d.item.size == 0 || id != d.item.id || !same(from, s.peers[d.from].address) || part >= d.got.size() || d.got[part]) return;
+        const size_t at = size_t(part) * kPartBytes, length = std::min<size_t>(kPartBytes, d.item.size - at);
+        if (r.size - r.at != length) return;
+        std::memcpy(d.data.data() + at, r.data + r.at, length);
+        d.got[part] = true;
+        d.missing--;
+        d.asked--;
+        d.bytes += uint32_t(length);
+        d.heard = now_ms();
+        if (d.missing > 0 && d.asked <= 0) ask_parts(d.heard);
+    }
+
+    void send_parts(const sockaddr_in& to, Reader& r) {
+        const uint64_t id = r.u64();
+        const uint32_t first = r.u32();
+        const uint64_t mask = r.u64();
+        bool friendly = false;
+        for (const Peer& peer : s.peers) friendly |= peer.present && same(peer.address, to);
+        if (!r.good || !friendly) return;
+        auto file = std::find_if(s.served.begin(), s.served.end(), [&](const auto& f) { return f.first == id; });
+        if (file == s.served.end()) {
+            const auto offered = [&](const std::vector<Item>& items) { return std::any_of(items.begin(), items.end(), [&](const Item& item) { return item.id == id; }); };
+            std::string data;
+            if (!offered(s.list) && !offered(s.library.own)) return;
+            if (!s.library.read || !s.library.read(id, data)) {
+                // It has changed since it was announced.
+                s.known[id] = Known::Bad;
+                std::erase_if(s.library.own, [&](const Item& item) { return item.id == id; });
+                return;
+            }
+            if (s.served.size() >= 4) s.served.erase(s.served.begin());
+            s.served.push_back({ id, std::move(data) });
+            file = s.served.end() - 1;
+        }
+        const std::string& data = file->second;
+        for (uint32_t i = 0; i < kWindow; i++) {
+            const size_t at = (size_t(first) + i) * kPartBytes;
+            if ((mask >> i & 1) == 0 || at >= data.size()) continue;
+            Writer w = packet(PART);
+            w.u64(id);
+            w.u32(first + i);
+            w.data.insert(w.data.end(), data.begin() + at, data.begin() + std::min(at + kPartBytes, data.size()));
+            send_to(to, w);
+        }
+    }
+
+    // One of the slow tasks: looking for a car in this device, or checking the one that has just arrived. Without the lock, so
+    // that the rest goes on.
+    void check_car(std::unique_lock<std::mutex>& lock) {
+        uint64_t id = 0;
+        std::string data;
+        if (s.download.item.size != 0 && s.download.missing == 0) {
+            id = s.download.item.id;
+            data = std::move(s.download.data);
+        } else {
+            const auto unknown = [&](const Item& item) { if (id == 0 && s.known[item.id] == Known::Unknown) id = item.id; };
+            for (const Item& item : s.list) unknown(item);
+            for (const auto& [item, from] : s.wanted) unknown(item);
+            if (id == 0) return;
+        }
+        const auto has = s.library.has;
+        const auto add = s.library.add;
+        const int64_t start = now_ms();
+        lock.unlock();
+        const Known known = !data.empty() ? (add && add(id, data) ? Known::Here : Known::Bad) : has && has(id) ? Known::Here : Known::Missing;
+        lock.lock();
+        s.known[id] = known;
+        if (!data.empty()) s.download = {};
+        // What it took isn't the fault of the others.
+        for (Peer& peer : s.peers) if (peer.present) peer.heard += now_ms() - start;
+    }
+
     void send_welcome(int player) {
         Writer w = packet(WELCOME);
         w.u32(kVersion);
@@ -261,8 +484,10 @@ namespace {
         w.u8(uint8_t(s.config.delay));
         w.u32(s.seed);
         w.u8(s.ready ? 1 : 0);
-        w.u8(s.same_content ? 1 : 0);
         for (int i = 0; i < kMaxPlayers; i++) w.text(i == 0 ? s.config.name : s.peers[i].present ? s.peers[i].name : std::string());
+        w.u8(uint8_t(s.percent));
+        w.u8(uint8_t(std::min(s.refused, 255)));
+        write_items(w, s.list);
         send_to(s.peers[player].address, w);
     }
 
@@ -330,18 +555,6 @@ namespace {
         for (Peer& peer : s.peers) std::fill(std::begin(peer.acked), std::end(peer.acked), uint32_t(delay));
     }
 
-    bool same(const sockaddr_in& a, const sockaddr_in& b) {
-        return a.sin_addr.s_addr == b.sin_addr.s_addr && a.sin_port == b.sin_port;
-    }
-
-    // The cars of the users are only for matches where everybody has the same ones.
-    void compare_content() {
-        bool equal = true;
-        for (int i = 1; i < s.config.players; i++) equal &= !s.peers[i].present || s.peers[i].content == g_content;
-        s.same_content = equal;
-        fprintf(stderr, "[Net] %s\n", equal ? "everybody has the same cars" : "not everybody has the same cars: only the ones of the game");
-    }
-
     void receive_hello(const sockaddr_in& from, Reader& r) {
         if (!s.config.host) return;
         if (r.u32() != kVersion) {
@@ -349,7 +562,11 @@ namespace {
             return;
         }
         const std::string name = clean_name(r.text());
-        const uint32_t content = r.u32();
+        const std::vector<Item> own = read_items(r, kMaxOwn);
+        const uint32_t complete = r.u32();
+        const int percent = std::min<int>(r.u8(), 100);
+        std::vector<uint64_t> bad(std::min<size_t>(r.u8(), kMaxItems));
+        for (uint64_t& id : bad) id = r.u64();
         if (!r.good) return;
         int player = 0;
         for (int i = 1; i < s.config.players; i++) if (s.peers[i].present && same(s.peers[i].address, from)) player = i;
@@ -360,8 +577,7 @@ namespace {
             player = i;
             fprintf(stderr, "[Net] player %d arrived\n", i + 1);
         }
-        // To come back, it needs the cars that it had.
-        if (const int place = player == 0 ? place_to_return(name) : 0; place != 0 && (!s.same_content || content == g_content)) {
+        if (const int place = player == 0 ? place_to_return(name) : 0; place != 0) {
             // It starts from the beginning: it computes the whole match again until it reaches the others.
             Peer& peer = s.peers[place];
             peer.address = from;
@@ -378,10 +594,16 @@ namespace {
             return;
         }
         s.peers[player].heard = now_ms();
-        s.peers[player].content = content;
+        s.peers[player].own = own;
+        s.peers[player].complete = complete;
+        s.peers[player].percent = percent;
+        if (!s.ready) {
+            // What isn't valid for one isn't for anybody.
+            for (const uint64_t id : bad) s.known[id] = Known::Bad;
+            gather();
+        }
         s.peers[player].name = name.empty() ? "P" + std::to_string(player + 1) : name;
-        if (!s.config.room && present_players() == s.config.players && !s.ready.exchange(true)) {
-            compare_content();
+        if (!s.config.room && present_players() == s.config.players && shared() && !s.ready.exchange(true)) {
             s.state = State::Ready;
             fprintf(stderr, "[Net] all the players are here\n");
         }
@@ -392,23 +614,28 @@ namespace {
         const uint32_t version = r.u32();
         const int player = r.u8(), players = r.u8(), delay = r.u8();
         const uint32_t seed = r.u32();
-        const bool ready = r.u8() != 0, same_content = r.u8() != 0;
+        const bool ready = r.u8() != 0;
         std::string names[kMaxPlayers];
         for (std::string& name : names) name = clean_name(r.text());
+        const int percent = std::min<int>(r.u8(), 100), refused = r.u8();
+        std::vector<Item> list = read_items(r, kMaxItems);
         if (s.config.host || s.ready || s.state == State::Failed || !r.good || version != kVersion || players < 2 || players > kMaxPlayers || player < 1 || player >= players || delay > 30) return;
         s.id = id;
         s.seed = seed;
         s.local = player;
-        s.same_content = same_content;
+        s.percent = percent;
+        s.refused = refused;
+        s.list = std::move(list);
         s.peers[0].present = true;
         s.peers[0].heard = now_ms();
         std::copy(std::begin(names), std::end(names), std::begin(s.names));
         s.state = State::Waiting;
         begin(players, delay);
-        if (ready) {
+        // Coming back to a match, the cars may not be here yet.
+        if (ready && list_here()) {
             s.state = State::Ready;
             s.ready = true;
-            fprintf(stderr, "[Net] joined as player %d of %d, delay %d, %s\n", player + 1, players, delay, same_content ? "everybody has the same cars" : "only the cars of the game");
+            fprintf(stderr, "[Net] joined as player %d of %d, delay %d, %zu shared cars\n", player + 1, players, delay, s.list.size());
         }
     }
 
@@ -549,6 +776,8 @@ namespace {
         else if (type == REFUSED && s.state == State::Joining && s.config.room && same(from, s.peers[0].address)) fail(Reason(r.u8()));
         else if (type == HELLO) receive_hello(from, r);
         else if (type == WELCOME && !s.config.host && same(from, s.peers[0].address)) receive_welcome(id, r);
+        else if (type == ASK && id == s.id) send_parts(from, r);
+        else if (type == PART && id == s.id && !s.ready) receive_part(from, r);
         else if (type == INPUT && id == s.id && s.ready) receive_input(sender, from, r);
     }
 
@@ -609,6 +838,12 @@ namespace {
                 fprintf(stderr, "[Net] player %d is gone\n", i + 1);
                 s.peers[i] = {};
             }
+            gather();
+            s.percent = own_percent();
+            for (int i = 1; i < s.config.players; i++) {
+                const Peer& peer = s.peers[i];
+                if (peer.present && peer.complete != mark_of(s.list)) s.percent = std::min({ s.percent, peer.percent, 99 });
+            }
         } else if (s.state != State::Failed) {
             const int64_t heard = s.peers[0].present ? s.peers[0].heard : s.started;
             if (s.config.room && now - heard >= kAnswerMs) {
@@ -620,7 +855,13 @@ namespace {
             Writer w = packet(HELLO);
             w.u32(kVersion);
             w.text(s.config.name);
-            w.u32(g_content);
+            write_items(w, s.library.own);
+            w.u32(s.peers[0].present && list_here() ? mark_of(s.list) : 0);
+            w.u8(uint8_t(own_percent()));
+            std::vector<uint64_t> bad;
+            for (const Item& item : s.list) if (s.known[item.id] == Known::Bad) bad.push_back(item.id);
+            w.u8(uint8_t(bad.size()));
+            for (const uint64_t id : bad) w.u64(id);
             send_to(s.peers[0].address, w);
         }
     }
@@ -638,10 +879,14 @@ namespace {
             const auto size = recvfrom(s.socket, reinterpret_cast<char*>(buffer), sizeof(buffer), 0, reinterpret_cast<sockaddr*>(&from), &length);
             if (size > 0 && !signal_cut()) receive(buffer, size_t(size), from);
 
-            std::lock_guard<std::mutex> lock(s.mutex);
+            std::unique_lock<std::mutex> lock(s.mutex);
             const int64_t now = now_ms();
             if (!s.ready) {
                 before_match(now);
+                if (s.state != State::Searching && s.state != State::Failed) {
+                    get_cars(now);
+                    check_car(lock);
+                }
                 continue;
             }
             watch_peers(now);
@@ -702,6 +947,8 @@ namespace {
 #else
         fcntl(s.socket, F_SETFL, O_NONBLOCK);
 #endif
+        const int room = 1024 * 1024; // The parts of a car arrive all at once
+        setsockopt(s.socket, SOL_SOCKET, SO_RCVBUF, reinterpret_cast<const char*>(&room), sizeof(room));
         const int broadcast = 1;
         setsockopt(s.socket, SOL_SOCKET, SO_BROADCAST, reinterpret_cast<const char*>(&broadcast), sizeof(broadcast));
         if (bind(s.socket, reinterpret_cast<const sockaddr*>(&local), sizeof(local)) == 0) return true;
@@ -721,7 +968,13 @@ namespace {
         s.ready = false;
         s.players = 0;
         s.local = 0;
-        s.same_content = false;
+        s.known.clear();
+        s.list.clear();
+        s.wanted.clear();
+        s.served.clear();
+        s.download = {};
+        s.refused = 0;
+        s.percent = 100;
         s.id = s.seed = s.used = s.checked = s.different = 0;
         for (std::vector<Pad>& pads : s.pads) pads.clear();
         s.mine_end = 0;
@@ -774,12 +1027,14 @@ bool start(const Config& config) {
     if (config.host && s.config.name.empty()) s.config.name = "P1";
     if (!open_socket(config.host ? config.port : 0)) return false;
     if (config.host) {
+        for (const Item& item : s.library.own) s.known[item.id] = Known::Here;
         std::random_device random;
         s.id = random();
         s.seed = random() | 1;
         s.state = State::Waiting;
         begin(config.players, config.delay);
     } else {
+        for (const Item& item : s.library.own) s.known[item.id] = Known::Here;
         sockaddr_in& host = s.peers[0].address;
         host.sin_family = AF_INET;
         host.sin_port = htons(config.port);
@@ -820,6 +1075,8 @@ bool search(const std::string& name) {
 bool begin_match() {
     std::lock_guard<std::mutex> lock(s.mutex);
     if (!s.running || !s.config.host || s.ready || present_players() < 2) return false;
+    gather();
+    if (!shared()) return false;
     // The players of the match go in a row, even if somebody left the room.
     int count = 1;
     for (int i = 1; i < s.config.players; i++) {
@@ -831,7 +1088,6 @@ bool begin_match() {
         count++;
     }
     s.config.players = count;
-    compare_content();
     begin(count, s.config.delay);
     s.state = State::Ready;
     s.ready = true;
@@ -893,6 +1149,8 @@ std::vector<std::string> local_addresses() {
 
 std::string describe() {
     std::string text = std::to_string(int(state())) + "\t" + std::to_string(int(reason())) + "\n";
+    const Sharing cars = sharing();
+    text += "S\t" + std::to_string(cars.percent) + "\t" + std::to_string(cars.items) + "\t" + std::to_string(cars.refused) + "\n";
     for (const Player& player : roster()) text += "P\t" + std::to_string(player.number) + "\t" + (player.local ? "1" : "0") + "\t" + player.name + "\n";
     for (const Room& room : rooms()) {
         text += "R\t" + room.address + "\t" + std::to_string(room.players) + "\t" + std::to_string(room.limit) + "\t"
@@ -927,8 +1185,25 @@ bool active() { return s.running; }
 bool ready() { return s.ready; }
 int players() { return s.ready ? s.players.load() : 0; }
 int local_player() { return s.local; }
-void set_content(uint32_t fingerprint) { g_content = fingerprint; }
-bool same_content() { return s.same_content; }
+
+void set_library(Library library) {
+    std::lock_guard<std::mutex> lock(s.mutex);
+    if (library.own.size() > kMaxOwn) library.own.resize(kMaxOwn);
+    s.library = std::move(library);
+}
+
+std::vector<uint64_t> items() {
+    std::lock_guard<std::mutex> lock(s.mutex);
+    std::vector<uint64_t> list;
+    for (const Item& item : s.list) list.push_back(item.id);
+    return list;
+}
+
+Sharing sharing() {
+    std::lock_guard<std::mutex> lock(s.mutex);
+    return { s.percent, int(s.list.size() + s.wanted.size()), s.refused };
+}
+
 uint32_t seed() { return s.seed; }
 
 void capture(uint16_t buttons, float x, float y) {
