@@ -138,6 +138,8 @@ Lo que conviene comprobar pronto, por orden:
 22. **Hace falta un modo rápido sin dibujar ni sonar.** `v8_catching_up` y `set_fast_refresh` sirven para reconectar, y también para llegar pronto a un punto de la partida en las pruebas.
 26. **Un juego parado no siempre está colgado.** Con tres o cuatro jugadores, el primero espera a que alguien pulse A al acabar de cargar, sin dibujar nada. Mirar la pila del hilo del juego dice en un momento si espera un botón o da vueltas.
 27. **Cuidado al dejar elegir lo que está bloqueado.** El código del menú da por hecho que no puede pasar, y tenía un bucle que solo acababa en un piloto libre.
+28. **Los sonidos son globales, no de cada coche.** Usa *libmus*, con un banco que ya está en memoria. Para meter uno nuevo basta otro banco para un solo sonido. Ojo: por encima de 44 100 Hz la biblioteca lo silencia sin avisar, y parece que no suena.
+29. **Un objeto busca sus piezas en su propio modelo.** Por eso un arma especial funciona en cualquier coche si se crea con el modelo de su dueño y ese modelo está cargado.
 
 **Menús con coches.** Lo aprendido en la selección de piloto:
 

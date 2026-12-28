@@ -1415,9 +1415,106 @@ extern "C" gpr v8_hook_car_model(uint8_t* rdram, gpr model, gpr data) {
     g_car_player = g_model_player = -1;
     if (car < 0 || MEM_BU(0xD, data) != v8::mods::cars()[car].base) return model;
     const uint32_t own = menu ? menu_car(rdram, car, model) : v8::mods::build_car(rdram, car, player, model);
+    if (!menu) v8::mods::build_sounds(rdram, car, player);
     fprintf(stderr, "[Mods] player %d: %s%s\n", player + 1, v8::mods::cars()[car].id.c_str(), own != 0 ? "" : " doesn't fit, it will use its base");
     return own != 0 ? static_cast<gpr>(static_cast<int32_t>(own)) : model;
 }
+
+// The special weapon of an own car can be the one of another driver. It's drawn with pieces of the model of that driver and finds
+// its shots in there too, so that model has to be loaded even if nobody drives it.
+extern "C" gpr v8_hook_cars_loaded(gpr drivers) {
+    uint32_t all = static_cast<uint32_t>(drivers);
+    for (int player = 0; player < 4; player++) if (const int car = v8::mods::chosen(player); car >= 0) all |= 1u << v8::mods::cars()[car].special;
+    return static_cast<gpr>(static_cast<int32_t>(all));
+}
+
+// Driver, model and piece of the borrowed special weapon of a car. False: it carries its own.
+static bool borrowed_special(uint8_t* rdram, gpr car, int& driver, uint32_t& model, uint16_t& part) {
+    const int player = ~static_cast<int32_t>(MEM_H(0x6, car));
+    const int own = player >= 0 && player < 4 ? v8::mods::chosen(player) : -1;
+    if (own < 0 || v8::mods::cars()[own].special == v8::mods::cars()[own].base) return false;
+    driver = v8::mods::cars()[own].special;
+    model = static_cast<uint32_t>(MEM_W(driver * 4, static_cast<gpr>(static_cast<int32_t>(0x801A0460))));
+    if (model == 0) return false;
+    const gpr file = MEM_W(0, static_cast<gpr>(static_cast<int32_t>(model)));
+    // The special weapon hangs from the piece 0x801F of the car, that hangs from the first one
+    int piece = MEM_HU(28 + 0x1A, file);
+    for (int i = 0; i < 256 && piece != 0xFFFF; i++) {
+        const gpr at = file + 28 + piece * 28;
+        if (MEM_HU(0, at) == 0x801F) {
+            part = MEM_HU(0x1A, at);
+            return part != 0xFFFF;
+        }
+        piece = MEM_HU(0x18, at);
+    }
+    return false;
+}
+
+extern "C" gpr v8_hook_special_driver(uint8_t* rdram, gpr car, gpr driver) {
+    int other = 0;
+    uint32_t model = 0;
+    uint16_t part = 0;
+    return borrowed_special(rdram, car, other, model, part) ? static_cast<gpr>(other) : driver;
+}
+
+extern "C" void v8_hook_special_model(uint8_t* rdram, gpr car, gpr* model, gpr* part) {
+    int driver = 0;
+    uint32_t own_model = 0;
+    uint16_t own_part = 0;
+    if (!borrowed_special(rdram, car, driver, own_model, own_part)) return;
+    *model = static_cast<gpr>(static_cast<int32_t>(own_model));
+    *part = own_part;
+    fprintf(stderr, "[Mods] player %d: special weapon of driver %d\n", -MEM_H(0x6, car), driver);
+}
+
+// The sounds of an own car. The game asks for a sound by its number; just before it starts, the number and the bank change.
+static int g_sound_place = -1, g_sound_number = 0; // For the next one that starts
+static int g_shot_place = -1;                      // While a special weapon with its own sound is shooting
+static bool g_shot_done = false;
+
+static int own_car(uint8_t* rdram, gpr car, int& player) {
+    player = ~static_cast<int32_t>(MEM_H(0x6, car));
+    return player >= 0 && player < 4 ? v8::mods::chosen(player) : -1;
+}
+
+extern "C" gpr v8_hook_car_sound(uint8_t* rdram, gpr car, int kind, gpr sound) {
+    int player = 0;
+    const int own = own_car(rdram, car, player);
+    if (own < 0) return sound;
+    const auto& info = v8::mods::cars()[own];
+    if (info.sounds[kind]) {
+        g_sound_place = player;
+        g_sound_number = kind;
+    }
+    const int driver = kind == v8::mods::ENGINE ? info.engine : info.voice;
+    return MEM_BU(driver, static_cast<gpr>(static_cast<int32_t>(kind == v8::mods::ENGINE ? 0x80186EE4 : 0x80186F00)));
+}
+
+extern "C" void v8_hook_special_shot(uint8_t* rdram, gpr car, gpr weapon) {
+    int player = 0;
+    const int own = MEM_BU(0x8, weapon) == 6 ? own_car(rdram, car, player) : -1;
+    if (own < 0 || !v8::mods::cars()[own].sounds[v8::mods::SHOT]) return;
+    g_shot_place = player;
+    g_shot_done = false;
+}
+
+extern "C" void v8_hook_special_shot_end(void) { g_shot_place = -1; }
+
+// a0 is the number of the sound and a1 its volume.
+extern "C" void v8_hook_sound(uint8_t* rdram, recomp_context* ctx) {
+    int place = g_sound_place, number = g_sound_number;
+    if (place < 0 && g_shot_place >= 0) {
+        // The original shot can have several sounds: the first one becomes the own one, and the others are not heard.
+        if (g_shot_done) ctx->r5 = 0;
+        else { place = g_shot_place; number = v8::mods::SHOT; }
+        g_shot_done = true;
+    }
+    if (place < 0) return;
+    MEM_W(0, static_cast<gpr>(static_cast<int32_t>(0x801D3CCC))) = static_cast<int32_t>(v8::mods::sound_bank(place)); // Only for this sound
+    ctx->r4 = number;
+}
+
+extern "C" void v8_hook_sound_end(void) { g_sound_place = -1; }
 
 // The main menu: a match without the selector, as the ones of the demo, has the cars of the game.
 extern "C" void v8_hook_cars_forget(void) {

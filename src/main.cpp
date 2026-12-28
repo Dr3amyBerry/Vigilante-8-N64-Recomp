@@ -167,6 +167,12 @@ namespace {
     }
 
     void audio_queue_samples(int16_t* samples, size_t sample_count) {
+        // For tests: V8_AUDIO=file keeps what the game plays, in stereo and 16 bits.
+        static FILE* const kept = std::getenv("V8_AUDIO") ? std::fopen(std::getenv("V8_AUDIO"), "wb") : nullptr;
+        if (kept != nullptr && samples != nullptr) {
+            for (size_t i = 0; i < sample_count; i++) std::fwrite(&samples[i ^ 1], 2, 1, kept);
+            std::fflush(kept);
+        }
         std::lock_guard<std::mutex> lock(g_audio_mutex);
         if (g_audio_dev == 0 || !samples || sample_count < 2 || v8_catching_up()) return;
         size_t num_frames = sample_count / 2;

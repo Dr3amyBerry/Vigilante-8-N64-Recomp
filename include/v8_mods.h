@@ -13,6 +13,9 @@ namespace v8::mods {
         std::string name;
         std::string driver;           // Empty: the one of the base
         int base = 0;                 // Driver of the game that gives everything else
+        int special = 0;              // Drivers of the game whose special weapon, engine and voice it has
+        int engine = 0, voice = 0;
+        bool sounds[3] = {};          // Its own ones, by Sound
         int triangles = 0;            // Of the drawing, once it's cut in pieces of texture
         uint32_t color = 0;           // The most common one, as 0xRRGGBB
     };
@@ -40,6 +43,12 @@ namespace v8::mods {
     // Makes the model of a car in the memory of the game, from the one of its base. 0 if it can't.
     // place: which of the four places for cars above the memory of the game.
     uint32_t build_car(uint8_t* rdram, int car, int place, uint64_t model);
+
+    enum Sound { ENGINE, VOICE, SHOT };
+    // Writes the own sounds of a car in the memory of the game, as one more bank. place: which of the four.
+    void build_sounds(uint8_t* rdram, int car, int place);
+    // Address of the bank of a place. The number of each sound in it is its Sound.
+    uint32_t sound_bank(int place);
 
     // Draws the photo of the car over one that the game has just read. The game keeps the size.
     void paint_photo(uint8_t* rdram, int car, uint64_t image);

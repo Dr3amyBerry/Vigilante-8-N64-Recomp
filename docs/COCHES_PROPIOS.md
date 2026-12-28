@@ -2,7 +2,7 @@
 
 Un coche propio es una carpeta con un modelo `.obj`. El juego lo lee y lo convierte solo, en Windows y en Android.
 
-**Estado (28 de diciembre de 2026):** los coches se leen, se convierten, se eligen en el selector y se juegan. El arma especial, los sonidos y la física son todavía los de su base. Ver [Falta](#falta).
+**Estado (28 de diciembre de 2026):** los coches se leen, se convierten, se eligen en el selector y se juegan. Pueden llevar el arma especial de cualquier piloto y sus propios sonidos. La física es todavía la de su base. Ver [Falta](#falta).
 
 ## Cómo se hace uno
 
@@ -13,6 +13,7 @@ La carpeta va en `v8_userdata/cars/NOMBRE/` en Windows y en `Android/data/com.v8
 | `model.obj` | El modelo. Es lo único obligatorio |
 | `.mtl` e imágenes | Los que nombre el `.obj`. Valen PNG, JPG, TGA y BMP. Sin `.mtl` se usa `texture.png` |
 | `car.json` | Opcional, con lo que se quiera cambiar |
+| `engine.wav`, `voice.wav`, `shot.wav` | Opcionales: el motor, la voz y el disparo del arma especial |
 
 ```json
 { "name": "Mustang GT", "driver": "Dr3amy", "photo": "photo.png", "base": "chassey", "front": "-z", "up": "y", "scale": 1.0 }
@@ -22,10 +23,24 @@ La carpeta va en `v8_userdata/cars/NOMBRE/` en Windows y en `Android/data/com.v8
 - **`driver`** es el nombre del piloto y **`photo`**, su foto. Si hay un `photo.png` o `photo.jpg` se usa sin indicarlo. Lo que falte es de la base. Los nombres solo pueden llevar letras sin tildes ni eñes, que son las que tiene el juego.
 
 - **`base`** es el coche del juego que pone lo que falte: arma especial, motor, voces, física y resistencia. Si no se indica, es Chassey. Valen `chassey`, `clyde`, `sheila`, `torque`, `dave`, `convoy`, `loki`, `houston`, `boogie`, `beezwax`, `molo` y `sid`.
+- **`special`** es el piloto que presta su arma especial: `"special": "torque"`. Sale con su forma, sus disparos y su munición. Vale cualquiera de los de `base`.
+- **`engine`** y **`voice`** son el motor y la voz. Pueden ser los de otro piloto (`"engine": "convoy"`) o un archivo (`"engine": "v8.wav"`). **`shot`** es el archivo que suena al disparar el arma especial. Ver [Sonidos](#sonidos).
 - **`front`** y **`up`** son los ejes del archivo. Los que hay por defecto son los de Blender al exportar.
 - **`scale`** cambia el tamaño. Con 1, el coche mide de largo lo mismo que su base.
 - **Ruedas:** los objetos o materiales que se llamen `wheel`, `rueda`, `tire`, `tyre` o `llanta` no se dibujan. Marcan dónde van las ruedas del juego.
 - **Triángulos:** el máximo es 8.000 y lo aconsejable, 4.000.
+
+## Sonidos
+
+Tienen que ser WAV sin comprimir, de 8, 16, 24 o 32 bits, a cualquier frecuencia y en mono o estéreo. El juego los pasa a mono y los pone al volumen de los suyos, así que no hay que ajustarlo.
+
+| Sonido | Dura como mucho | Consejo |
+| --- | --- | --- |
+| Motor | 10 s | Grabado a medio gas y constante. Al ralentí suena más o menos como el archivo, y al acelerar el juego sube el tono hasta el doble o más. Se repite solo, y la unión entre el final y el principio se suaviza |
+| Voz | 6 s | Se oye al destruir a un rival |
+| Disparo | 6 s | Cambia los sonidos del momento de disparar. Los que el arma hace después, como la explosión, son los suyos |
+
+Lo que pase de ese tiempo se corta. Un WAV que no se puede leer rechaza el coche, y el registro dice por qué.
 
 ## Elegirlo
 
@@ -69,6 +84,23 @@ Está en `Shell.dll` y tiene cuatro versiones: `dll_shell_063B8` (un jugador), `
 - **Modelo:** el menú usa coches más ligeros (`SHELL\VEHICLES.EXP`), con la carrocería en la pieza 0 y las ruedas como hijas. Los jugadores que miran el mismo coche comparten modelo. El nuevo va al sitio que lleva más tiempo libre, porque la pantalla puede estar usando el anterior.
 - **Foto:** se pinta sobre la que el juego acaba de leer, en `func_801363B0`. Va en cuadros de 16 × 16 píxeles y en formato YUV (`U Y V Y`), no en RGB.
 - **Nombres:** se escriben en `0x80FF0000`.
+
+### El arma especial
+
+Es un objeto con su propio modelo y una función que recibe mensajes (crear, un paso, disparar…). Las funciones están en `0x80186F3C`, una por piloto. **El arma busca sus piezas y sus disparos en el modelo de su objeto, no en el del coche.** Por eso puede llevarla cualquiera si se crea con el modelo de su dueño:
+
+- `v8_hook_cars_loaded`, en `0x8012B494`: el juego carga también el modelo del piloto que presta el arma, aunque nadie lo conduzca.
+- `v8_hook_special_model` y `v8_hook_special_driver`, al crear las armas del coche (`func_80146ACC`) y al recuperar la especial de una caja (`func_80155428`). La pieza del arma cuelga de la marca `0x801F` del modelo.
+
+### Los sonidos
+
+El juego usa la biblioteca *libmus*. Un sonido es una secuencia de órdenes que toca una onda, y todo cuelga de la cabecera de un banco. `0x801D3CCC` permite indicar otro banco **solo para el sonido siguiente**. Cada coche tiene el suyo a partir de `0x808A0000`, con `0x58000` bytes por jugador y las ondas sin comprimir. El juego sigue llevando el volumen, la distancia y el tono.
+
+- `v8_hook_car_sound` cambia el número al arrancar el motor (`func_801456B8`) y la voz (`func_801471C8`); `v8_hook_special_shot` marca el momento del disparo (`func_80146C44`), y `v8_hook_sound` pone el banco en `func_8015C0D8`.
+- La nota es la 48 y el juego va a 22 050 Hz, así que la afinación de una onda es `12·log2(frecuencia / 22050) − 48`.
+- **Por encima de 44 100 Hz, *libmus* silencia el sonido.** El motor sube hasta dos octavas y por eso se guarda a 11 025 Hz, como los del juego.
+
+Para probarlos, `V8_AUDIO=archivo` guarda en Windows lo que suena, en estéreo de 16 bits a 22 050 Hz.
 
 ### El modelo
 
@@ -135,6 +167,8 @@ Se probaron unos 580 coches estropeados a propósito, y un jugador falso que ofr
 
 ## Falta
 
-- Que un coche traiga su arma especial, sonido del motor, voces y física. Hoy todo eso es de la base.
+- Armas especiales nuevas, programadas por quien hace el coche.
+- Un editor en el launcher: importar el modelo, colocarlo, poner las ruedas y reducir polígonos.
+- Que un coche traiga su física y su resistencia. Hoy son las de la base.
 - `V8_CAR` no vale para la campaña: los rivales dependen del piloto que se elige en el menú, y cambiarlo al salir cierra el juego. Eligiendo el coche en el selector sí funciona.
 - Simplificar solo los modelos que pasen del límite.

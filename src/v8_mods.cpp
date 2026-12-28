@@ -63,7 +63,8 @@ namespace {
         float scale = 1.0f;
     };
     struct Photo { int width = 0, height = 0; std::vector<uint8_t> pixels; }; // RGB
-    struct Loaded { Car info; Shape shape; Photo photo; };
+    struct Wave { std::vector<int16_t> samples; int rate = 0; };
+    struct Loaded { Car info; Shape shape; Photo photo; Wave sounds[3]; };
     using Ready = std::shared_ptr<const Loaded>;
 
     // Every car that can be used now, by the fingerprint of its package: the ones of this device and the ones that other players
@@ -103,7 +104,7 @@ namespace {
         const size_t dot = name.rfind('.');
         if (!plain_name(name) || dot == std::string::npos) return false;
         const std::string kind = lower(name.substr(dot + 1));
-        for (const char* known : { "obj", "mtl", "json", "png", "jpg", "jpeg", "tga", "bmp" }) if (kind == known) return true;
+        for (const char* known : { "obj", "mtl", "json", "png", "jpg", "jpeg", "tga", "bmp", "wav" }) if (kind == known) return true;
         return false;
     }
 
@@ -379,6 +380,114 @@ namespace {
         return false;
     }
 
+    // The game's own ones are 0.5 to 2 seconds at 8000 or 11025 Hz. All the ones of a car have to fit in its place.
+    constexpr uint32_t kSounds = 0x808A0000, kSoundsSize = 0x58000, kSoundsStart = 0x200;
+    constexpr int kLongest[3] = { 10, 6, 6 }; // Seconds
+    // The game raises the tone of the engine up to two octaves, and its library mutes what goes over 44100 Hz.
+    constexpr int kFastest[3] = { 11025, 22050, 22050 }, kSlowest = 8000;
+
+    // A WAV file without compression, as a single channel from -1 to 1
+    std::string read_wave(const std::string& data, int longest, std::vector<float>& samples, int& rate) {
+        const auto number = [&](size_t at, int bytes) { uint32_t n = 0; for (int i = 0; i < bytes; i++) n |= uint32_t(uint8_t(data[at + i])) << (8 * i); return n; };
+        if (data.size() < 12 || data.compare(0, 4, "RIFF") != 0 || data.compare(8, 4, "WAVE") != 0) return "it isn't a WAV file";
+        int format = 0, channels = 0, bits = 0;
+        for (size_t at = 12; at + 8 <= data.size(); ) {
+            const std::string kind = data.substr(at, 4);
+            const size_t start = at + 8, size = std::min<size_t>(number(at + 4, 4), data.size() - start);
+            if (kind == "fmt " && size >= 16) {
+                format = int(number(start, 2));
+                channels = int(number(start + 2, 2));
+                rate = int(std::min<uint32_t>(number(start + 4, 4), 1000000));
+                bits = int(number(start + 14, 2));
+                if (format == 0xFFFE && size >= 26) format = int(number(start + 24, 2));
+            }
+            if (kind == "data") {
+                const bool whole = format == 1 && (bits == 8 || bits == 16 || bits == 24 || bits == 32);
+                if (!whole && !(format == 3 && bits == 32)) return "only WAV files without compression can be used";
+                if (channels < 1 || channels > 8 || rate < 4000 || rate > 192000) return "the channels or the rate aren't valid";
+                const size_t each = size_t(bits / 8), count = std::min(size / (each * channels), size_t(rate) * longest);
+                samples.resize(count);
+                for (size_t i = 0; i < count; i++) {
+                    float sum = 0.0f;
+                    for (int c = 0; c < channels; c++) {
+                        const uint32_t n = number(start + (i * channels + c) * each, int(each));
+                        float value = 0.0f;
+                        if (format == 3) std::memcpy(&value, &n, 4);
+                        else value = bits == 8 ? (float(n) - 128.0f) / 128.0f : float(int32_t(n << (32 - bits))) / 2147483648.0f;
+                        if (std::isfinite(value)) sum += std::clamp(value, -1.0f, 1.0f);
+                    }
+                    samples[i] = sum / float(channels);
+                }
+                return count < 64 ? "it's too short" : "";
+            }
+            if (size >= data.size() - start) break;
+            at = start + size + (size & 1);
+        }
+        return "it has no sound";
+    }
+
+    // To another rate, without the tones that it can't have
+    std::vector<float> resample(const std::vector<float>& from, double step) {
+        const double low = std::min(1.0, 1.0 / step) * 0.95;
+        const int reach = int(std::ceil(12.0 / low));
+        std::vector<float> to(std::max<size_t>(1, size_t(double(from.size()) / step)));
+        for (size_t i = 0; i < to.size(); i++) {
+            const double center = double(i) * step;
+            const int first = std::max(0, int(center) - reach), last = std::min(int(from.size()) - 1, int(center) + reach);
+            double sum = 0.0, weights = 0.0;
+            for (int k = first; k <= last; k++) {
+                const double x = (k - center) * low * 3.14159265358979, window = 0.5 + 0.5 * std::cos(3.14159265358979 * (k - center) / (reach + 1));
+                const double weight = (std::abs(x) < 1e-9 ? 1.0 : std::sin(x) / x) * window;
+                sum += weight * from[k];
+                weights += weight;
+            }
+            to[i] = float(weights != 0.0 ? sum / weights : 0.0);
+        }
+        return to;
+    }
+
+    std::string read_sounds(Source& source, const std::string (&names)[3], Loaded& car) {
+        std::vector<float> samples[3];
+        int rates[3] = {};
+        double seconds = 0.0;
+        for (int i = 0; i < 3; i++) {
+            if (names[i].empty()) continue;
+            std::string data;
+            if (!source.read(names[i], data)) return "there isn't a " + names[i] + " that can be read";
+            if (const std::string problem = read_wave(data, kLongest[i], samples[i], rates[i]); !problem.empty()) return names[i] + ": " + problem;
+            seconds += double(samples[i].size()) / rates[i];
+        }
+        // If they are long, they lose quality to fit.
+        const int most = seconds > 0.0 ? std::clamp(int((kSoundsSize - kSoundsStart - 0x100) / 2 / seconds), kSlowest, kFastest[1]) : kFastest[1];
+        for (int i = 0; i < 3; i++) {
+            if (samples[i].empty()) continue;
+            Wave& wave = car.sounds[i];
+            wave.rate = std::min({ rates[i], most, kFastest[i] });
+            std::vector<float> ready = wave.rate == rates[i] ? std::move(samples[i]) : resample(samples[i], double(rates[i]) / wave.rate);
+            if (i == v8::mods::ENGINE) {
+                // It repeats without an end, so its end becomes its beginning little by little.
+                const size_t mix = std::min(ready.size() / 4, size_t(wave.rate / 10)), rest = ready.size() - mix;
+                for (size_t k = 0; k < mix; k++) {
+                    const float t = float(k) / float(mix);
+                    ready[k] = ready[k] * std::sqrt(t) + ready[rest + k] * std::sqrt(1.0f - t);
+                }
+                ready.resize(rest);
+            }
+            // As loud as the ones of the game
+            double power = 0.0;
+            for (float s : ready) power += double(s) * s;
+            const double usual = std::sqrt(power / double(ready.size())), gain = usual > 0.0 ? std::min((i == v8::mods::ENGINE ? 7500.0 : 10000.0) / usual, 32768.0 * 16) : 0.0;
+            for (float s : ready) {
+                double value = s * gain;
+                const double over = std::abs(value) - 24000.0;
+                if (over > 0.0) value = std::copysign(24000.0 + 8700.0 * std::tanh(over / 8700.0), value);
+                wave.samples.push_back(int16_t(value));
+            }
+            car.info.sounds[i] = true;
+        }
+        return {};
+    }
+
     // Returns an explanation if the car can't be used.
     std::string read_car(Source& source, Loaded& car) {
         nlohmann::json options = nlohmann::json::object();
@@ -395,6 +504,23 @@ namespace {
         car.info.base = -1;
         for (int i = 0; i < int(std::size(kBases)); i++) if (base == kBases[i]) car.info.base = i;
         if (car.info.base < 0) return "unknown base car: " + base;
+        // These ones can come from another driver, and the last two can also be a file.
+        std::string sounds[3];
+        int* const drivers[] = { &car.info.engine, &car.info.voice, &car.info.special };
+        const char* const keys[] = { "engine", "voice", "special" };
+        for (int k = 0; k < 3; k++) {
+            const std::string wanted = lower(word(keys[k], ""));
+            const bool file = k < 2 && wanted.size() > 4 && wanted.compare(wanted.size() - 4, 4, ".wav") == 0;
+            *drivers[k] = wanted.empty() || file ? car.info.base : -1;
+            for (int i = 0; i < int(std::size(kBases)); i++) if (wanted == kBases[i]) *drivers[k] = i;
+            if (*drivers[k] < 0) return std::string("unknown ") + keys[k] + ": " + wanted;
+            if (file) sounds[k] = word(keys[k], "");
+            std::string data;
+            if (wanted.empty() && k < 2 && source.read(std::string(keys[k]) + ".wav", data)) sounds[k] = std::string(keys[k]) + ".wav";
+        }
+        sounds[v8::mods::SHOT] = word("shot", "");
+        if (sounds[v8::mods::SHOT].empty() && source.read("shot.wav", text)) sounds[v8::mods::SHOT] = "shot.wav";
+        if (const std::string problem = read_sounds(source, sounds, car); !problem.empty()) return problem;
 
         // The axes of the file. Blender writes -Z forward and Y up.
         const auto axis = [](const std::string& name, Vec other) {
@@ -876,7 +1002,9 @@ namespace v8::mods {
         std::vector<std::pair<std::string, std::filesystem::path>> folders;
         for (std::filesystem::directory_iterator it(folder, error), end; !error && it != end; it.increment(error)) {
             const auto id = it->path().filename().u8string(); // char8_t in C++20
-            if (it->is_directory(error)) folders.push_back({ std::string(id.begin(), id.end()), it->path() });
+            std::error_code other; // One folder that can't be read doesn't hide the next ones
+            if (it->is_directory(other)) folders.push_back({ std::string(id.begin(), id.end()), it->path() });
+            else if (other) fprintf(stderr, "[Mods] %s can't be read: %s\n", std::string(id.begin(), id.end()).c_str(), other.message().c_str());
         }
         std::sort(folders.begin(), folders.end());
         for (const auto& [id, path] : folders) {
@@ -1033,6 +1161,55 @@ namespace v8::mods {
         if (car < 0 || car >= int(g_loaded.size()) || place < 0 || place >= 4) return 0;
         const uint32_t room = kRoom + uint32_t(place) * kRoomSize;
         return build(rdram, *g_loaded[car], room, model) ? room : 0;
+    }
+
+    uint32_t sound_bank(int place) { return kSounds + uint32_t(place) * kSoundsSize; }
+
+    // The sound library of the game (libmus) finds everything through the header of a bank: which orders each sound has, and which
+    // wave they use. These ones have the same orders as the original ones, with waves without compression.
+    void build_sounds(uint8_t* rdram, int car, int place) {
+        if (car < 0 || car >= int(g_loaded.size()) || place < 0 || place >= 4) return;
+        const uint32_t bank = sound_bank(place), waves = bank + 0x40, table = bank + 0x80, tones = bank + 0x90, list = bank + 0xA0, wave = bank + 0xB0, loop = bank + 0x100, orders = bank + 0x140;
+        const auto at = [](uint32_t address) { return static_cast<gpr>(static_cast<int32_t>(address)); };
+        const auto set = [&](uint32_t address, uint32_t value) { MEM_W(0, at(address)) = int32_t(value); };
+        for (uint32_t i = 0; i < kSoundsStart; i += 4) set(bank + i, 0);
+        const uint32_t header[] = { 3, 3, 3, 1, waves, table };
+        for (int i = 0; i < 6; i++) set(bank + i * 4, header[i]);
+        const char name[] = "N64 PtrTablesV2";
+        for (int i = 0; i < 16; i++) MEM_B(i, at(waves)) = name[i];
+        set(waves + 0x10, 0x80000000);
+        set(waves + 0x20, 3);
+        set(waves + 0x24, tones + 0xC); // Not used: the notes of a keyboard
+        set(waves + 0x28, tones);
+        set(waves + 0x2C, list);
+        uint32_t data = bank + kSoundsStart;
+        for (int i = 0; i < 3; i++) {
+            const Wave& own = g_loaded[car]->sounds[i];
+            MEM_H(i * 2, at(table)) = int16_t(i);
+            set(bank + 0x18 + i * 8, orders + i * 0x20);
+            set(bank + 0x1C + i * 8, 100); // Priority
+            set(list + i * 4, wave + i * 0x18);
+            if (own.samples.empty()) continue;
+            // The orders play the note 48, and the game runs at 22050 Hz.
+            const float tone = float(12.0 * std::log2(own.rate / 22050.0) - 48.0);
+            uint32_t raw = 0;
+            std::memcpy(&raw, &tone, 4);
+            set(tones + i * 4, raw);
+            const uint32_t size = uint32_t(own.samples.size());
+            set(wave + i * 0x18, data);
+            set(wave + i * 0x18 + 4, size * 2);
+            set(wave + i * 0x18 + 8, 0x01010000); // Without compression
+            if (i == ENGINE) {
+                set(wave + i * 0x18 + 12, loop);
+                set(loop + 4, size);
+                set(loop + 8, 0xFFFFFFFF);
+            }
+            const int length = i == ENGINE ? 0x7FFF : int(double(size) / own.rate * 96.0) + 2; // 96 steps per second
+            const uint8_t sequence[] = { 0x81, uint8_t(i), 0x84, 1, 0x7F, 1, 0x7F, 1, 0x7F, 1, 48, uint8_t(0x80 | length >> 8), uint8_t(length), 0x80 };
+            for (size_t k = 0; k < sizeof(sequence); k++) MEM_B(k, at(orders + i * 0x20)) = int8_t(sequence[k]);
+            for (uint32_t k = 0; k < size; k++) MEM_H(k * 2, at(data)) = own.samples[k];
+            data += (size * 2 + 31) & ~15u;
+        }
     }
 
     void paint_photo(uint8_t* rdram, int car, uint64_t image) {
