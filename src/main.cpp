@@ -38,6 +38,7 @@
 #include "v8_notices.h"
 #endif
 #include "v8_mods.h"
+#include "v8_track.h"
 #include "v8_net.h"
 #include "xxHash/xxh3.h"
 
@@ -712,6 +713,7 @@ int main(int argc, char** argv) {
     std::filesystem::create_directories(cfg_dir);
     recomp::register_config_path(cfg_dir);
     if (!v8::net::active()) v8::mods::offer(cfg_dir / "cars", cfg_dir / "cars_cache"); // The room has already read them
+    v8::track::load(cfg_dir / "tracks");
 
     v8::register_overlays();
 

@@ -4,9 +4,11 @@
 #include "v8_autopilot.h"
 #include "v8_mods.h"
 #include "v8_net.h"
+#include "v8_track.h"
 #if __has_include("v8_combos.h")
 #include "v8_combos.h"
 #endif
+#include "librecomp/game.hpp"
 #include "librecomp/overlays.hpp"
 #include "ultramodern/ultramodern.hpp"
 
@@ -128,6 +130,9 @@ void v8_set_initial_resolution(int mode) {
 // For tests: V8_ARENA (Windows) or debug.v8.arena (Android) replaces the arena picked in the
 // menu. It takes the eight letters of the module, for example DreamLnd.
 static std::string test_arena() {
+    // An own track is loaded in the place of its base.
+    static constexpr const char* kFiles[] = { "AirGrave", "CanynLnd", "CasnoCty", "DreamLnd", "HoovrDam", "OilField", "SandFact", "ScrtBase", "SkiResrt", "VallyFrm", "WildWest" };
+    if (const v8::track::Track* own = v8::track::chosen()) return kFiles[own->base];
     const char* name = std::getenv("V8_ARENA");
 #ifdef __ANDROID__
     char prop[PROP_VALUE_MAX] = {};
@@ -155,6 +160,43 @@ extern "C" void v8_hook_arena(uint8_t* rdram, recomp_context* ctx) {
     const uint32_t path = static_cast<uint32_t>(ctx->r4);
     if (name.empty() || to_upper_ascii(read_n64_cstring(rdram, path)).rfind("TERRAIN\\", 0) != 0) return;
     for (size_t i = 0; i < name.size(); i++) MEM_B(8 + i, (int64_t)(int32_t)path) = name[i];
+}
+
+// The file of an own track is made in the memory of this program, and the game reads it as if it were after the end of its cartridge.
+static constexpr uint32_t kOwnFile = 0xBE000000;
+static std::string g_own_file, g_opened;
+
+extern "C" void v8_hook_file_name(uint8_t* rdram, uint64_t name) {
+    g_opened = to_upper_ascii(read_n64_cstring(rdram, static_cast<uint32_t>(name)));
+}
+
+// place and size: where the file that has just been found is in the cartridge
+extern "C" void v8_hook_file_open(uint8_t* rdram, uint64_t* place, uint64_t* size) {
+    const v8::track::Track* own = v8::track::chosen();
+    if (own == nullptr || *size == 0 || g_opened.rfind("TERRAIN\\", 0) != 0 || g_opened.size() < 4 || g_opened.compare(g_opened.size() - 4, 4, ".EXP") != 0) return;
+    const auto rom = recomp::get_rom();
+    const size_t from = static_cast<uint32_t>(*place) & 0x0FFFFFFF, length = static_cast<uint32_t>(*size);
+    if (from + length > rom.size()) return;
+    std::string made = v8::track::build(*own, v8::track::unpack_file(std::string(reinterpret_cast<const char*>(rom.data()) + from, length)));
+    fprintf(stderr, "[Tracks] %s instead of %s: %zu bytes\n", own->id.c_str(), g_opened.c_str(), made.size());
+    if (made.empty()) return;
+    g_own_file = std::move(made);
+    *place = static_cast<uint64_t>(static_cast<int64_t>(static_cast<int32_t>(kOwnFile)));
+    *size = g_own_file.size();
+}
+
+// Each arena has its own function that moves its things and shares out the weapons. The one of an own track is the general one of
+// the game, because the others look for the things of their arenas.
+extern "C" uint64_t v8_hook_arena_function(uint64_t function) {
+    return v8::track::chosen() != nullptr ? static_cast<uint64_t>(static_cast<int64_t>(static_cast<int32_t>(0x8013C60C))) : function;
+}
+
+extern "C" int v8_hook_file_read(uint8_t* rdram, uint64_t to, uint64_t from, uint64_t size) {
+    const uint32_t start = static_cast<uint32_t>(from);
+    if (start < kOwnFile) return 0;
+    const size_t first = start - kOwnFile;
+    for (size_t i = 0; i < static_cast<uint32_t>(size); i++) MEM_B(i, static_cast<gpr>(to)) = first + i < g_own_file.size() ? g_own_file[first + i] : 0;
+    return 1;
 }
 
 extern "C" void v8_hook_load_dll_begin(uint8_t* rdram, recomp_context* ctx) {
@@ -266,7 +308,7 @@ extern "C" gpr v8_hook_flare_depth(uint8_t* rdram, gpr y, gpr depth) {
 
 // The game picks the terrain cells inside the triangle formed by the camera and two far points,
 // stored at sp+0x10 (x, z) and sp+0x18 (x, z). It takes them from one corner of the view per side,
-// which leaves gaps when a wide view tilts. Use the most open corner of each side.
+// which leaves gaps when the view tilts, above all a wide one. Use the most open corner of each side.
 extern "C" void v8_hook_terrain_corners(uint8_t* rdram, recomp_context* ctx) {
     const gpr matrix = (gpr)(int32_t)0x80198238;
     const gpr sp = ctx->r29;
@@ -276,7 +318,7 @@ extern "C" void v8_hook_terrain_corners(uint8_t* rdram, recomp_context* ctx) {
     const int32_t wide = (int32_t)v8_hook_cull_width(rdram, width);
     const float focal = static_cast<float>(MEM_W(0, (gpr)(int32_t)0x801981C0));
     const float forward = std::hypot(m(2), m(8));
-    if (wide <= width || focal <= 0.0f || forward < 0.2f) return;
+    if (width <= 0 || focal <= 0.0f || forward < 0.2f) return;
 
     const float fx = m(2) / forward;
     const float fz = m(8) / forward;

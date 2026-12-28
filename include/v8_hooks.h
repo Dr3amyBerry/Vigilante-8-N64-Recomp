@@ -55,6 +55,11 @@ gpr v8_hook_flare_depth(uint8_t* rdram, gpr y, gpr depth);
 void v8_hook_terrain_corners(uint8_t* rdram, recomp_context* ctx);
 void v8_hook_arena_mode(uint8_t* rdram);
 void v8_hook_arena(uint8_t* rdram, recomp_context* ctx);
+// Files of the game that come from somewhere else
+void v8_hook_file_name(uint8_t* rdram, uint64_t name);
+void v8_hook_file_open(uint8_t* rdram, uint64_t* place, uint64_t* size);
+uint64_t v8_hook_arena_function(uint64_t function);
+int v8_hook_file_read(uint8_t* rdram, uint64_t to, uint64_t from, uint64_t size);
 void v8_hook_music_begin(void);
 int v8_hook_music_invalid(uint8_t* rdram, recomp_context* ctx);
 void v8_hook_sky_panels(uint8_t* rdram, recomp_context* ctx);

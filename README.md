@@ -47,6 +47,7 @@ En **Mods**, dentro del launcher, se importa un modelo `.glb`, `.fbx`, `.obj` o 
 | `src/v8_net.cpp` | Sala, partida en red, reconexión y chat |
 | `src/v8_notices_win.cpp` | Avisos y chat sobre el juego en Windows |
 | `src/v8_car.cpp` y `src/v8_mods.cpp` | Lectura de los coches propios y su paso al juego |
+| `src/v8_track.cpp` | Pistas propias, en desarrollo. Ver [Pistas propias](docs/PISTAS_PROPIAS.md) |
 | `src/v8_import.cpp` y `src/v8_editor.cpp` | Importador y editor de coches de los dos launchers |
 | `src/v8_script.cpp` y `src/v8_special.cpp` | Armas especiales en Lua: el script encerrado y su unión con el juego |
 | `src/rt64_render_context.cpp` | Configuración gráfica y presentación de cuadros |

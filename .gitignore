@@ -32,6 +32,7 @@
 !/include/v8_net.h
 !/include/v8_notices.h
 !/include/v8_script.h
+!/include/v8_track.h
 !/src/
 /src/*
 !/src/main.cpp
@@ -49,6 +50,7 @@
 !/src/v8_notices_win.cpp
 !/src/v8_script.cpp
 !/src/v8_special.cpp
+!/src/v8_track.cpp
 !/android/
 /android/*
 !/android/build_apk.ps1

@@ -1,0 +1,583 @@
+// Reads the files of a track and makes with them an arena of the game. Everything may come from another person, so it's all checked.
+// Both formats, the one of the tracks and the one of the game, are explained in docs/PISTAS_PROPIAS.md.
+
+#include "v8_track.h"
+#include "json/json.hpp"
+
+#ifdef __ANDROID__
+#include <sys/system_properties.h>
+#endif
+
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <map>
+#include <set>
+
+namespace v8::track {
+    using namespace v8::car;
+
+    const char* const kKinds[KINDS] = { "start", "enemy", "any", "weapon", "power", "cannon", "rocket", "missile", "mortar", "mines", "special", "health", "shield", "jammer", "upgrade" };
+
+    constexpr int kZone = 64;         // Cells of each side of a zone. There can be 63, besides the one that is outside of all of them.
+    constexpr int kDeepest = 1535;    // Height of the lowest ground. It decreases when going up.
+    constexpr float kStep = 0.125f;   // Metres of each unit of height
+    constexpr int kMargin = 8;        // Cells of wall around the map
+    constexpr int kPixels = 32;       // Of each side of the picture of a cell
+    constexpr int kAcross = 10, kDown = 4; // Pictures that fit in the image of the ground
+    constexpr float kSteep = 2.0f;    // Metres that a cell can go up for the other cars to use it
+
+    std::string unpack_file(const std::string& data) {
+        if (data.size() < 8 || data.compare(0, 4, "LZSS") != 0) return data;
+        const auto byte = [&](size_t i) { return i < data.size() ? uint8_t(data[i]) : uint8_t(0); };
+        const size_t size = byte(4) | byte(5) << 8 | byte(6) << 16;
+        std::string out, ring(0x800, '\0');
+        out.reserve(size);
+        size_t at = 8, place = 0;
+        int mask = 0, flags = 0;
+        const auto put = [&](char c) { out += c; ring[place] = c; place = (place + 1) & 0x7FF; };
+        while (out.size() < size && at < data.size()) {
+            mask >>= 1;
+            if (mask == 0) { mask = 0x80; flags = byte(at++); }
+            if ((flags & mask) != 0) { put(char(byte(at++))); continue; }
+            const int value = byte(at) | byte(at + 1) << 8;
+            at += 2;
+            for (int i = 0, from = value >> 5; i < (value & 31) + 2 && out.size() < size; i++, from = (from + 1) & 0x7FF) put(ring[from]);
+        }
+        return out.size() == size ? out : std::string();
+    }
+
+    static uint32_t color_of(const std::string& text) {
+        if (text.size() != 7 || text[0] != '#' || text.find_first_not_of("0123456789abcdefABCDEF", 1) != std::string::npos) return 0xFFFFFFFF;
+        return uint32_t(std::stoul(text.substr(1), nullptr, 16));
+    }
+
+    std::string read_track(Source& source, Track& track) {
+        std::string text;
+        nlohmann::json settings = nlohmann::json::object();
+        if (source.read("track.json", text)) {
+            settings = nlohmann::json::parse(text, nullptr, false, true);
+            if (!settings.is_object()) return "track.json has a mistake";
+        }
+        const auto word = [&](const nlohmann::json& from, const char* key, const std::string& usual) {
+            const auto it = from.find(key);
+            return it != from.end() && it->is_string() ? it->get<std::string>() : usual;
+        };
+        const auto number = [&](const nlohmann::json& from, const char* key, double usual, double least, double most) {
+            const auto it = from.find(key);
+            const double value = it != from.end() && it->is_number() ? it->get<double>() : usual;
+            return std::isfinite(value) ? std::clamp(value, least, most) : usual;
+        };
+        // The letters of the game only have the ones of English.
+        const auto plain = [](std::string name, size_t most) {
+            for (char& c : name) if (uint8_t(c) < 0x20 || uint8_t(c) > 0x7E) c = ' ';
+            return name.substr(0, most);
+        };
+        track.name = plain(word(settings, "name", track.id), 24);
+        track.place = plain(word(settings, "place", ""), 40);
+        const std::string base = lower(word(settings, "base", "airgrave"));
+        track.base = -1;
+        for (int i = 0; i < int(std::size(kBases)); i++) if (base == kBases[i]) track.base = i;
+        if (track.base < 0) return "unknown base, " + base;
+        track.edge = float(number(settings, "edge", 12.0, 0.0, 60.0));
+        track.weapons = int(number(settings, "weapons", 0, 0, 30));
+        track.powers = int(number(settings, "powers", 0, 0, 15));
+
+        Image image;
+        if (!source.read(word(settings, "height", "height.png"), text) || !read_image(text, image)) return "the image of the heights can't be read";
+        if (std::min(image.width, image.height) < kSmallest || std::max(image.width, image.height) > kLargest) return "the image of the heights must have from " + std::to_string(kSmallest) + " to " + std::to_string(kLargest) + " pixels on each side";
+        track.width = image.width;
+        track.height = image.height;
+        const float highest = float(number(settings, "hills", 30.0, 0.0, 150.0));
+        track.hills.resize(size_t(image.width) * image.height);
+        for (size_t i = 0; i < track.hills.size(); i++) track.hills[i] = (image.pixels[i * 3] + image.pixels[i * 3 + 1] + image.pixels[i * 3 + 2]) * highest / 765.0f;
+        // An image with 256 levels leaves steps in the gentle slopes.
+        if (const int turns = int(number(settings, "smooth", 1, 0, 8)); turns > 0) for (int turn = 0; turn < turns; turn++) {
+            const std::vector<float> old = track.hills;
+            const auto at = [&](int x, int y) { return old[size_t(std::clamp(y, 0, track.height - 1)) * track.width + std::clamp(x, 0, track.width - 1)]; };
+            for (int y = 0; y < track.height; y++) for (int x = 0; x < track.width; x++)
+                track.hills[size_t(y) * track.width + x] = (at(x, y) * 4.0f + (at(x - 1, y) + at(x + 1, y) + at(x, y - 1) + at(x, y + 1)) * 2.0f + at(x - 1, y - 1) + at(x + 1, y - 1) + at(x - 1, y + 1) + at(x + 1, y + 1)) / 16.0f;
+        }
+
+        if (const auto it = settings.find("grounds"); it != settings.end() && it->is_array()) {
+            if (it->size() > kMaxMaterials) return "it has more than " + std::to_string(kMaxMaterials) + " kinds of ground";
+            for (const auto& entry : *it) {
+                if (!entry.is_object()) return "a kind of ground has a mistake";
+                Ground ground;
+                ground.color = color_of(word(entry, "color", ""));
+                if (ground.color == 0xFFFFFFFF) return "a kind of ground has no color, as in \"#80A040\"";
+                const std::string name = word(entry, "texture", "");
+                if (!name.empty() && (!source.read(name, text) || !read_image(text, ground.image))) return name + " can't be read";
+                ground.grip = int(std::lround(number(entry, "slippery", 0, 0, 100) * 2.55));
+                ground.drag = int(std::lround(number(entry, "slow", 0, 0, 100) * 2.55));
+                track.grounds.push_back(std::move(ground));
+            }
+        }
+        if (track.grounds.empty()) track.grounds.push_back({ 0x8A7A55 });
+        if (const std::string wall = word(settings, "wall", ""); !wall.empty()) {
+            for (size_t k = 0; k < track.grounds.size(); k++) if (track.grounds[k].color == color_of(wall)) track.wall = int(k);
+            if (track.wall < 0) return "the color of the wall isn't one of the kinds of ground";
+        }
+        track.ground.assign(track.hills.size(), 0);
+        if (source.read(word(settings, "ground", "ground.png"), text)) {
+            if (!read_image(text, image)) return "the image of the ground can't be read";
+            for (int y = 0; y < track.height; y++) for (int x = 0; x < track.width; x++) {
+                const uint8_t* pixel = &image.pixels[(size_t(y) * image.height / track.height * image.width + size_t(x) * image.width / track.width) * 3];
+                int best = 1 << 30;
+                for (size_t k = 0; k < track.grounds.size(); k++) {
+                    const uint32_t c = track.grounds[k].color;
+                    const int r = pixel[0] - int(c >> 16), g = pixel[1] - int(c >> 8 & 255), b = pixel[2] - int(c & 255), far = r * r + g * g + b * b;
+                    if (far < best) { best = far; track.ground[size_t(y) * track.width + x] = uint8_t(k); }
+                }
+            }
+        }
+
+        if (const auto it = settings.find("things"); it != settings.end() && it->is_array()) {
+            if (it->size() > kMaxThings) return "it has more than " + std::to_string(kMaxThings) + " things";
+            for (const auto& entry : *it) {
+                if (!entry.is_object()) return "a thing has a mistake";
+                Thing thing;
+                const std::string kind = lower(word(entry, "what", ""));
+                thing.kind = -1;
+                for (int k = 0; k < KINDS; k++) if (kind == kKinds[k]) thing.kind = k;
+                if (thing.kind < 0) return "unknown thing, " + kind;
+                thing.x = float(number(entry, "x", 0, 1, track.width - 2));
+                thing.y = float(number(entry, "y", 0, 1, track.height - 2));
+                thing.turn = float(number(entry, "turn", 0, -360, 360));
+                track.things.push_back(thing);
+            }
+        }
+        return {};
+    }
+
+    namespace {
+        void half(std::string& out, int value) { out += char(value >> 8); out += char(value); }
+        void word(std::string& out, uint32_t value) { half(out, int(value >> 16)); half(out, int(value & 0xFFFF)); }
+        void chunk(std::string& out, const char* name, const std::string& data) {
+            out += name;
+            word(out, uint32_t(data.size()));
+            out += data;
+            if (data.size() % 2 != 0) out += '\0';
+        }
+
+        // Always the same numbers, so that every device makes the same track
+        struct Chance {
+            uint32_t state;
+            uint32_t next() { state ^= state << 13; state ^= state >> 17; state ^= state << 5; return state; }
+            int up_to(int limit) { return int(next() % uint32_t(limit)); }
+        };
+
+        struct Terrain {
+            const Track& track;
+            int wide, tall;           // In zones
+            int left, top;            // First cell of the map in the zones
+
+            explicit Terrain(const Track& t) : track(t), wide((t.width + 2 * kMargin + kZone - 1) / kZone), tall((t.height + 2 * kMargin + kZone - 1) / kZone),
+                left((wide * kZone - t.width) / 2), top((tall * kZone - t.height) / 2) {}
+            int zone_x() const { return 16 - wide / 2; }
+            int zone_y() const { return 16 - tall / 2; }
+            int outside(int x, int y) const { return std::max({ -x, x - (track.width - 1), -y, y - (track.height - 1), 0 }); } // Cells to the map
+            size_t near(int x, int y) const { return size_t(std::clamp(y, 0, track.height - 1)) * track.width + std::clamp(x, 0, track.width - 1); }
+            float metres(int x, int y) const {
+                // The wall goes up in a single cell, as in the arenas of the game: a car could climb it otherwise.
+                return track.hills[near(x, y)] + (outside(x, y) > 0 ? track.edge : 0.0f);
+            }
+            int level(int x, int y) const { return std::clamp(kDeepest - int(std::lround(metres(x, y) / kStep)), 0, kDeepest); }
+            int material(int x, int y) const { return outside(x, y) > 0 && track.wall >= 0 ? track.wall : track.ground[near(x, y)]; }
+            // As the game does it, with two triangles in each cell. In units of height.
+            float ground(float x, float y) const {
+                const int cx = int(std::floor(x)), cy = int(std::floor(y));
+                const float fx = x - cx, fy = y - cy;
+                const float a = float(level(cx, cy)), b = float(level(cx + 1, cy)), c = float(level(cx, cy + 1)), d = float(level(cx + 1, cy + 1));
+                return fx + fy <= 1.0f ? a + (b - a) * fx + (c - a) * fy : d + (c - d) * (1.0f - fx) + (b - d) * (1.0f - fy);
+            }
+            bool open(int x, int y) const { // Whether a car can be in a cell
+                if (x < 1 || y < 1 || x >= track.width - 2 || y >= track.height - 2) return false;
+                const auto [low, high] = std::minmax({ metres(x, y), metres(x + 1, y), metres(x, y + 1), metres(x + 1, y + 1) });
+                return high - low <= kSteep;
+            }
+        };
+
+        using Picture32 = std::vector<std::array<uint8_t, 3>>;
+
+        // The pictures of the ground. The ones of a material are pieces of its image, and there are others with the border of two of them.
+        struct Grounds {
+            const Track& track;
+            std::vector<Picture32> pictures;
+            std::vector<int> first, side;           // Of each material: its first picture, and how many cells its image takes
+            std::vector<std::array<int, 5>> tiles;  // Picture, orientation, the two materials and if it's outside: what the table of the game has
+            std::map<std::array<int, 4>, int> known;
+
+            explicit Grounds(const Track& t) : track(t) {
+                const int room = kAcross * kDown, count = int(t.grounds.size());
+                for (int k = 0; k < count; k++) {
+                    const Image& image = t.grounds[k].image;
+                    // Few materials can have bigger images. There has to be room for the borders.
+                    const int wanted = image.pixels.empty() ? 1 : std::max(image.width, image.height) >= 64 && count <= 4 ? 2 : 1;
+                    first.push_back(int(pictures.size()));
+                    side.push_back(wanted);
+                    for (int row = 0; row < wanted; row++) for (int column = 0; column < wanted; column++) pictures.push_back(piece(k, column, row, wanted));
+                }
+                tiles.push_back({ first[0], 5, 0, 0, 1 });     // The one of everything that is outside of the map
+                pairs_left = (room - int(pictures.size())) / 4;
+            }
+
+            Picture32 piece(int material, int column, int row, int across) const {
+                const Ground& ground = track.grounds[material];
+                Picture32 made(kPixels * kPixels);
+                Chance chance{ 0x9E3779B9u ^ (uint32_t(material) * 7919u + 1u) };
+                for (int y = 0; y < kPixels; y++) for (int x = 0; x < kPixels; x++) {
+                    auto& pixel = made[y * kPixels + x];
+                    if (ground.image.pixels.empty()) {
+                        const int change = chance.up_to(25) - 12; // A plain color looks like nothing, and speed couldn't be noticed
+                        for (int c = 0; c < 3; c++) pixel[c] = uint8_t(std::clamp(int(ground.color >> (16 - c * 8) & 255) + change, 0, 255));
+                    } else {
+                        const int full = across * kPixels, a = column * kPixels + x, b = row * kPixels + y;
+                        pixel = average(ground.image.pixels.data(), ground.image.width, ground.image.height, a * ground.image.width / full, b * ground.image.height / full, (a + 1) * ground.image.width / full, (b + 1) * ground.image.height / full);
+                    }
+                }
+                return made;
+            }
+
+            // Four pictures for each pair: with the second material in one corner, in a side, in opposite corners and in three corners.
+            // They are turned for the other cases.
+            int pair(int a, int b) {
+                if (const auto it = borders.find({ a, b }); it != borders.end()) return it->second;
+                if (pairs_left <= 0) return borders[{ a, b }] = -1;
+                pairs_left--;
+                const int made = int(pictures.size());
+                constexpr int shapes[4][4] = { { 1, 0, 0, 0 }, { 1, 1, 0, 0 }, { 1, 0, 0, 1 }, { 1, 1, 1, 0 } }; // Up left, up right, down left, down right
+                const Picture32 one = pictures[first[a]], other = pictures[first[b]];
+                Chance chance{ 0x51ED270Bu + uint32_t(a * 16 + b) };
+                float rough[9][9];
+                for (auto& line : rough) for (float& v : line) v = float(chance.up_to(1000)) / 1000.0f - 0.5f;
+                for (const auto& shape : shapes) {
+                    Picture32 mixed(kPixels * kPixels);
+                    for (int y = 0; y < kPixels; y++) for (int x = 0; x < kPixels; x++) {
+                        const float u = (x + 0.5f) / kPixels, v = (y + 0.5f) / kPixels;
+                        const float amount = (shape[0] * (1 - u) + shape[1] * u) * (1 - v) + (shape[2] * (1 - u) + shape[3] * u) * v;
+                        const float gx = u * 8.0f, gy = v * 8.0f;
+                        const int ix = std::min(int(gx), 7), iy = std::min(int(gy), 7);
+                        const float noise = (rough[iy][ix] * (1 - gx + ix) + rough[iy][ix + 1] * (gx - ix)) * (1 - gy + iy) + (rough[iy + 1][ix] * (1 - gx + ix) + rough[iy + 1][ix + 1] * (gx - ix)) * (gy - iy);
+                        // At the sides of the picture there's no noise, so that it fits with the next one.
+                        const float inside = std::min(1.0f, 8.0f * std::min({ u, 1 - u, v, 1 - v }));
+                        const float mix = std::clamp((amount + noise * 0.5f * inside - 0.5f) * 5.0f + 0.5f, 0.0f, 1.0f);
+                        for (int c = 0; c < 3; c++) mixed[y * kPixels + x][c] = uint8_t(one[y * kPixels + x][c] * (1 - mix) + other[y * kPixels + x][c] * mix + 0.5f);
+                    }
+                    pictures.push_back(std::move(mixed));
+                }
+                return borders[{ a, b }] = made;
+            }
+
+            int entry(int picture, int turn, int a, int b, int away = 0) {
+                const auto [it, added] = known.try_emplace({ picture, turn, a, away }, int(tiles.size()));
+                if (added) {
+                    if (tiles.size() >= 256) { known.erase(it); return away != 0 ? 0 : 1; }
+                    tiles.push_back({ picture, turn, a, b, away });
+                }
+                return it->second;
+            }
+
+            // corner: the materials of up left, up right, down left and down right. x, y: the cell, for the images that take several.
+            int tile(const int (&corner)[4], int x, int y, bool away) {
+                const auto whole = [&](int k) { const int n = side[k]; return entry(first[k] + ((y % n) + n) % n * n + ((x % n) + n) % n, 5, k, k, away); }; // 5: not turned
+                if (away) return whole(corner[0]);
+                int times[kMaxMaterials] = {};
+                for (int c : corner) times[c]++;
+                int a = 0, b = -1;
+                for (int k = 1; k < int(kMaxMaterials); k++) if (times[k] > times[a]) a = k;
+                for (int k = 0; k < int(kMaxMaterials); k++) if (k != a && times[k] > 0 && (b < 0 || times[k] > times[b])) b = k;
+                if (b < 0) return whole(a);
+                if (a > b) std::swap(a, b);
+                const int start = pair(a, b);
+                if (start < 0) return whole(times[a] >= times[b] ? a : b);
+                bool is[4];
+                for (int i = 0; i < 4; i++) is[i] = corner[i] == b || (corner[i] != a && times[b] > times[a]);
+                constexpr int shapes[4][4] = { { 1, 0, 0, 0 }, { 1, 1, 0, 0 }, { 1, 0, 0, 1 }, { 1, 1, 1, 0 } };
+                // The orientations of the game: which corner of the picture goes in each corner of the cell
+                for (int shape = 0; shape < 4; shape++) for (int turn = 0; turn < 8; turn++) {
+                    bool same = true;
+                    for (int i = 0; i < 4; i++) same = same && (shapes[shape][kTurns[turn][i]] != 0) == is[i];
+                    if (same) return entry(start + shape, turn, a, b);
+                }
+                return whole(a);
+            }
+
+            static const int kTurns[8][4];
+
+        private:
+            std::map<std::array<int, 2>, int> borders;
+            int pairs_left = 0;
+        };
+
+        const int Grounds::kTurns[8][4] = { { 2, 3, 0, 1 }, { 3, 2, 1, 0 }, { 0, 2, 1, 3 }, { 2, 0, 3, 1 }, { 1, 0, 3, 2 }, { 0, 1, 2, 3 }, { 3, 1, 2, 0 }, { 1, 3, 0, 2 } };
+
+        // All the pictures share 256 colors: the space of colors is cut in boxes, always by the longest side of the one that has the most.
+        void make_palette(const std::vector<Picture32>& pictures, std::vector<uint16_t>& palette, std::vector<std::vector<uint8_t>>& pixels) {
+            struct Color { std::array<uint8_t, 3> c; uint32_t count; };
+            std::map<std::array<uint8_t, 3>, uint32_t> all;
+            for (const auto& picture : pictures) for (const auto& c : picture) all[{ uint8_t(c[0] >> 3), uint8_t(c[1] >> 3), uint8_t(c[2] >> 3) }]++;
+            std::vector<Color> colors;
+            for (const auto& [c, count] : all) colors.push_back({ c, count });
+            struct Box { size_t from, to; int axis; uint64_t weight; };
+            const auto box_of = [&](size_t from, size_t to) {
+                int low[3] = { 32, 32, 32 }, high[3] = { -1, -1, -1 };
+                uint64_t count = 0;
+                for (size_t i = from; i < to; i++) { count += colors[i].count; for (int k = 0; k < 3; k++) { low[k] = std::min(low[k], int(colors[i].c[k])); high[k] = std::max(high[k], int(colors[i].c[k])); } }
+                int axis = 0;
+                for (int k = 1; k < 3; k++) if (high[k] - low[k] > high[axis] - low[axis]) axis = k;
+                return Box{ from, to, axis, count * uint64_t(high[axis] - low[axis]) };
+            };
+            std::vector<Box> boxes = { box_of(0, colors.size()) };
+            while (boxes.size() < 256) {
+                size_t best = 0;
+                for (size_t i = 1; i < boxes.size(); i++) if (boxes[i].weight > boxes[best].weight) best = i;
+                const Box box = boxes[best];
+                if (box.weight == 0) break;
+                std::sort(colors.begin() + box.from, colors.begin() + box.to, [&](const Color& a, const Color& b) { return a.c[box.axis] != b.c[box.axis] ? a.c[box.axis] < b.c[box.axis] : a.c < b.c; });
+                uint64_t total = 0, half_way = 0;
+                for (size_t i = box.from; i < box.to; i++) total += colors[i].count;
+                size_t middle = box.from + 1;
+                for (size_t i = box.from; i + 1 < box.to; i++) { half_way += colors[i].count; middle = i + 1; if (half_way * 2 >= total) break; }
+                boxes[best] = box_of(box.from, middle);
+                boxes.push_back(box_of(middle, box.to));
+            }
+            std::map<std::array<uint8_t, 3>, uint8_t> number;
+            palette.assign(256, 1);
+            for (size_t i = 0; i < boxes.size(); i++) {
+                uint64_t sum[3] = {}, count = 0;
+                for (size_t k = boxes[i].from; k < boxes[i].to; k++) { count += colors[k].count; for (int c = 0; c < 3; c++) sum[c] += uint64_t(colors[k].c[c]) * colors[k].count; number[colors[k].c] = uint8_t(i); }
+                const auto part = [&](int c) { return int((sum[c] + count / 2) / count); };
+                palette[i] = uint16_t(part(0) << 11 | part(1) << 6 | part(2) << 1 | 1);
+            }
+            for (const auto& picture : pictures) {
+                pixels.emplace_back();
+                for (const auto& c : picture) pixels.back().push_back(number[{ uint8_t(c[0] >> 3), uint8_t(c[1] >> 3), uint8_t(c[2] >> 3) }]);
+            }
+        }
+
+        // The map that the other cars use to find their way: squares that are cut in four until each one is all free or all blocked.
+        struct Paths {
+            const Terrain& terrain;
+            std::vector<std::array<uint16_t, 5>> nodes; // How far the node that has it is, and its four parts
+            int left, top;            // Of the map in the world
+
+            explicit Paths(const Terrain& t) : terrain(t), left(t.zone_x() * kZone + t.left), top(t.zone_y() * kZone + t.top) {}
+            // -1: some are free and others aren't
+            int state(int x, int y, int size) const {
+                const int x0 = x - left, y0 = y - top;
+                if (x0 >= terrain.track.width || y0 >= terrain.track.height || x0 + size <= 0 || y0 + size <= 0) return 0;
+                if (size > 256) return -1;
+                int free = 0;
+                for (int b = y0; b < y0 + size; b++) for (int a = x0; a < x0 + size; a++) {
+                    free += terrain.open(a, b);
+                    if (free != 0 && free != (b - y0) * size + a - x0 + 1) return -1;
+                }
+                return free != 0 ? 1 : 0;
+            }
+            void add(int x, int y, int size, int parent) {
+                const int here = int(nodes.size());
+                nodes.push_back({ uint16_t(parent < 0 ? 0 : here - parent), 0, 0, 0, 0 });
+                const int part = size / 2;
+                for (int i = 0; i < 4; i++) {
+                    const int px = x + (i & 1) * part, py = y + (i >> 1) * part, all = state(px, py, part);
+                    // The biggest free squares are cut too: cars go through the center of each one.
+                    if (all == 0) continue;
+                    if (all == 1 && part <= 8) { nodes[here][1 + i] = 0x8F80; continue; }
+                    nodes[here][1 + i] = uint16_t(nodes.size() - here);
+                    add(px, py, part, here);
+                }
+            }
+        };
+
+        // What can appear in a place: a bit for each thing of the game, that chooses one of them
+        constexpr uint32_t kUpgrade = 1 << 19, kShield = 1 << 20, kJammer = 1 << 21, kHealth = 1 << 22, kRocket = 1 << 25, kMissile = 1 << 26, kCannon = 1 << 27, kMortar = 1 << 28, kMines = 1 << 29, kSpecial = 1 << 30;
+        constexpr uint32_t kWeapons = kRocket | kMissile | kCannon | kMortar | kMines, kPowers = kUpgrade | kShield | kJammer | kHealth;
+        constexpr uint32_t kThings[KINDS] = { 0, 0, kWeapons | kSpecial | kPowers, kWeapons, kPowers, kCannon, kRocket, kMissile, kMortar, kMines, kSpecial, kHealth, kShield, kJammer, kUpgrade };
+
+        // The ones that the track doesn't have, in places where a car can be
+        void complete(const Terrain& terrain, std::vector<Thing>& things) {
+            const Track& track = terrain.track;
+            int starts = 0, enemies = 0, items = 0;
+            for (const Thing& thing : things) (thing.kind == START ? starts : thing.kind == ENEMY ? enemies : items)++;
+            Chance chance{ 0x2545F491u };
+            const auto find = [&](float far, int border, int around) { // As far as possible from the others
+                float x = track.width / 2.0f, y = track.height / 2.0f, best = -1.0f;
+                for (int attempt = 0; attempt < 60; attempt++) {
+                    const int cx = border + chance.up_to(track.width - 2 * border), cy = border + chance.up_to(track.height - 2 * border);
+                    bool room = true;
+                    for (int b = -around; b <= around && room; b++) for (int a = -around; a <= around && room; a++) room = terrain.open(cx + a, cy + b);
+                    if (!room) continue;
+                    float nearest = far;
+                    for (const Thing& other : things) nearest = std::min(nearest, std::hypot(other.x - cx, other.y - cy));
+                    if (nearest > best) { best = nearest; x = cx + 0.5f; y = cy + 0.5f; }
+                }
+                return std::array<float, 2>{ x, y };
+            };
+            const auto to_center = [&](float x, float y) { return std::atan2(track.width / 2.0f - x, y - track.height / 2.0f) * 57.29578f; };
+            for (; starts < 4; starts++) { const auto at = find(60.0f, 12, 3); things.push_back({ START, at[0], at[1], to_center(at[0], at[1]) }); }
+            for (; enemies < 6; enemies++) { const auto at = find(60.0f, 12, 3); things.push_back({ ENEMY, at[0], at[1], to_center(at[0], at[1]) }); }
+            constexpr int kinds[] = { WEAPON, POWER, WEAPON, SPECIAL, WEAPON };
+            if (items == 0) for (int i = 0; i < 45; i++) { const auto at = find(30.0f, 4, 1); things.push_back({ kinds[i % std::size(kinds)], at[0], at[1], 0 }); }
+        }
+    }
+
+    std::string build(const Track& track, const std::string& base) {
+        const auto number = [&](size_t at, int bytes) { uint32_t n = 0; for (int i = 0; i < bytes; i++) n = n << 8 | uint8_t(base[at + i]); return n; };
+        if (base.size() < 12 || base.compare(0, 4, "FORM") != 0) return {};
+        const Terrain terrain(track);
+        if (terrain.wide * terrain.tall > 63) return {};
+        Grounds grounds(track);
+
+        std::string zones;
+        // The game goes through the lines of zones along x.
+        std::string map(2048, '\0');
+        int count = 0;
+        const auto corner = [&](int x, int y) { return terrain.material(x, y); };
+        for (int zx = 0; zx < terrain.wide; zx++) for (int zy = 0; zy < terrain.tall; zy++) {
+            const int place = ((terrain.zone_x() + zx) * 32 + terrain.zone_y() + zy) * 2;
+            map[place + 1] = char(++count);
+            std::string data;
+            for (int i = 0; i < kZone; i++) for (int k = 0; k < kZone; k++) {
+                const int x = zx * kZone + i - terrain.left, y = zy * kZone + k - terrain.top;
+                const float sx = terrain.metres(x + 1, y) - terrain.metres(x - 1, y), sy = terrain.metres(x, y + 1) - terrain.metres(x, y - 1);
+                // The sun is up and to the left of the map.
+                const float light = (8.0f * 0.8f + (sx + sy) * 0.42f) / std::sqrt(64.0f + sx * sx + sy * sy) / 0.8f;
+                const int corners[4] = { corner(x, y), corner(x + 1, y), corner(x, y + 1), corner(x + 1, y + 1) };
+                half(data, terrain.level(x, y) + 0x200);
+                data += char(std::clamp(int(std::lround(light * 18.0f)), 8, 31) << 3);
+                data += char(grounds.tile(corners, x, y, terrain.outside(x, y) > 0 || terrain.outside(x + 1, y + 1) > 0));
+            }
+            chunk(zones, "ZONE", data);
+        }
+
+        std::vector<uint16_t> palette;
+        std::vector<std::vector<uint8_t>> pixels;
+        make_palette(grounds.pictures, palette, pixels);
+        std::string image;
+        for (int v : { 0x0201, 0x0100, kAcross * kPixels, kDown * kPixels }) half(image, v);
+        for (uint16_t color : palette) half(image, color);
+        const size_t start = image.size();
+        image.resize(start + kAcross * kDown * kPixels * kPixels);
+        for (size_t i = 0; i < pixels.size() && i < size_t(kAcross * kDown); i++) for (int y = 0; y < kPixels; y++)
+            std::memcpy(&image[start + (i / kAcross * kPixels + y) * kAcross * kPixels + i % kAcross * kPixels], &pixels[i][y * kPixels], kPixels);
+
+        std::string table;
+        for (size_t i = 0; i < 256; i++) {
+            const auto tile = i < grounds.tiles.size() ? grounds.tiles[i] : std::array<int, 5>{ 0, 5, 0, 0, 1 };
+            const Ground &a = track.grounds[tile[2]], &b = track.grounds[tile[3]];
+            for (int v : { 3, tile[0] % kAcross * kPixels, tile[0] / kAcross * kPixels, tile[1], (a.grip + b.grip) / 2, (a.drag + b.drag) / 2, 0, tile[4] != 0 ? 7 : 0 }) half(table, v);
+            table.resize(table.size() + 24);
+        }
+
+        Paths paths(terrain);
+        paths.add(0, 0, 2048, -1);
+        if (paths.nodes.size() > 0x1FFF) return {};
+        std::string ways;
+        for (const auto& node : paths.nodes) for (uint16_t v : node) half(ways, v);
+
+        std::vector<Thing> things = track.things;
+        complete(terrain, things);
+        std::string objects;
+        int starts = 0, enemies = 0, items = 256;
+        for (const Thing& thing : things) {
+            const bool item = kThings[thing.kind] != 0;
+            if ((thing.kind == START && starts >= 4) || (thing.kind == ENEMY && enemies >= 9)) continue;
+            const int id = thing.kind == START ? -++starts : thing.kind == ENEMY ? ++enemies : items++;
+            std::string head;
+            head += '\0';
+            head += '\5';
+            half(head, id);
+            word(head, item ? kThings[thing.kind] | 0x00014809 : 0x00010001);
+            word(head, uint32_t((terrain.zone_x() * kZone + terrain.left + thing.x) * 65536.0f));
+            word(head, uint32_t(((terrain.ground(thing.x, thing.y) + 0x200) / 32.0f - 0.2f) * 65536.0f));
+            word(head, uint32_t((terrain.zone_y() * kZone + terrain.top + thing.y) * 65536.0f));
+            half(head, 0);
+            half(head, 2048 - int(std::lround(thing.turn * 4096.0f / 360.0f)));
+            half(head, 0);
+            half(head, item ? 1 : -1); // Its model: 13 is the box of any arena, and the game changes it for what comes out
+            half(head, item ? 13 : -1);
+            word(head, 0);
+            head += item ? "I_Surprise" : "PlaceHolder";
+            head += '\0';
+            std::string object = "OBJ ";
+            chunk(object, "HEAD", head);
+            chunk(objects, "FORM", object);
+        }
+
+        // Everything goes in the place of what it replaces.
+        std::string out = "TERR";
+        std::set<std::string> done;
+        for (size_t at = 12; at + 8 <= base.size(); ) {
+            const std::string name = base.substr(at, 4);
+            const size_t size = number(at + 4, 4);
+            if (size > base.size() - at - 8) return {};
+            const std::string kind = name == "FORM" && size >= 4 ? base.substr(at + 8, 4) : name;
+            const auto once = [&](const std::string& made) { if (done.insert(kind).second) out += made; };
+            const auto with = [&](const std::string& data) { std::string made; chunk(made, kind.c_str(), data); once(made); };
+            if (kind == "TITL") with(track.name);
+            else if (kind == "TEXT") with(track.place);
+            else if (kind == "HEAD" && size >= 6) {
+                std::string head = base.substr(at + 8, size);
+                head[4] = head[5] = '\0'; // How many junctions its roads have
+                const int area = track.width * track.height;
+                if (size >= 16) {
+                    head[13] = char(track.weapons > 0 ? track.weapons : std::clamp(area / 2500, 6, 20));
+                    head[15] = char(track.powers > 0 ? track.powers : std::clamp(area / 5500, 3, 9));
+                }
+                with(head);
+            } else if (kind == "XBMP") with(image);
+            else if (kind == "TINF") with(table);
+            else if (kind == "ZONE") once(zones);
+            else if (kind == "ZMAP") with(map);
+            else if (kind == "AIMP") with(ways);
+            else if (kind != "RECT" && kind != "JUNC" && kind != "RSEG" && kind != "BSP " && kind != "OBJ ") out += base.substr(at, 8 + size + size % 2);
+            at += 8 + size + size % 2;
+        }
+        out += objects;
+        std::string file;
+        chunk(file, "FORM", out);
+        return file;
+    }
+
+    static std::vector<Track> g_tracks;
+    static int g_chosen = -1;
+
+    int load(const std::filesystem::path& folder) {
+        g_tracks.clear();
+        g_chosen = -1;
+        std::error_code error;
+        std::vector<std::pair<std::string, std::filesystem::path>> folders;
+        for (std::filesystem::directory_iterator it(folder, error), end; !error && it != end; it.increment(error)) {
+            const auto id = it->path().filename().u8string(); // char8_t in C++20
+            std::error_code other;
+            if (it->is_directory(other)) folders.push_back({ std::string(id.begin(), id.end()), it->path() });
+        }
+        std::sort(folders.begin(), folders.end());
+        for (const auto& [id, path] : folders) {
+            Source source{ path };
+            Track track;
+            track.id = id;
+            std::string problem;
+            try {
+                problem = plain_name(id) ? read_track(source, track) : "the name of the folder isn't valid";
+            } catch (const std::exception& e) {
+                problem = e.what();
+            }
+            if (!problem.empty()) { fprintf(stderr, "[Tracks] %s can't be used: %s\n", id.c_str(), problem.c_str()); continue; }
+            fprintf(stderr, "[Tracks] %s: \"%s\", %d x %d cells, %zu kinds of ground, base %s\n", id.c_str(), track.name.c_str(), track.width, track.height, track.grounds.size(), kBases[track.base]);
+            g_tracks.push_back(std::move(track));
+        }
+        // For tests: V8_TRACK=name, or debug.v8.track in Android, chooses it for every match.
+        std::string wanted;
+        if (const char* text = std::getenv("V8_TRACK")) wanted = text;
+#ifdef __ANDROID__
+        char prop[PROP_VALUE_MAX] = {};
+        if (__system_property_get("debug.v8.track", prop) > 0) wanted = prop;
+#endif
+        for (size_t i = 0; i < g_tracks.size(); i++) if (g_tracks[i].id == wanted) g_chosen = int(i);
+        return int(g_tracks.size());
+    }
+
+    const Track* chosen() { return g_chosen >= 0 ? &g_tracks[g_chosen] : nullptr; }
+}

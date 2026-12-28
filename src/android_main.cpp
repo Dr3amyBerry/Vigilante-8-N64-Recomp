@@ -37,6 +37,7 @@
 #include "v8_autopilot.h"
 #include "v8_hooks.h"
 #include "v8_mods.h"
+#include "v8_track.h"
 #include "v8_net.h"
 #include "v8_i18n.h"
 #include "xxHash/xxh3.h"
@@ -472,6 +473,7 @@ namespace {
             v8::net::stop();
         }
         if (v8::net::ready()) v8::mods::use(v8::net::items());
+        v8::track::load(std::filesystem::path(g_cars_folder).parent_path() / "tracks");
         // The mode is part of the game's state, so it has to be the same for everybody in a network match.
         v8_set_initial_resolution(detail == 0 && !v8::net::active() ? 0 : 2);
 

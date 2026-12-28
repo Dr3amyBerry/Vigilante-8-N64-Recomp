@@ -415,6 +415,7 @@ En Windows, una prueba con la ventana oculta dio entre 59 y 60,5 presentaciones 
 | Pantalla negra al cambiar de modo de vídeo | `osViSetMode` conservaba el estado «negro» anterior | Limpiar ese estado | `N64ModernRuntime.patch` |
 | HUD y «DEMO MODE» intermitentes | El modo de presentación `SkipBuffering` mostraba el búfer equivocado | Usar el modo `Console` | `src/rt64_render_context.cpp` |
 | Título sin logo al volver de la demo | La copia de texturas desde el búfer de la GPU devolvía contenido incorrecto | `copyWithGPU = false` | `src/rt64_render_context.cpp` |
+| Triángulos sin dibujar a los lados en las cuestas, en 4:3 | El juego elige las celdas con una sola esquina de la vista por lado. El arreglo de la pantalla ancha no se aplicaba en 4:3 | Aplicarlo siempre | `v8_hook_terrain_corners` |
 | Coche cortado y huecos en pantalla ancha | El juego no dibuja fuera de su cámara 4:3 y se recortaba la imagen para taparlo | Ampliar el descarte del juego y dejar de recortar | `src/v8_hooks.cpp`, `rt64.patch` |
 | Explosiones, humo y destello de impacto en 4:3 | Se recortaban al centro; al destello le faltaba un píxel para contar como pantalla completa | Recorte a todo el ancho y vista de tamaño completo | `rt64.patch`, configuración local |
 | Explosiones y humo cortados en línea recta contra el suelo | Son imágenes planas y la comparación de profundidad las corta en seco | Desvanecerlas cerca de lo que tienen detrás (`usesSoftDepth`). Sin probar en el TECNO | `rt64.patch` |
@@ -468,6 +469,8 @@ En Windows, una prueba con la ventana oculta dio entre 59 y 60,5 presentaciones 
 | `--size 1200x540` | Tamaño de la ventana, para probar otras proporciones |
 
 Con `V8_DEMO_CAPTURE=primero:largo:paso` la ventana queda oculta y se guardan imágenes `captura-NNNNNN-ANCHOxALTO.raw` (BGRA) en la carpeta actual. Por ejemplo, `700:60:1` guarda 60 cuadros seguidos desde el 700. Llega solo al título y a las demos o, con `--test-gameplay`, a una partida. Hay que cerrar el proceso a mano.
+
+**Pista propia.** `V8_TRACK=carpeta` en Windows o `debug.v8.track` en Android. Ver [PISTAS_PROPIAS](PISTAS_PROPIAS.md).
 
 **Elegir arena.** `V8_ARENA` en Windows, o `adb shell setprop debug.v8.arena` en Android, abre esa arena en modo Arcade en lugar de la elegida en el menú. Nombres: `AirGrave`, `CanynLnd`, `CasnoCty`, `DreamLnd`, `HoovrDam`, `OilField`, `SandFact`, `ScrtBase`, `SkiResrt`, `VallyFrm` y `WildWest`. No sirve en modo Misión, porque cada misión coloca objetivos que solo existen en su arena.
 
