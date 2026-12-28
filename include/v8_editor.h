@@ -10,7 +10,7 @@
 #include <vector>
 
 namespace v8::editor {
-    enum Section { PLACE, WHEELS, WEAPONS, POLYGONS, PARTS, DATA, SOUND, SECTIONS };
+    enum Section { PLACE, WHEELS, WEAPONS, PHYSICS, POLYGONS, PARTS, DATA, SOUND, SECTIONS };
     enum Can { PRESS = 1, STEP = 2, SLIDE = 4, TYPE = 8, OPEN = 16, HEAR = 32 };
 
     struct Row {

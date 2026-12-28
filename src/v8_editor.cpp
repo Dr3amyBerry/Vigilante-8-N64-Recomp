@@ -18,7 +18,8 @@ namespace {
     using nlohmann::json;
 
     enum Id { TURN = 1, TILT, YAW, PITCH, ROLL, SIZE, HEIGHT, FORWARD, WHEEL_MODE, FRONT_AXLE, BACK_AXLE, FRONT_WIDTH, BACK_WIDTH,
-        SPECIAL, SCRIPT, GUNS_HEIGHT, GUNS_FORWARD, SPECIAL_HEIGHT, SPECIAL_FORWARD, SPECIAL_SIDE, TRIANGLES, SIDES, NAME, DRIVER, PHOTO, BASE, ENGINE_SOUND, VOICE_SOUND, SHOT_SOUND, FIRST_PART = 1000 };
+        SPECIAL, SCRIPT, GUNS_HEIGHT, GUNS_FORWARD, SPECIAL_HEIGHT, SPECIAL_FORWARD, SPECIAL_SIDE, TRIANGLES, SIDES, NAME, DRIVER, PHOTO, BASE, ENGINE_SOUND, VOICE_SOUND, SHOT_SOUND, LIKE_BASE,
+        FIRST_TRAIT = 100, FIRST_PART = 1000 };
     enum Role { BODY, WHEEL, HIDDEN, GUN, BULLET }; // The last two, only with a script
     constexpr size_t kGunFaces = 1000, kShotFaces = 300;
     constexpr int kFewest = 300, kMost = 8000, kAdvised = 4000;
@@ -124,6 +125,21 @@ namespace {
         return other;
     }
     int base() { return driver_of("base", 0); }
+
+    // How it drives. 0: like its base.
+    int trait(int kind) {
+        const auto all = g.car.find("physics");
+        if (all == g.car.end() || !all->is_object()) return 0;
+        const auto it = all->find(kTraits[kind]);
+        if (it == all->end()) return 0;
+        if (kind == v8::mods::DRIVE) { for (int i = 1; i < int(std::size(kDrives)); i++) if (it->is_string() && lower(it->get<std::string>()) == kDrives[i]) return i; return 0; }
+        return it->is_number() ? int(std::lround(std::clamp(it->get<double>(), 1.0, double(kMostTrait)))) : 0;
+    }
+    int trait_now(int kind) { const int own = trait(kind); return own != 0 ? own : kUsual[base()][kind]; }
+    void set_trait(int kind, int value) {
+        if (kind == v8::mods::DRIVE) g.car["physics"][kTraits[kind]] = kDrives[value];
+        else g.car["physics"][kTraits[kind]] = std::clamp(value, 1, kMostTrait);
+    }
     std::string proper(int driver) { std::string name = kBases[driver]; name[0] += 'A' - 'a'; return name; }
 
     Vec turned(Vec v) { return { dot(g.turn[0], v), dot(g.turn[1], v), dot(g.turn[2], v) }; }
@@ -544,6 +560,10 @@ namespace {
         const bool known = find("car.json", text);
         if (known) g.car = json::parse(text, nullptr, false, true);
         if (!g.car.is_object()) g.car = json::object();
+        json physics = json::object();
+        for (int k = 0; k < v8::mods::TRAITS; k++) if (const int own = trait(k); own != 0) { if (k == v8::mods::DRIVE) physics[kTraits[k]] = kDrives[own]; else physics[kTraits[k]] = own; }
+        g.car.erase("physics");
+        if (!physics.empty()) g.car["physics"] = physics;
         const auto take = [&](const char* key, std::initializer_list<const char*> usual, const char* name) {
             std::string data, wanted = text_of(key);
             bool found = wanted.find('.') != std::string::npos && find(wanted.substr(wanted.find_last_of("/\\") + 1), data);
@@ -843,6 +863,7 @@ namespace v8::editor {
             case PLACE: return label("Colocar", "Place");
             case WHEELS: return label("Ruedas", "Wheels");
             case WEAPONS: return label("Armas", "Weapons");
+            case PHYSICS: return label("Física", "Physics");
             case POLYGONS: return label("Polígonos", "Polygons");
             case PARTS: return label("Partes", "Parts");
             case DATA: return label("Datos", "Details");
@@ -1067,6 +1088,22 @@ namespace v8::editor {
                 add(SPECIAL_SIDE, STEP, label("Especial · A un lado", "Special · Sideways"), percent(place_of("special_move", 0)));
                 break;
             }
+            case PHYSICS: {
+                const char* const es[] = { "Velocidad punta", "Blindaje", "Aceleración", "Giro", "Peso en los choques", "Dureza de la suspensión", "Tracción" };
+                const char* const en[] = { "Top speed", "Armor", "Acceleration", "Steering", "Weight in crashes", "Stiffness of the suspension", "Drive" };
+                const char* const drives_es[] = { "", "Delantera", "Trasera", "A las cuatro ruedas" };
+                const char* const drives_en[] = { "", "Front wheels", "Back wheels", "All the wheels" };
+                const std::string same = label("como ", "like ") + proper(base());
+                for (int k = 0; k < mods::TRAITS; k++) {
+                    const int now = trait_now(k);
+                    std::string value = k == mods::DRIVE ? label(drives_es[now], drives_en[now]) : std::to_string(now) + label(" de 20", " of 20");
+                    if (k == mods::ACCELERATION && (trait(k) != 0 || trait(mods::DRIVE) != 0) && engine_of(g.ready.info, place(g.ready.shape, kMeasures[g.ready.info.base])).spins) value += label("  ·  Las ruedas patinan", "  ·  The wheels spin");
+                    else if (trait(k) == 0) value += "  ·  " + same;
+                    add(FIRST_TRAIT + k, STEP, label(es[k], en[k]), value);
+                }
+                if (g.car.contains("physics")) add(LIKE_BASE, PRESS, label("Dejarlo todo como ", "Leave it all like ") + proper(base()));
+                break;
+            }
             case POLYGONS: {
                 add(TRIANGLES, SLIDE | STEP, label("Máximo", "At most"), thousands(g.wanted) + label(" triángulos", " triangles"), float(g.wanted - kFewest) / float(kMost - kFewest));
                 const char* const es[] = { "Las del archivo", "Al revés", "Por los dos lados" };
@@ -1143,6 +1180,7 @@ namespace v8::editor {
             }
             case SHOT_SOUND: g.extra.erase("shot.wav"); break;
             case SCRIPT: g.extra.erase("special.lua"); break;
+            case LIKE_BASE: g.car.erase("physics"); break;
             default: return {};
         }
         return touch(PLACES);
@@ -1154,6 +1192,10 @@ namespace v8::editor {
         amount = std::clamp(amount, -20, 20);
         const auto move = [&](const char* key, int axis) { set_place(key, axis, place_of(key, axis) + 0.01f * amount); };
         const float push = 0.01f * amount;
+        if (const int kind = row - FIRST_TRAIT; kind >= 0 && kind < mods::TRAITS) {
+            set_trait(kind, kind == mods::DRIVE ? ((trait_now(kind) - 1 + amount) % 3 + 3) % 3 + 1 : trait_now(kind) + amount);
+            return touch(PLACES);
+        }
         if (row == FRONT_AXLE || row == BACK_AXLE || row == FRONT_WIDTH || row == BACK_WIDTH) take_axles();
         switch (row) {
             case YAW: rotate(1, 1.0f * amount); break;

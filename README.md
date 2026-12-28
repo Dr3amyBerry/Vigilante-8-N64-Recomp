@@ -34,7 +34,7 @@ Si alguien pierde la señal o se le cierra el juego, la partida sigue y puede vo
 
 ## Coches propios
 
-En **Mods**, dentro del launcher, se importa un modelo `.glb`, `.fbx`, `.obj` o `.zip`, se coloca viéndolo en 3D, se le reducen los polígonos y se le pone nombre, foto, arma especial y sonidos. Quien sepa programar un poco puede hacer un arma especial nueva en Lua. Sale en el selector como un coche más, y en red se comparte solo con los demás jugadores. Ver [Coches propios](docs/COCHES_PROPIOS.md) y [Programa tu arma especial](docs/ESPECIALES_LUA.md).
+En **Mods**, dentro del launcher, se importa un modelo `.glb`, `.fbx`, `.obj` o `.zip`, se coloca viéndolo en 3D, se le reducen los polígonos y se le pone nombre, foto, arma especial, sonidos y física. Quien sepa programar un poco puede hacer un arma especial nueva en Lua. Sale en el selector como un coche más, y en red se comparte solo con los demás jugadores. Ver [Coches propios](docs/COCHES_PROPIOS.md) y [Programa tu arma especial](docs/ESPECIALES_LUA.md).
 
 ## Integración
 

@@ -82,6 +82,7 @@ namespace {
 
     // From here on, the model for the game. Its memory only has 8 MB and is full, so the cars go above.
     constexpr uint32_t kSounds = 0x808A0000;
+    constexpr uint32_t kData = 0x80FF1000; // After the names of the selector
     constexpr uint32_t kRoom = 0x80B00000, kRoomSize = 0x130000; // For each player
     constexpr float kUnit = 256.0f; // The places of the pieces have 8 bits more than the points
 
@@ -574,6 +575,36 @@ namespace v8::mods {
         if (car < 0 || car >= int(g_loaded.size()) || place < 0 || place >= 4) return 0;
         const uint32_t room = kRoom + uint32_t(place) * kRoomSize;
         return build(rdram, *g_loaded[car], room, model) ? room : 0;
+    }
+
+    // The game copies this data to the car when it creates it: +0x0C, a bit for each wheel with engine; +0x0E, the engine; +0x10, what
+    // the air holds the car back; +0x1A, the weight in the crashes; +0x1C, what each of its three parts resists. Measured in a match,
+    // the top speed is the square root of 2100000000 * push / air.
+    uint32_t build_data(uint8_t* rdram, int car, int place, uint64_t data) {
+        if (car < 0 || car >= int(g_loaded.size()) || place < 0 || place >= 4) return uint32_t(data);
+        const Car& info = g_loaded[car]->info;
+        if (std::all_of(std::begin(info.traits), std::end(info.traits), [](int trait) { return trait == 0; })) return uint32_t(data);
+        const uint32_t start = kData + uint32_t(place) * 64;
+        const gpr own = static_cast<gpr>(static_cast<int32_t>(start));
+        for (int i = 0; i < 36; i++) MEM_B(i, own) = MEM_B(i, data);
+        if (info.traits[SPEED] != 0 || info.traits[ACCELERATION] != 0 || info.traits[DRIVE] != 0) {
+            const int drive = trait_of(info, DRIVE), speed = 9000 + 215 * trait_of(info, SPEED);
+            const Engine engine = engine_of(info, v8::car::place(g_loaded[car]->shape, kMeasures[info.base]));
+            MEM_B(0xC, own) = int8_t(drive == FRONT_DRIVE ? 0x3 : drive == REAR_DRIVE ? 0xC : 0xF);
+            MEM_B(0xE, own) = int8_t(engine.each);
+            MEM_W(0x10, own) = int32_t(2100000000LL * engine.push / (int64_t(speed) * speed));
+        }
+        if (const int armor = info.traits[ARMOR]; armor != 0) MEM_H(0x1C, own) = int16_t(235 + 33 * armor);
+        if (const int steering = info.traits[STEERING]; steering != 0) {
+            MEM_B(0x1E, own) = int8_t(steering * 2);
+            MEM_B(0x1F, own) = int8_t(-steering * 3 / 5); // Less at high speed
+        }
+        if (const int weight = info.traits[WEIGHT]; weight != 0) MEM_H(0x1A, own) = int16_t(3072 + 700 * (weight - 1));
+        if (const int suspension = info.traits[SUSPENSION]; suspension != 0) for (int i = 0; i < 4; i += 2) {
+            MEM_H(0x4 + i, own) = int16_t(32 + (suspension - 1) * 68 / 19);
+            MEM_H(0x8 + i, own) = 200;
+        }
+        return start;
     }
 
     int shot_piece(int place) { return place >= 0 && place < 4 ? g_shot_piece[place] : -1; }

@@ -71,6 +71,13 @@ namespace v8::car {
     constexpr const char* kBases[] = { "chassey", "clyde", "sheila", "torque", "dave", "convoy", "loki", "houston", "boogie", "beezwax", "molo", "sid" };
     constexpr int kBaseCount = 12;
 
+    // Of the traits (v8_mods.h): their names in car.json and the ones that each base has
+    constexpr const char* kTraits[mods::TRAITS] = { "speed", "armor", "acceleration", "steering", "weight", "suspension", "drive" };
+    constexpr const char* kDrives[] = { "", "front", "rear", "all" };
+    constexpr int kMostTrait = 20;
+    extern const uint8_t kUsual[kBaseCount][mods::TRAITS];
+    inline int trait_of(const mods::Car& car, int trait) { return car.traits[trait] != 0 ? car.traits[trait] : kUsual[car.base][trait]; }
+
     std::string lower(std::string text);
     bool plain_name(const std::string& name); // Without anything that means something else for a system of files
     bool file_name(const std::string& name);  // One of the files that a car can have
@@ -121,4 +128,13 @@ namespace v8::car {
 
     struct Placement { float scale = 1.0f; Vec body; Vec wheel[4]; Vec mount[MOUNTS]; };
     Placement place(const Shape& shape, const Base& base);
+
+    // The engine of a car. An axle only pushes as much as the weight on it allows, and then its wheels spin. Pushing takes weight
+    // from the front axle to the back one. Measured in a match, for 11 of the 12 bases.
+    struct Engine {
+        int each = 0;                 // Of the wheels that it moves
+        int push = 0;                 // What gets to the ground
+        bool spins = false;
+    };
+    Engine engine_of(const mods::Car& car, const Placement& placed);
 }

@@ -2,7 +2,7 @@
 
 Un coche propio se hace desde el launcher, en **Mods**: se importa un modelo, se coloca y se guarda. Por dentro es una carpeta con un `.obj`, y también se puede hacer a mano. Funciona igual en Windows y en Android.
 
-**Estado (28 de diciembre de 2026):** los coches se importan y se editan en el launcher, se eligen en el selector y se juegan. Pueden llevar el arma especial de cualquier piloto o una nueva, programada en Lua, y sus propios sonidos. La física es todavía la de su base. Ver [Falta](#falta).
+**Estado (28 de diciembre de 2026):** los coches se importan y se editan en el launcher, se eligen en el selector y se juegan. Pueden llevar el arma especial de cualquier piloto o una nueva, programada en Lua,, sus propios sonidos y su propia física. Ver [Falta](#falta).
 
 ## El editor
 
@@ -22,6 +22,7 @@ El coche se ve en 3D con sus ruedas y el sitio de las armas, tal y como saldrá 
 | Colocar | Girar, inclinar, cambiar el tamaño y mover la carrocería |
 | Ruedas | Dónde va cada eje y lo ancho que es
 | Armas | Quién presta el arma especial y dónde van las armas. Se apoyan solas en la carrocería. Aquí se pone también un arma nueva, con su `special.lua` |
+| Física | Velocidad punta, blindaje, aceleración, giro, peso, suspensión y tracción, de 1 a 20. Lo que no se toca es de la base. Ver [Física](#física) |
 | Polígonos | Una barra para reducirlos conservando las imágenes. Empieza en 4.000 triángulos y llega a 8.000. Si se ve el coche por dentro, **Caras** le da la vuelta
 | Partes | Quitar una pieza del modelo o decir que es una rueda. Con un `special.lua`, también cuál es el arma especial y cuál su disparo |
 | Datos | Nombre, piloto, foto y coche base. Tocar **Foto** usa lo que se ve en ese momento |
@@ -63,6 +64,26 @@ La carpeta va en `v8_userdata/cars/NOMBRE/` en Windows y en `Android/data/com.v8
 - **`move`**, **`weapons`** y **`special_move`** mueven la carrocería, las armas y el arma especial: `[derecha, arriba, delante]`, en largos de la base, de −1 a 1. `[0, 0.1, 0]` sube una décima parte del largo.
 - **Ruedas:** los objetos o materiales que se llamen `wheel`, `rueda`, `tire`, `tyre` o `llanta` no se dibujan. Marcan dónde van las ruedas del juego.
 - **Triángulos:** el máximo es 8.000 y lo aconsejable, 4.000.
+
+## Física
+
+```json
+{ "physics": { "speed": 16, "armor": 9, "acceleration": 14, "steering": 10, "weight": 5, "suspension": 12, "drive": "rear" } }
+```
+
+Se puede poner solo lo que se quiera cambiar. Cada valor va de 1 a 20 y **ninguno pasa de lo que tienen los coches del juego**, así que un coche propio no puede ser invencible. Sí puede ser bueno en todo: no hay un límite para la suma.
+
+| Valor | Qué cambia | Con 1 | Con 20 |
+| --- | --- | --- | --- |
+| `speed` | La velocidad punta. Es la primera barra del selector | Algo menos que Sheila | Sid |
+| `armor` | El daño que aguanta. Es la segunda barra | Dos tercios que Sheila | Molo |
+| `acceleration` | Lo que tarda en coger velocidad. No cambia la punta | Menos que Molo | Un poco más que Clyde |
+| `steering` | Lo cerrado que gira. Muy alto con tracción trasera hace derrapar | Torque | Loki |
+| `weight` | Quién empuja a quién en un choque | Sheila | Molo |
+| `suspension` | Lo dura que es. Blanda, el coche se inclina más | Convoy, delante | Beezwax, delante |
+| `drive` | Las ruedas con motor: `front`, `rear` o `all` | | |
+
+Con tracción delantera, el peso se va hacia atrás al acelerar y las ruedas patinan: el coche no pasa de media aceleración, más o menos. El editor avisa cuando ocurre. La tercera barra del selector es la del arma especial, y sale del piloto que la presta.
 
 ## Sonidos
 
@@ -215,10 +236,29 @@ Se probaron unos 580 coches estropeados a propósito, y un jugador falso que ofr
 
 ## Datos (`VEHICLES.BIN`)
 
-13 filas de 36 bytes, en el orden de los pilotos. También están en `0x80186CCC`, de donde los toma la partida. Los dos primeros valores son las ruedas de delante y de detrás, el byte `+0xD` es el piloto y los tres de `+0x20` son las barras del menú.
+13 filas de 36 bytes, en el orden de los pilotos. También están en `0x80186CCC`, de donde los toma la partida. `func_8014839C` los copia al coche al crearlo, así que basta con darle otra fila. La de un coche propio se escribe en `0x80FF1000` (`build_data`).
+
+| Byte | Qué es |
+| --- | --- |
+| `+0x00`, `+0x02` | Las ruedas de delante y de detrás |
+| `+0x04`, `+0x06` | Dureza de la suspensión, delante y detrás |
+| `+0x08`, `+0x0A` | Freno de la suspensión, delante y detrás |
+| `+0x0C` | Un bit por cada rueda con motor: 1 y 2 delante, 4 y 8 detrás |
+| `+0x0D` | El piloto |
+| `+0x0E` | Empuje de cada rueda con motor |
+| `+0x0F` | Lo deprisa que lo sigue la cámara |
+| `+0x10` | Lo que lo frena el aire |
+| `+0x14` a `+0x18` | Lo que le cuesta girar en cada eje |
+| `+0x1A` | Peso en los choques. 4096 es lo normal |
+| `+0x1C` | Aguante de cada una de sus tres partes |
+| `+0x1E`, `+0x1F` | Giro, y lo que cambia al ir más deprisa |
+| `+0x20` a `+0x22` | Las barras del menú: velocidad, blindaje y arma especial |
+
+Medido en una recta llana, la punta es la raíz de `2 100 000 000 × empuje ÷ aire`, y el empuje es la suma de sus ruedas. En los coches que no patinan, como Sid, Convoy y Molo, se cumple con un 2 % de error.
+
+Lo que manda es el empuje **que llega al suelo**. Cada eje da como mucho el peso que tiene encima, que en total es 360, y un 32 % del empuje pasa de delante a detrás. Por eso Sheila, con 255 por rueda, corre como si tuviera 87. `engine_of` lo calcula con la posición de las ruedas de cada coche. Con eso, 13 300 pedidos dan 13 300, y con las otras tracciones se queda a un 5 % como mucho.
 
 ## Falta
 
-- Que un coche traiga su física y su resistencia. Hoy son las de la base.
 - `V8_CAR` no vale para la campaña: los rivales dependen del piloto que se elige en el menú, y cambiarlo al salir cierra el juego. Eligiendo el coche en el selector sí funciona.
 - Escuchar en el launcher los sonidos del juego.

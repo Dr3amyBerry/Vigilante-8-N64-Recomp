@@ -116,7 +116,7 @@ Orden acordado: partida de dos, launcher para conectarse (Android y Windows), ha
 
 ### La sala
 
-- Los coches propios (se hacen en **Mods**, en el launcher) de cada uno se comparten antes de empezar, y se comprueban al recibirlos. Ver [COCHES_PROPIOS](COCHES_PROPIOS.md). Un arma especial en Lua viaja con su coche: entre el TECNO y el PC, con un arma distinta cada uno, la partida sale igual y a 60 FPS. Ver [ESPECIALES_LUA](ESPECIALES_LUA.md).
+- Los coches propios (se hacen en **Mods**, en el launcher) de cada uno se comparten antes de empezar, y se comprueban al recibirlos. Ver [COCHES_PROPIOS](COCHES_PROPIOS.md). Un arma especial en Lua viaja con su coche: entre el TECNO y el PC, con un arma distinta cada uno, la partida sale igual y a 60 FPS. Ver [ESPECIALES_LUA](ESPECIALES_LUA.md). La física propia de cada coche, igual: TECNO contra PC, con un coche al máximo en todo y otro muy cambiado, la partida coincide.
 - Vive en `v8_net.cpp`, así que Android y Windows comparten todo menos los botones: `search`, `start`, `roster`, `begin_match`. `describe` da el estado en texto para la pantalla.
 - Quien busca pregunta cada 0,7 s a todas las direcciones de difusión de sus redes, y cada sala responde con su nombre, jugadores y versión. Si la red no deja pasar eso, se puede escribir la dirección que muestra la sala.
 - Empieza el dueño, con quienes estén. Si alguien se va o pierde la señal, su hueco queda libre a los 3 segundos y al empezar los números se juntan. Una sala llena, jugando o con otra versión lo dice.

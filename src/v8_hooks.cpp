@@ -1412,13 +1412,17 @@ extern "C" void v8_hook_car_place(gpr place) {
     g_car_player = static_cast<int32_t>(place) < 0 ? ~static_cast<int32_t>(place) : -1;
 }
 
-extern "C" gpr v8_hook_car_model(uint8_t* rdram, gpr model, gpr data) {
+extern "C" gpr v8_hook_car_model(uint8_t* rdram, gpr model, gpr* row) {
+    const gpr data = *row;
     const bool menu = g_model_player >= 0;
     const int player = menu ? g_model_player : g_car_player, car = menu ? g_shown[player].car : v8::mods::chosen(player);
     g_car_player = g_model_player = -1;
     if (car < 0 || MEM_BU(0xD, data) != v8::mods::cars()[car].base) return model;
     const uint32_t own = menu ? menu_car(rdram, car, model) : v8::mods::build_car(rdram, car, player, model);
-    if (!menu) v8::mods::build_sounds(rdram, car, player);
+    if (!menu) {
+        v8::mods::build_sounds(rdram, car, player);
+        *row = static_cast<gpr>(static_cast<int32_t>(v8::mods::build_data(rdram, car, player, data)));
+    }
     fprintf(stderr, "[Mods] player %d: %s%s\n", player + 1, v8::mods::cars()[car].id.c_str(), own != 0 ? "" : " doesn't fit, it will use its base");
     return own != 0 ? static_cast<gpr>(static_cast<int32_t>(own)) : model;
 }
@@ -1559,6 +1563,15 @@ extern "C" gpr v8_hook_selector_text(uint8_t* rdram, int player, int line, gpr t
     for (char c : own) if (c >= ' ' && c <= '~' && length < 40) MEM_B(length++, place) = c;
     MEM_B(length, place) = 0;
     return place;
+}
+
+// The bars: top speed, armor and special weapon
+extern "C" gpr v8_hook_selector_bar(uint8_t* rdram, int player, gpr bar, gpr value) {
+    if (g_shown[player].car < 0) return value;
+    const auto& car = v8::mods::cars()[g_shown[player].car];
+    const int number = static_cast<int32_t>(bar), trait = number == 0 ? car.traits[v8::mods::SPEED] : number == 1 ? car.traits[v8::mods::ARMOR] : 0;
+    if (number == 2) return MEM_BU(car.special * 36 + 0x22, static_cast<gpr>(static_cast<int32_t>(0x80186CCC)));
+    return trait != 0 ? static_cast<gpr>(trait) : value;
 }
 
 // Two players can't choose the same driver, but two different cars with the same base are fine.

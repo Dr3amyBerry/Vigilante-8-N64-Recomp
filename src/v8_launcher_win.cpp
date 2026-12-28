@@ -606,14 +606,14 @@ namespace {
             g.notice = wide(problem);
         });
 
-        const float x = 578.0f, width = 358.0f;
+        constexpr float x = 578.0f, width = 358.0f;
         Item& name = place_item(NONE, RectF(x, 16, width, 34), wide(editor::title()), nullptr);
         name.box = name.centered = false;
         name.title = true;
         name.size = 27.0f;
         float y = 56.0f;
         for (int i = 0; i < editor::SECTIONS; i++) {
-            const float w = i < 4 ? (width - 18) / 4 : (width - 12) / 3;
+            constexpr float w = (width - 18) / 4;
             Item& tab = place_item(TABS + i, RectF(x + float(i < 4 ? i : i - 4) * (w + 6), y + (i < 4 ? 0.0f : 36.0f), w, 30), wide(editor::section_name(editor::Section(i))), [i] {
                 g.tab = editor::Section(i);
                 g.page = 0;

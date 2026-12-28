@@ -574,6 +574,19 @@ namespace v8::car {
         if (sounds[v8::mods::SHOT].empty() && source.read("shot.wav", text)) sounds[v8::mods::SHOT] = "shot.wav";
         if (const std::string problem = read_sounds(source, sounds, car); !problem.empty()) return problem;
 
+        if (const auto it = options.find("physics"); it != options.end() && it->is_object()) {
+            for (int k = 0; k < v8::mods::TRAITS; k++) {
+                const auto value = it->find(kTraits[k]);
+                if (value == it->end()) continue;
+                int& trait = car.info.traits[k];
+                if (k == v8::mods::DRIVE && value->is_string()) {
+                    const std::string wanted = lower(value->get<std::string>());
+                    for (int i = 1; i < int(std::size(kDrives)); i++) if (wanted == kDrives[i]) trait = i;
+                } else if (k != v8::mods::DRIVE && value->is_number()) trait = int(std::lround(std::clamp(value->get<double>(), 1.0, double(kMostTrait))));
+                if (trait == 0) return std::string("unknown physics, ") + kTraits[k];
+            }
+        }
+
         if (source.read("special.lua", car.script)) {
             if (const std::string problem = script::check(car.script); !problem.empty()) return problem;
             car.info.script = true;
@@ -716,6 +729,36 @@ namespace v8::car {
         if (!photo.empty()) read_photo(source, photo, car.photo);
         return {};
     }
+
+    Engine engine_of(const mods::Car& car, const Placement& placed) {
+        constexpr float weight = 360.0f, moved = 0.32f; // Of the push, what goes from one axle to the other
+        const float front = placed.wheel[0].z, back = -placed.wheel[2].z, on_front = weight * std::clamp(front + back > 1.0f ? back / (front + back) : 0.5f, 0.2f, 0.8f);
+        const float wanted = float(90 + 10 * trait_of(car, mods::ACCELERATION));
+        const int drive = trait_of(car, mods::DRIVE);
+        float each = wanted / 2, most = drive == mods::FRONT_DRIVE ? on_front / (1 + moved) : (weight - on_front) / (1 - moved);
+        if (drive == mods::ALL_DRIVE) {
+            const float grip = std::max(on_front - wanted * moved, 0.0f); // The other axle does the rest
+            each = std::max(wanted / 4, (wanted - grip) / 2);
+            most = wanted;
+        }
+        return { std::clamp(int(each), 1, 255), int(std::min(wanted, most)), wanted > most };
+    }
+
+    // The first two are the bars of the menu. The rest, measured in a match or taken from the data of each car.
+    const uint8_t kUsual[kBaseCount][mods::TRAITS] = {
+        { 18, 7, 18, 11, 2, 10, 2 },   // chassey
+        { 14, 12, 19, 6, 7, 15, 3 },  // clyde
+        { 8, 5, 8, 14, 1, 17, 1 },    // sheila
+        { 12, 13, 7, 1, 8, 10, 1 },    // torque
+        { 9, 14, 5, 3, 11, 5, 1 },    // dave
+        { 12, 17, 4, 5, 14, 2, 3 },   // convoy
+        { 7, 10, 10, 20, 4, 7, 3 },   // loki
+        { 17, 10, 15, 7, 5, 6, 2 },   // houston
+        { 9, 8, 4, 15, 1, 17, 1 },    // boogie
+        { 7, 13, 13, 2, 10, 15, 3 },  // beezwax
+        { 5, 20, 3, 1, 20, 5, 1 },    // molo
+        { 20, 11, 11, 7, 5, 10, 2 },   // sid
+    };
 
     const Base kMeasures[kBaseCount] = {
         { { -79, -61, -163 }, { 79, 19, 159 }, { { -67.9f, 18.3f, 102.1f }, { 67.9f, 18.3f, 102.1f }, { -67.9f, 18.3f, -93.8f }, { 67.9f, 18.3f, -93.8f } },
