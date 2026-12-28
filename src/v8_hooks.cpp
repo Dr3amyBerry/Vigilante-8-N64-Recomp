@@ -1380,15 +1380,108 @@ extern "C" void v8_hook_hud(uint8_t* rdram, recomp_context* ctx, int piece) {
 // car, where we change the model.
 static int g_car_player = -1;
 
+// The selector of the menu. The cars of the users go after the last driver, and for the game each one is its base.
+static struct { int car = -1, driver = 0; } g_shown[4];
+static int g_photo_player = -1, g_model_player = -1;
+// What is in each of the four places for models while the menu is open
+static struct { int car = -1; uint32_t model = 0, used = 0; } g_menu_places[4];
+static uint32_t g_menu_turn = 0;
+
+// Everybody who shows the same car shares its model. A new one goes to the place that has been free for the longest time, because
+// the screen could still be using the previous model.
+static uint32_t menu_car(uint8_t* rdram, int car, gpr model) {
+    int best = -1;
+    for (int i = 0; i < 4; i++) {
+        auto& place = g_menu_places[i];
+        if (place.car == car && place.model != 0) { place.used = ++g_menu_turn; return place.model; }
+        bool busy = false;
+        for (int p = 0; p < 4; p++) busy |= place.car >= 0 && g_shown[p].car == place.car;
+        if (!busy && (best < 0 || place.used < g_menu_places[best].used)) best = i;
+    }
+    if (best < 0) return 0;
+    auto& place = g_menu_places[best];
+    place.car = car;
+    place.used = ++g_menu_turn;
+    return place.model = v8::mods::build_car(rdram, car, best, model);
+}
+
 extern "C" void v8_hook_car_place(gpr place) {
     g_car_player = static_cast<int32_t>(place) < 0 ? ~static_cast<int32_t>(place) : -1;
 }
 
 extern "C" gpr v8_hook_car_model(uint8_t* rdram, gpr model, gpr data) {
-    const int player = g_car_player, car = v8::mods::chosen(player);
-    g_car_player = -1;
+    const bool menu = g_model_player >= 0;
+    const int player = menu ? g_model_player : g_car_player, car = menu ? g_shown[player].car : v8::mods::chosen(player);
+    g_car_player = g_model_player = -1;
     if (car < 0 || MEM_BU(0xD, data) != v8::mods::cars()[car].base) return model;
-    const uint32_t own = v8::mods::build_car(rdram, car, player, model);
+    const uint32_t own = menu ? menu_car(rdram, car, model) : v8::mods::build_car(rdram, car, player, model);
     fprintf(stderr, "[Mods] player %d: %s%s\n", player + 1, v8::mods::cars()[car].id.c_str(), own != 0 ? "" : " doesn't fit, it will use its base");
     return own != 0 ? static_cast<gpr>(static_cast<int32_t>(own)) : model;
+}
+
+// The main menu: a match without the selector, as the ones of the demo, has the cars of the game.
+extern "C" void v8_hook_cars_forget(void) {
+    for (int player = 0; player < 4; player++) v8::mods::choose(player, -1);
+}
+
+extern "C" void v8_hook_selector(int player, int moment, gpr driver) {
+    auto& shown = g_shown[player];
+    if (moment == SELECTOR_OPEN) {
+        shown.car = -1;
+        for (auto& place : g_menu_places) place = {}; // The match has used them
+    }
+    if (moment == SELECTOR_CLOSE) v8::mods::choose(player, shown.car);
+    if (moment == SELECTOR_PHOTO) g_photo_player = player;
+    if (moment == SELECTOR_MODEL) {
+        g_model_player = player;
+        shown.driver = static_cast<int32_t>(driver);
+    }
+}
+
+extern "C" void v8_hook_selector_photo(uint8_t* rdram, gpr image) {
+    if (g_photo_player >= 0 && g_shown[g_photo_player].car >= 0) v8::mods::paint_photo(rdram, g_shown[g_photo_player].car, image);
+    g_photo_player = -1;
+}
+
+// The names of the driver and the car
+extern "C" gpr v8_hook_selector_text(uint8_t* rdram, int player, int line, gpr text) {
+    if (g_shown[player].car < 0) return text;
+    const auto& car = v8::mods::cars()[g_shown[player].car];
+    const std::string& own = line == 0 ? car.driver : car.name;
+    if (own.empty()) return text;
+    const gpr place = static_cast<gpr>(static_cast<int32_t>(0x80FF0000 + player * 128 + line * 64)); // Over the models
+    int length = 0;
+    for (char c : own) if (c >= ' ' && c <= '~' && length < 40) MEM_B(length++, place) = c;
+    MEM_B(length, place) = 0;
+    return place;
+}
+
+// Two players can't choose the same driver, but two different cars with the same base are fine.
+extern "C" int v8_hook_selector_differ(int player, int other) {
+    return player != other && g_shown[player].car != g_shown[other].car;
+}
+
+// The game has already moved to the next driver that isn't locked (a bit of the mask for each locked one).
+extern "C" gpr v8_hook_selector_move(int player, gpr buttons, gpr locked, gpr next) {
+    auto& shown = g_shown[player];
+    const bool allowed = !v8::net::active() || v8::net::same_content();
+    const int count = allowed ? static_cast<int>(v8::mods::cars().size()) : 0, way = (buttons & 0x02000000) != 0 ? -1 : (buttons & 0x01000000) != 0 ? 1 : 0;
+    if (count == 0 || way == 0) return next;
+    const int driver = static_cast<int32_t>(next);
+    if (shown.car < 0) {
+        const bool around = way > 0 ? driver <= shown.driver : driver >= shown.driver;
+        if (!around) return next;
+        shown.car = way > 0 ? 0 : count - 1;
+    } else {
+        shown.car += way;
+        if (shown.car < 0 || shown.car >= count) {
+            shown.car = -1;
+            for (int i = 0; i < 13; i++) {
+                const int candidate = way > 0 ? i : 12 - i;
+                if ((locked >> candidate & 1) == 0) return candidate;
+            }
+            return next;
+        }
+    }
+    return v8::mods::cars()[shown.car].base;
 }

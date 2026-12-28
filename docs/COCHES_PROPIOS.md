@@ -2,11 +2,11 @@
 
 Un coche propio es una carpeta con un modelo `.obj`. El juego lo lee y lo convierte solo, en Windows y en Android.
 
-**Estado (28 de diciembre de 2026):** los coches se leen, se convierten y se juegan. Todavía no salen en el selector: para probarlos hay que elegirlos con `V8_CAR` (Windows) o `debug.v8.car` (Android). Ver [Falta](#falta).
+**Estado (28 de diciembre de 2026):** los coches se leen, se convierten, se eligen en el selector y se juegan. El arma especial, los sonidos y la física son todavía los de su base. Ver [Falta](#falta).
 
 ## Cómo se hace uno
 
-La carpeta va en `v8_userdata/mods/cars/NOMBRE/` en Windows y en `Android/data/com.v8recomp.launcher/files/mods/cars/NOMBRE/` en Android.
+La carpeta va en `v8_userdata/cars/NOMBRE/` en Windows y en `Android/data/com.v8recomp.launcher/files/cars/NOMBRE/` en Android.
 
 | Archivo | Qué es |
 | --- | --- |
@@ -15,14 +15,25 @@ La carpeta va en `v8_userdata/mods/cars/NOMBRE/` en Windows y en `Android/data/c
 | `car.json` | Opcional, con lo que se quiera cambiar |
 
 ```json
-{ "name": "Mustang GT", "base": "chassey", "front": "-z", "up": "y", "scale": 1.0 }
+{ "name": "Mustang GT", "driver": "Dr3amy", "photo": "photo.png", "base": "chassey", "front": "-z", "up": "y", "scale": 1.0 }
 ```
+
+- **`name`** es el nombre del coche. Sin él se usa el de la carpeta.
+- **`driver`** es el nombre del piloto y **`photo`**, su foto. Si hay un `photo.png` o `photo.jpg` se usa sin indicarlo. Lo que falte es de la base. Los nombres solo pueden llevar letras sin tildes ni eñes, que son las que tiene el juego.
 
 - **`base`** es el coche del juego que pone lo que falte: arma especial, motor, voces, física y resistencia. Si no se indica, es Chassey. Valen `chassey`, `clyde`, `sheila`, `torque`, `dave`, `convoy`, `loki`, `houston`, `boogie`, `beezwax`, `molo` y `sid`.
 - **`front`** y **`up`** son los ejes del archivo. Los que hay por defecto son los de Blender al exportar.
 - **`scale`** cambia el tamaño. Con 1, el coche mide de largo lo mismo que su base.
 - **Ruedas:** los objetos o materiales que se llamen `wheel`, `rueda`, `tire`, `tyre` o `llanta` no se dibujan. Marcan dónde van las ruedas del juego.
 - **Triángulos:** el máximo es 8.000 y lo aconsejable, 4.000.
+
+## Elegirlo
+
+Los coches propios salen en el selector después del último piloto: desde Chassey, a la izquierda. No quitan a nadie y están siempre disponibles, aunque su base sea un piloto que aún no se ha desbloqueado. Funciona en las cuatro pantallas: un jugador, versus de dos, cooperativo y tres o cuatro jugadores.
+
+Dos jugadores no pueden llevar el mismo coche, igual que en el juego. Sí pueden llevar dos coches distintos con la misma base, o uno propio y el de su base.
+
+Para probar sin pasar por el menú: `V8_CAR=carpeta,carpeta` en Windows y `debug.v8.car` en Android, un nombre por jugador.
 
 ## Cuánto aguanta el teléfono
 
@@ -44,11 +55,22 @@ Así no hay que ampliar ninguna tabla de 13 elementos, que están repartidas por
 
 ## Dónde se engancha
 
-Todo está en `src/v8_mods.cpp`, con tres enganches en `src/v8_hooks.cpp`:
+Todo está en `src/v8_mods.cpp`, con los enganches en `src/v8_hooks.cpp`. Para la partida:
 
 - `v8_hook_arena_mode`, al salir del menú: pone la base como piloto en `0x80186AE0`. Tiene que ser ahí, porque el juego **solo carga los modelos de los pilotos de la partida**. Hacerlo después lo cerraba.
 - `v8_hook_car_place`, en `func_8013C0CC` y `func_8013C164`: dice de qué jugador es el coche que se va a crear.
 - `v8_hook_car_model`, en `func_8014839C`: recibe el modelo en `a0` y su fila de datos en `a2`, y devuelve el modelo propio.
+
+### El selector
+
+Está en `Shell.dll` y tiene cuatro versiones: `dll_shell_063B8` (un jugador), `dll_shell_06BFC` (versus), `dll_shell_07768` (cooperativo) y `dll_shell_083F0` (tres o cuatro). Todas llevan los mismos enganches: abrir, foto, los dos nombres, modelo, mover y cerrar. El número de piloto que ve el juego es siempre el de la base.
+
+- **Mover:** el juego pasa al siguiente piloto que no esté bloqueado, y ahí se añaden los coches propios. En la de un jugador, **aceptar también pasa por ese bucle**, sin izquierda ni derecha. Con la base bloqueada no terminaba nunca y el juego se paraba; ahora sale si no hay movimiento.
+- **Modelo:** el menú usa coches más ligeros (`SHELL\VEHICLES.EXP`), con la carrocería en la pieza 0 y las ruedas como hijas. Los jugadores que miran el mismo coche comparten modelo. El nuevo va al sitio que lleva más tiempo libre, porque la pantalla puede estar usando el anterior.
+- **Foto:** se pinta sobre la que el juego acaba de leer, en `func_801363B0`. Va en cuadros de 16 × 16 píxeles y en formato YUV (`U Y V Y`), no en RGB.
+- **Nombres:** se escriben en `0x80FF0000`.
+
+### El modelo
 
 El modelo son tres punteros: piezas, animaciones y sonido. Solo cambian las piezas; los otros dos son los del coche base. El nuevo se escribe a partir de `0x80B00000`, con `0x130000` bytes por jugador. Está por encima de los 8 MB, donde el juego y RT64 leen sin problemas.
 
@@ -58,7 +80,7 @@ Todos los números son big endian y las posiciones son relativas. Al cargar, `fu
 
 - **Cabecera**, 28 bytes: modelos y su lista, paletas y su lista, texturas y su lista, y número de piezas.
 - **Pieza**, 28 bytes: tipo y modelo (`0x7FF` es ninguno), posición, giro, identificador (`+0x16`), hermana siguiente (`+0x18`) e hija (`+0x1A`). `0xFFFF` es ninguna. Si el tipo empieza por 1 en binario, la pieza no se crea sola: marca un sitio u otra versión.
-- **Modelo:** número de vértices, posición de los vértices, posición de la lista de dibujo y, en `+0x14`, `0x08` y el radio. La lista es F3DEX2; los vértices están en el segmento 1 y las texturas en el 2, que empieza en la primera textura.
+- **Modelo:** número de vértices, posición de los vértices, posición de la lista de dibujo y, en `+0x14`, la escala y el radio. La escala es una potencia de dos: `8` es la normal, `9` es la mitad de unidad, y así hasta `0xB`. **Cada coche tiene la suya** (Houston, Loki, Sheila y Boogie no usan la normal). La lista es F3DEX2; los vértices están en el segmento 1 y las texturas en el 2, que empieza en la primera textura.
 - **Vértices:** los de N64, con la normal en lugar del color. `x` es el lado, `y` va hacia **abajo** y `z` hacia delante. Las posiciones de las piezas llevan 8 bits más que las de los vértices.
 
 ### Qué pieza es cada cosa
@@ -85,9 +107,11 @@ Los materiales sin imagen comparten un trozo cada 16 colores.
 
 ## Archivos de otras personas
 
-Se revisa todo antes de usarlo: tamaño, número de puntos y triángulos, índices y coordenadas. Un coche solo puede leer archivos de su carpeta. Se probaron unos 430 coches estropeados a propósito y el juego no se cerró con ninguno.
+Se revisa todo antes de usarlo: tamaño, número de puntos y triángulos, índices y coordenadas. Un coche solo puede leer archivos de su carpeta. Se probaron unos 430 coches estropeados a propósito y el juego no se cerró con ninguno. Otros 150, también con fotos estropeadas, se recorrieron en el selector sin problemas.
 
-En una partida en red con un coche propio distinto cada uno, los dos juegos siguieron iguales durante 18.000 pasos. Los dos tenían ya los archivos.
+En una partida en red con un coche propio distinto cada uno, los dos juegos siguieron iguales durante 18.000 pasos. Los dos tenían ya los archivos. También entre el TECNO y el PC, eligiendo el coche en el teléfono: 4.800 pasos iguales a 60 FPS.
+
+**Todos tienen que tener los mismos coches.** Al entrar en una sala, cada uno envía una huella de sus archivos (`v8::mods::fingerprint`). Si alguna no coincide, en esa partida solo salen los coches del juego, porque el selector se movería distinto en cada aparato y separaría las partidas. Los archivos todavía hay que copiarlos a mano.
 
 ## Datos (`VEHICLES.BIN`)
 
@@ -95,8 +119,7 @@ En una partida en red con un coche propio distinto cada uno, los dos juegos sigu
 
 ## Falta
 
-- Elegirlos en el selector: modelo del menú (`SHELL\VEHICLES.EXP`), nombre y foto.
 - Que un coche traiga su arma especial, sonido del motor, voces y física. Hoy todo eso es de la base.
-- En la campaña, los rivales dependen del piloto que se elige en el menú. Hay que elegir la base allí: cambiarla al salir del menú cierra el juego.
-- Compartir los archivos en la sala y comprobar que todos tienen los mismos.
+- `V8_CAR` no vale para la campaña: los rivales dependen del piloto que se elige en el menú, y cambiarlo al salir cierra el juego. Eligiendo el coche en el selector sí funciona.
+- Compartir los archivos en la sala, y avisar en ella cuando no todos tienen los mismos.
 - Simplificar solo los modelos que pasen del límite.

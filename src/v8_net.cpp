@@ -36,7 +36,7 @@ void convert_to_n64_range(float x, float y, int8_t& stick_x, int8_t& stick_y);
 namespace v8::net {
 namespace {
     // Raise it when the packets or the game hooks change: two different versions wouldn't compute the same match.
-    constexpr uint32_t kVersion = 5;
+    constexpr uint32_t kVersion = 6;
     constexpr uint32_t kMagic = 0x5638'4E50; // "V8NP"
     constexpr uint32_t kHistory = 512;       // Own steps that the host may not have yet, a power of two
     constexpr uint32_t kMaxSteps = 48;       // Steps of one player in a packet
@@ -56,6 +56,7 @@ namespace {
         uint8_t said = 0;                 // Last of its messages that arrived
         int64_t sent = 0;
         std::string name;
+        uint32_t content = 0;             // Fingerprint of its cars
         sockaddr_in address{};
         int64_t heard = 0;
         uint32_t acked[kMaxPlayers] = {}; // First step of each player that it still doesn't have
@@ -81,6 +82,7 @@ namespace {
         std::atomic<bool> running{ false }, ready{ false };
         std::atomic<int> players{ 0 }, local{ 0 };
         uint32_t id = 0, seed = 0;
+        std::atomic<bool> same_content{ false };
         Peer peers[kMaxPlayers];                 // The host has one for each player. The others only use the first one.
         // What everybody pressed since the start. The host decides it, also for the ones that aren't answering, and the others
         // only use what comes from it, even for their own buttons. That way, nobody can compute something else.
@@ -106,6 +108,7 @@ namespace {
         std::atomic<int> stick{ 0 };
     };
     Session s;
+    std::atomic<uint32_t> g_content{ 0 };
 
     int64_t now_ms() {
         return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
@@ -258,6 +261,7 @@ namespace {
         w.u8(uint8_t(s.config.delay));
         w.u32(s.seed);
         w.u8(s.ready ? 1 : 0);
+        w.u8(s.same_content ? 1 : 0);
         for (int i = 0; i < kMaxPlayers; i++) w.text(i == 0 ? s.config.name : s.peers[i].present ? s.peers[i].name : std::string());
         send_to(s.peers[player].address, w);
     }
@@ -330,6 +334,14 @@ namespace {
         return a.sin_addr.s_addr == b.sin_addr.s_addr && a.sin_port == b.sin_port;
     }
 
+    // The cars of the users are only for matches where everybody has the same ones.
+    void compare_content() {
+        bool equal = true;
+        for (int i = 1; i < s.config.players; i++) equal &= !s.peers[i].present || s.peers[i].content == g_content;
+        s.same_content = equal;
+        fprintf(stderr, "[Net] %s\n", equal ? "everybody has the same cars" : "not everybody has the same cars: only the ones of the game");
+    }
+
     void receive_hello(const sockaddr_in& from, Reader& r) {
         if (!s.config.host) return;
         if (r.u32() != kVersion) {
@@ -337,6 +349,7 @@ namespace {
             return;
         }
         const std::string name = clean_name(r.text());
+        const uint32_t content = r.u32();
         if (!r.good) return;
         int player = 0;
         for (int i = 1; i < s.config.players; i++) if (s.peers[i].present && same(s.peers[i].address, from)) player = i;
@@ -347,7 +360,8 @@ namespace {
             player = i;
             fprintf(stderr, "[Net] player %d arrived\n", i + 1);
         }
-        if (const int place = player == 0 ? place_to_return(name) : 0; place != 0) {
+        // To come back, it needs the cars that it had.
+        if (const int place = player == 0 ? place_to_return(name) : 0; place != 0 && (!s.same_content || content == g_content)) {
             // It starts from the beginning: it computes the whole match again until it reaches the others.
             Peer& peer = s.peers[place];
             peer.address = from;
@@ -364,8 +378,10 @@ namespace {
             return;
         }
         s.peers[player].heard = now_ms();
+        s.peers[player].content = content;
         s.peers[player].name = name.empty() ? "P" + std::to_string(player + 1) : name;
         if (!s.config.room && present_players() == s.config.players && !s.ready.exchange(true)) {
+            compare_content();
             s.state = State::Ready;
             fprintf(stderr, "[Net] all the players are here\n");
         }
@@ -376,13 +392,14 @@ namespace {
         const uint32_t version = r.u32();
         const int player = r.u8(), players = r.u8(), delay = r.u8();
         const uint32_t seed = r.u32();
-        const bool ready = r.u8() != 0;
+        const bool ready = r.u8() != 0, same_content = r.u8() != 0;
         std::string names[kMaxPlayers];
         for (std::string& name : names) name = clean_name(r.text());
         if (s.config.host || s.ready || s.state == State::Failed || !r.good || version != kVersion || players < 2 || players > kMaxPlayers || player < 1 || player >= players || delay > 30) return;
         s.id = id;
         s.seed = seed;
         s.local = player;
+        s.same_content = same_content;
         s.peers[0].present = true;
         s.peers[0].heard = now_ms();
         std::copy(std::begin(names), std::end(names), std::begin(s.names));
@@ -391,7 +408,7 @@ namespace {
         if (ready) {
             s.state = State::Ready;
             s.ready = true;
-            fprintf(stderr, "[Net] joined as player %d of %d, delay %d\n", player + 1, players, delay);
+            fprintf(stderr, "[Net] joined as player %d of %d, delay %d, %s\n", player + 1, players, delay, same_content ? "everybody has the same cars" : "only the cars of the game");
         }
     }
 
@@ -603,6 +620,7 @@ namespace {
             Writer w = packet(HELLO);
             w.u32(kVersion);
             w.text(s.config.name);
+            w.u32(g_content);
             send_to(s.peers[0].address, w);
         }
     }
@@ -703,6 +721,7 @@ namespace {
         s.ready = false;
         s.players = 0;
         s.local = 0;
+        s.same_content = false;
         s.id = s.seed = s.used = s.checked = s.different = 0;
         for (std::vector<Pad>& pads : s.pads) pads.clear();
         s.mine_end = 0;
@@ -812,6 +831,7 @@ bool begin_match() {
         count++;
     }
     s.config.players = count;
+    compare_content();
     begin(count, s.config.delay);
     s.state = State::Ready;
     s.ready = true;
@@ -907,6 +927,8 @@ bool active() { return s.running; }
 bool ready() { return s.ready; }
 int players() { return s.ready ? s.players.load() : 0; }
 int local_player() { return s.local; }
+void set_content(uint32_t fingerprint) { g_content = fingerprint; }
+bool same_content() { return s.same_content; }
 uint32_t seed() { return s.seed; }
 
 void capture(uint16_t buttons, float x, float y) {

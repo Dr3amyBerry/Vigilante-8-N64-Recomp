@@ -705,7 +705,10 @@ int main(int argc, char** argv) {
     std::filesystem::path cfg_dir = std::filesystem::current_path() / "v8_userdata";
     std::filesystem::create_directories(cfg_dir);
     recomp::register_config_path(cfg_dir);
-    v8::mods::load(cfg_dir / "mods");
+    if (!v8::net::active()) { // The room has already read them
+        v8::mods::load(cfg_dir / "cars");
+        v8::net::set_content(v8::mods::fingerprint());
+    }
 
     v8::register_overlays();
 

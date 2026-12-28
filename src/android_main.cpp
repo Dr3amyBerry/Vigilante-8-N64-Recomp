@@ -405,7 +405,11 @@ namespace {
         }).detach();
     }
 
-    std::string g_mods; // Set before the engine starts
+    std::string g_cars_folder; // Set before the engine starts
+    void read_cars() {
+        v8::mods::load(g_cars_folder);
+        v8::net::set_content(v8::mods::fingerprint());
+    }
 
     void run_v8_engine(std::string rom_str, std::string user_dir_str, int lang_code, bool widescreen, int detail, bool classic) {
         start_stdio_logcat_redirect();
@@ -428,7 +432,7 @@ namespace {
         setenv("HOME", user_dir_str.c_str(), 1);
         setenv("XDG_DATA_HOME", user_dir_str.c_str(), 1);
         recomp::register_config_path(cfg_dir);
-        v8::mods::load(g_mods.empty() ? cfg_dir / "mods" : std::filesystem::path(g_mods));
+        if (!v8::net::active()) read_cars(); // The room has already read them
 
         static bool overlays_registered = false;
         if (!overlays_registered) {
@@ -605,6 +609,7 @@ Java_com_v8recomp_launcher_NativeBridge_nativeRoomOpen(JNIEnv* env, jclass, jstr
     config.host = config.address.empty();
     config.name = text_of(env, jName);
     config.players = v8::net::kMaxPlayers;
+    read_cars();
     return v8::net::start(config) ? JNI_TRUE : JNI_FALSE;
 }
 
@@ -663,11 +668,11 @@ Java_com_v8recomp_launcher_NativeBridge_nativeSetLanguage(
 }
 
 JNIEXPORT void JNICALL
-Java_com_v8recomp_launcher_NativeBridge_nativeSetMods(
+Java_com_v8recomp_launcher_NativeBridge_nativeSetCars(
     JNIEnv* env, jclass, jstring folder) {
     const char* text = env->GetStringUTFChars(folder, nullptr);
     if (text == nullptr) return;
-    g_mods = text;
+    g_cars_folder = text;
     env->ReleaseStringUTFChars(folder, text);
 }
 

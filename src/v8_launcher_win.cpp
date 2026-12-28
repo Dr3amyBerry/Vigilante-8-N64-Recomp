@@ -1,4 +1,5 @@
 #include "v8_launcher.h"
+#include "v8_mods.h"
 #include "v8_net.h"
 
 #include <winsock2.h>
@@ -50,6 +51,7 @@ namespace {
     };
 
     struct State {
+        std::filesystem::path folder;
         Settings* settings = nullptr;
         HWND window = nullptr;
         Screen screen = Screen::Home;
@@ -145,6 +147,8 @@ namespace {
         config.players = net::kMaxPlayers;
         g.host = config.host;
         g.notice.clear();
+        mods::load(g.folder / "cars"); // The room compares the cars of everybody
+        net::set_content(mods::fingerprint());
         if (net::start(config)) {
             go(Screen::Room, LEAVE);
             return;
@@ -667,6 +671,7 @@ bool run(const std::filesystem::path& folder, const std::filesystem::path& defau
     }
     g = {};
     g.settings = &settings;
+    g.folder = folder;
     if (!check_rom(settings.rom)) settings.rom = default_rom;
     g.rom_ready = check_rom(settings.rom);
 

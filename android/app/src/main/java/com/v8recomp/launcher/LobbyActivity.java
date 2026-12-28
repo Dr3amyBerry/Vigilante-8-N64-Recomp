@@ -19,6 +19,7 @@ import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
+import java.io.File;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -55,6 +56,8 @@ public final class LobbyActivity extends Activity {
                 == NativeBridge.LANG_ES);
         prefs = getSharedPreferences("v8_recomp_net", MODE_PRIVATE);
         name = prefs.getString("name", Build.MODEL);
+        File cars = getExternalFilesDir("cars");
+        if (cars != null) NativeBridge.nativeSetCars(cars.getAbsolutePath()); // The room compares the ones of everybody
         WifiManager wifi = (WifiManager) getApplicationContext().getSystemService(WIFI_SERVICE);
         if (wifi != null) {
             // Without this, many phones ignore what is sent to the whole network.

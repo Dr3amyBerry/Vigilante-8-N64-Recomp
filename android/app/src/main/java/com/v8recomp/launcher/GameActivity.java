@@ -187,8 +187,8 @@ public final class GameActivity extends Activity
         if (gameStarted) {
             NativeBridge.nativeSurfaceCreated(holder.getSurface());
         } else if (romPath != null && userDir != null) {
-            File mods = getExternalFilesDir("mods"); // A place that can be reached with a USB cable
-            if (mods != null) NativeBridge.nativeSetMods(mods.getAbsolutePath());
+            File cars = getExternalFilesDir("cars"); // A place that can be reached with a USB cable
+            if (cars != null) NativeBridge.nativeSetCars(cars.getAbsolutePath());
             gameStarted = NativeBridge.nativeStartGame(
                     holder.getSurface(), romPath, userDir, langCode, widescreen, detail, classic);
         }

@@ -64,6 +64,9 @@ namespace v8::net {
     int players();
     int local_player();
     uint32_t seed();
+    // Fingerprint of the cars of the users, from before the session starts. The match can only have them if it is the same in all.
+    void set_content(uint32_t fingerprint);
+    bool same_content();
 
     // The platform calls it each time it reads the local controller. Short presses are kept until they are used.
     void capture(uint16_t buttons, float x, float y);

@@ -11,20 +11,26 @@ namespace v8::mods {
     struct Car {
         std::string id;               // Name of its folder
         std::string name;
+        std::string driver;           // Empty: the one of the base
         int base = 0;                 // Driver of the game that gives everything else
         int triangles = 0;            // Of the drawing, once it's cut in pieces of texture
         uint32_t color = 0;           // The most common one, as 0xRRGGBB
     };
 
-    // Folder with cars/NAME/model.obj inside. Reads all of them again. Returns how many are valid.
+    // Folder with NAME/model.obj inside. Reads all of them again. Returns how many are valid.
     int load(const std::filesystem::path& folder);
     const std::vector<Car>& cars();
+    uint32_t fingerprint();           // The same with the same files, in every device. 0: no cars.
     int find(const std::string& id);  // -1: there isn't one
 
-    // The car that a player will drive in the next match. -1: one of the game.
+    // The car that a player will drive in the next match. -1: one of the game. With V8_CAR this never changes.
     void choose(int player, int car);
     int chosen(int player);
 
     // Makes the model of a car in the memory of the game, from the one of its base. 0 if it can't.
-    uint32_t build_car(uint8_t* rdram, int car, int player, uint64_t model);
+    // place: which of the four places for cars above the memory of the game.
+    uint32_t build_car(uint8_t* rdram, int car, int place, uint64_t model);
+
+    // Draws the photo of the car over one that the game has just read. The game keeps the size.
+    void paint_photo(uint8_t* rdram, int car, uint64_t image);
 }

@@ -136,6 +136,8 @@ Lo que conviene comprobar pronto, por orden:
 24. **Los avisos del RSP deben llegar en orden.** El arreglo está en `ultramodern` y sirve para los dos juegos. Los fallos de este tipo solo salen con el equipo cargado: hay que probar con otros programas ocupando la CPU.
 25. **En la huella de la partida no pueden entrar direcciones ni canales de sonido.** Son distintos en cada aparato y no cambian nada.
 22. **Hace falta un modo rápido sin dibujar ni sonar.** `v8_catching_up` y `set_fast_refresh` sirven para reconectar, y también para llegar pronto a un punto de la partida en las pruebas.
+26. **Un juego parado no siempre está colgado.** Con tres o cuatro jugadores, el primero espera a que alguien pulse A al acabar de cargar, sin dibujar nada. Mirar la pila del hilo del juego dice en un momento si espera un botón o da vueltas.
+27. **Cuidado al dejar elegir lo que está bloqueado.** El código del menú da por hecho que no puede pasar, y tenía un bucle que solo acababa en un piloto libre.
 
 **Menús con coches.** Lo aprendido en la selección de piloto:
 
