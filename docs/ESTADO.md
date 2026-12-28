@@ -276,6 +276,26 @@ Para repetirlo, el APK permite usar `simpleperf` por USB sin root.
 
 Todo se midió con `tools/medir_android.py` en el TECNO, con pantalla completa, 60 FPS y resolución 1×.
 
+#### Selección de piloto con dos jugadores
+
+En el TECNO iba a unos 30 FPS, y los coches caían a cámara lenta: el juego avanza un paso por cuadro, así que cada cuadro tardío alarga la caída. Ahora va a 60 desde que se entra, también mientras caen. En 44 segundos cambiando de coche cada 1,5 s se procesaron entre 100 y 120 listas por segundo (cada paso son dos), casi siempre 117 o más, y se mostraron entre 59,0 y 60,5 imágenes por segundo.
+
+Había varios frenos encadenados. Al quitar uno aparecía el siguiente:
+
+- **Esperas de más.** Cada trozo de pantalla esperaba a la GPU por si leía algo dibujado antes. Ahora solo espera si de verdad lo lee (`loadsFromPairs`).
+- **Doble dibujado.** El coche se dibuja aparte y se pega en la pantalla. Se copia en la propia GPU (`copyOnlyWithinList`), y no se repite en la memoria del juego mientras nadie la lea (`skipMenuBuffers`). Si algo la necesita, se recupera de lo que se ve (`updateSkippedBuffers`).
+- **Área de dibujo.** Las pasadas se limitan a lo que cambia, en lugar de a toda la pantalla.
+- **La pantalla esperaba a la CPU.** Estos menús dibujan siempre sobre la imagen que se está mostrando. Presentar y dibujar se turnan ahora con semáforos, sin que la CPU espere a la GPU (`waitForSubmittedPicture`).
+- **Una dirección nueva por cuadro.** Mientras el coche cae, el juego guarda su imagen cada vez en un sitio distinto. Crear la textura obligaba a pararlo todo unos 20 ms.
+- **Cuadros intermedios.** Tras unos cuadros lentos, RT64 creía que el menú iba a 30 y ya no se recuperaba, igual que pasaba en las partidas.
+- **Restos del menú anterior.** El juego reutiliza la memoria de profundidad de una pantalla que ya no se ve, y cada cambio se subía a la GPU.
+
+**La memoria crecía sin parar.** Las texturas de esas direcciones no se borraban nunca: la memoria gráfica pasaba de 277 a 440 MB en 44 segundos. Ahora se borran las que llevan 120 listas sin usarse (`destroyUnusedPictures`) y se queda entre 235 y 255 MB.
+
+Comprobado: imagen igual que en el modo normal en Windows, salida del selector grabada en el TECNO, partida a 60,0 FPS y 5.400 pasos iguales en red entre el TECNO y el PC. Para volver al modo anterior, `adb shell setprop debug.v8.menus 1` y abrir de nuevo el juego. En Windows está apagado, porque ya va a 60; se enciende con `V8_MENUS=1`.
+
+Para medirlo, `debug.v8.autoplay 3` conecta un segundo mando. Una vez en el selector, al cambiarlo a `4` cae un coche cada 1,5 segundos sin tocar el teléfono. No sirve hacerlo con toques de `adb`: cada uno arranca un proceso que frena al propio juego.
+
 ### Por resolución del juego
 
 Primera arena de la demo, 30 segundos por modo:

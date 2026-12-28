@@ -12,7 +12,7 @@ El detalle técnico de cada punto está en [docs/ESTADO.md](docs/ESTADO.md).
 6. **HUD movible en Windows**: en Android ya se coloca a los lados y el usuario puede moverlo junto con los botones táctiles. En Windows va a los lados, pero falta una pantalla para moverlo.
 7. **Configurar los controles en Windows**: el teclado y el mando tienen los botones fijos, y no hay pantalla para cambiarlos ni para mover el HUD. En Android ya se puede desde el launcher.
 8. **Modo «High» del menú de pausa** en pantalla ancha: la imagen solo ocupa tres cuartos del ancho.
-9. **Menú de elegir piloto con dos jugadores**: en el TECNO va muy lento mientras caen los dos coches. **Prioridad**: el usuario lo ha señalado dos veces. Medido: entre 27 y 56 FPS, también al elegir escenario. No es por los cuadros intermedios (quitarlos no cambia nada). Lo más probable es el doble dibujado, que en los menús sigue activo porque el juego recupera de su memoria trozos del fondo.
+9. ~~**Menú de elegir piloto con dos jugadores**~~: hecho. En el TECNO va a 60 también mientras caen los coches, y ya no acumula memoria. Falta medir el menú de elegir escenario.
 10. **Combos con mando y teclado en Windows**: los botones de combo solo existen en Android, en la pantalla táctil y en el mando (L3 y R3).
 
 ## Pruebas que faltan

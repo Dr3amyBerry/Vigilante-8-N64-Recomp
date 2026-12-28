@@ -125,3 +125,10 @@ Lo que conviene comprobar pronto, por orden:
 16. **Buscar lo que depende del tiempo real antes de hacer el multijugador.** Basta con ver quién llama a `osGetCount`. En el primero, la búsqueda de caminos de los rivales tenía un límite en tiempo y otro en vueltas.
 17. **No ceder el turno entre escribir los botones y que el juego los lea.** Otro hilo puede meter una lectura del mando local y separar las partidas.
 18. **Comparar el estado paso a paso.** Un interruptor que escriba los coches en cada paso señala el paso exacto en que dos partidas se separan, y casi siempre la causa.
+
+**Menús con coches.** Lo aprendido en la selección de piloto:
+
+- La media de FPS engaña. Una animación que avanza un paso por cuadro se ve a cámara lenta aunque la media sea buena: hay que medir cada paso.
+- Mirar cuántos cuadros genera RT64. Si salen dos por cada uno del juego, está inventando cuadros intermedios y no se recuperará solo.
+- Vigilar la memoria gráfica en sesiones de casi un minuto. El motor cambia de dirección en cada cuadro, y RT64 no borra esas imágenes por su cuenta.
+- No medir con toques de `adb`: frenan el teléfono. Los botones de la prueba deben salir del propio juego.

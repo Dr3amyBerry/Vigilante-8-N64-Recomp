@@ -266,7 +266,7 @@ index 2cdcf18f3b2e1729c2ff63684329c9c26770748c..6a074206d7df15fd8e61885a5feb471d
  
          HRESULT res = CreateDXGIFactory2(dxgiFactoryFlags, IID_PPV_ARGS(&dxgiFactory));
 diff --git a/plume_render_interface.h b/plume_render_interface.h
-index 20485570540adaf0d97c50a67c8acfb13cfc8645..1bf3651dc52b6bbbb49720f5c13f532b9c9584ee 100644
+index 20485570540adaf0d97c50a67c8acfb13cfc8645..f9196794f401534d4a9de70c46305c06841d184a 100644
 --- a/plume_render_interface.h
 +++ b/plume_render_interface.h
 @@ -91,6 +91,9 @@ namespace plume {
@@ -279,8 +279,19 @@ index 20485570540adaf0d97c50a67c8acfb13cfc8645..1bf3651dc52b6bbbb49720f5c13f532b
          virtual void setVsyncEnabled(bool vsyncEnabled) = 0;
          virtual bool isVsyncEnabled() const = 0;
          virtual uint32_t getWidth() const = 0;
+@@ -136,6 +139,10 @@ namespace plume {
+         virtual void setViewports(const RenderViewport *viewports, uint32_t count) = 0;
+         virtual void setScissors(const RenderRect *scissorRects, uint32_t count) = 0;
+         virtual void setFramebuffer(const RenderFramebuffer *framebuffer) = 0;
++
++        // Limits the render passes that start from here on to a part of the framebuffer. All rendering must be contained inside of it. It's only an
++        // optimization, so backends can ignore it. An empty rectangle goes back to using the entire framebuffer.
++        virtual void setRenderArea(const RenderRect &) { }
+         virtual void setDepthBias(float depthBias, float depthBiasClamp, float slopeScaledDepthBias) = 0;
+         virtual void clearColor(uint32_t attachmentIndex = 0, RenderColor colorValue = RenderColor(), const RenderRect *clearRects = nullptr, uint32_t clearRectsCount = 0) = 0;
+         virtual void clearDepthStencil(bool clearDepth = true, bool clearStencil = true, float depthValue = 1.0f, uint32_t stencilValue = 0, const RenderRect *clearRects = nullptr, uint32_t clearRectsCount = 0) = 0;
 diff --git a/plume_vulkan.cpp b/plume_vulkan.cpp
-index f1dd5032706fe9396c42b1a25075b11ffb308a3d..57e4e6ac787011a529937e70c813ffd3d9132816 100644
+index f1dd5032706fe9396c42b1a25075b11ffb308a3d..d23234ef9d56267d56001d92033ba03e3a767aea 100644
 --- a/plume_vulkan.cpp
 +++ b/plume_vulkan.cpp
 @@ -1195,7 +1195,7 @@ namespace plume {
@@ -522,7 +533,18 @@ index f1dd5032706fe9396c42b1a25075b11ffb308a3d..57e4e6ac787011a529937e70c813ffd3
              break;
          }
          case VulkanPipeline::Type::Raytracing: {
-@@ -3208,7 +3311,15 @@ namespace plume {
+@@ -3108,6 +3211,10 @@ namespace plume {
+         }
+     }
+ 
++    void VulkanCommandList::setRenderArea(const RenderRect &renderArea) {
++        this->renderArea = renderArea;
++    }
++
+     void VulkanCommandList::setDepthBias(float depthBias, float depthBiasClamp, float slopeScaledDepthBias) {
+         vkCmdSetDepthBias(vk, depthBias, depthBiasClamp, slopeScaledDepthBias);
+     }
+@@ -3208,7 +3315,15 @@ namespace plume {
          const VulkanTexture *srcTexture = static_cast<const VulkanTexture *>(srcLocation.texture);
          const VulkanBuffer *dstBuffer = static_cast<const VulkanBuffer *>(dstLocation.buffer);
          const VulkanBuffer *srcBuffer = static_cast<const VulkanBuffer *>(srcLocation.buffer);
@@ -539,7 +561,21 @@ index f1dd5032706fe9396c42b1a25075b11ffb308a3d..57e4e6ac787011a529937e70c813ffd3
              assert(dstTexture != nullptr);
              assert(srcBuffer != nullptr);
  
-@@ -3601,11 +3712,12 @@ namespace plume {
+@@ -3476,6 +3591,13 @@ namespace plume {
+             beginInfo.framebuffer = targetFramebuffer->vk;
+             beginInfo.renderArea.extent.width = targetFramebuffer->width;
+             beginInfo.renderArea.extent.height = targetFramebuffer->height;
++
++            const RenderRect area(std::max(renderArea.left, 0), std::max(renderArea.top, 0), std::min(renderArea.right, int32_t(targetFramebuffer->width)), std::min(renderArea.bottom, int32_t(targetFramebuffer->height)));
++            if (!area.isEmpty()) {
++                beginInfo.renderArea.offset = { area.left, area.top };
++                beginInfo.renderArea.extent = { uint32_t(area.right - area.left), uint32_t(area.bottom - area.top) };
++            }
++
+             vkCmdBeginRenderPass(vk, &beginInfo, VkSubpassContents::VK_SUBPASS_CONTENTS_INLINE);
+             activeRenderPass = targetFramebuffer->renderPass;
+         }
+@@ -3601,11 +3723,12 @@ namespace plume {
          submitInfo.pCommandBuffers = commandBuffers.data();
          submitInfo.commandBufferCount = uint32_t(commandBuffers.size());
  
@@ -554,7 +590,7 @@ index f1dd5032706fe9396c42b1a25075b11ffb308a3d..57e4e6ac787011a529937e70c813ffd3
          }
  
          if (!signalSemaphoreVector.empty()) {
-@@ -3627,6 +3739,11 @@ namespace plume {
+@@ -3627,6 +3750,11 @@ namespace plume {
  
          if (res != VK_SUCCESS) {
              fprintf(stderr, "vkQueueSubmit failed with error code 0x%X.\n", res);
@@ -566,7 +602,7 @@ index f1dd5032706fe9396c42b1a25075b11ffb308a3d..57e4e6ac787011a529937e70c813ffd3
              return;
          }
      }
-@@ -3635,9 +3752,29 @@ namespace plume {
+@@ -3635,9 +3763,29 @@ namespace plume {
          assert(fence != nullptr);
  
          VulkanCommandFence *interfaceFence = static_cast<VulkanCommandFence *>(fence);
@@ -597,7 +633,7 @@ index f1dd5032706fe9396c42b1a25075b11ffb308a3d..57e4e6ac787011a529937e70c813ffd3
              return;
          }
  
-@@ -3900,6 +4037,39 @@ namespace plume {
+@@ -3900,6 +4048,39 @@ namespace plume {
          deviceFeatures.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
          deviceFeatures.pNext = featuresChain;
          vkGetPhysicalDeviceFeatures2(physicalDevice, &deviceFeatures);
@@ -637,7 +673,7 @@ index f1dd5032706fe9396c42b1a25075b11ffb308a3d..57e4e6ac787011a529937e70c813ffd3
  
          // Check for properties.
          if (rayTracingFound) {
-@@ -4154,6 +4324,38 @@ namespace plume {
+@@ -4154,6 +4335,38 @@ namespace plume {
          if (!nullDescriptorSupported) {
              nullBuffer = createBuffer(RenderBufferDesc::DefaultBuffer(16, RenderBufferFlag::VERTEX));
          }
@@ -676,7 +712,7 @@ index f1dd5032706fe9396c42b1a25075b11ffb308a3d..57e4e6ac787011a529937e70c813ffd3
      }
  
      VulkanDevice::~VulkanDevice() {
-@@ -4429,7 +4631,31 @@ namespace plume {
+@@ -4429,7 +4642,31 @@ namespace plume {
          }
      }
  
@@ -709,7 +745,7 @@ index f1dd5032706fe9396c42b1a25075b11ffb308a3d..57e4e6ac787011a529937e70c813ffd3
  
          if (allocator != VK_NULL_HANDLE) {
 diff --git a/plume_vulkan.h b/plume_vulkan.h
-index 0a1edbe31df57f614314d0d076c1c6051074de60..0e5919bf384c9d850673af2e04560116c4ca3764 100644
+index 0a1edbe31df57f614314d0d076c1c6051074de60..1464ef1175eb9edac94b57dd162c36c9de71d8d3 100644
 --- a/plume_vulkan.h
 +++ b/plume_vulkan.h
 @@ -248,6 +248,7 @@ namespace plume {
@@ -720,7 +756,23 @@ index 0a1edbe31df57f614314d0d076c1c6051074de60..0e5919bf384c9d850673af2e04560116
          void setVsyncEnabled(bool vsyncEnabled) override;
          bool isVsyncEnabled() const override;
          uint32_t getWidth() const override;
-@@ -407,6 +408,7 @@ namespace plume {
+@@ -298,6 +299,7 @@ namespace plume {
+         VkCommandPool commandPool = VK_NULL_HANDLE;
+         VulkanCommandQueue *queue = nullptr;
+         const VulkanFramebuffer *targetFramebuffer = nullptr;
++        RenderRect renderArea;
+         const VulkanPipelineLayout *activeComputePipelineLayout = nullptr;
+         const VulkanPipelineLayout *activeGraphicsPipelineLayout = nullptr;
+         const VulkanPipelineLayout *activeRaytracingPipelineLayout = nullptr;
+@@ -328,6 +330,7 @@ namespace plume {
+         void setViewports(const RenderViewport *viewports, uint32_t count) override;
+         void setScissors(const RenderRect *scissorRects, uint32_t count) override;
+         void setFramebuffer(const RenderFramebuffer *framebuffer) override;
++        void setRenderArea(const RenderRect &renderArea) override;
+         void setDepthBias(float depthBias, float depthBiasClamp, float slopeScaledDepthBias) override;
+         void clearColor(uint32_t attachmentIndex, RenderColor colorValue, const RenderRect *clearRects, uint32_t clearRectsCount) override;
+         void clearDepthStencil(bool clearDepth, bool clearStencil, float depthValue, uint32_t stencilValue, const RenderRect *clearRects, uint32_t clearRectsCount) override;
+@@ -407,6 +410,7 @@ namespace plume {
          VulkanInterface *renderInterface = nullptr;
          VkPhysicalDevice physicalDevice = VK_NULL_HANDLE;
          VkPhysicalDeviceProperties physicalDeviceProperties = {};
@@ -728,7 +780,7 @@ index 0a1edbe31df57f614314d0d076c1c6051074de60..0e5919bf384c9d850673af2e04560116
          VmaAllocator allocator = VK_NULL_HANDLE;
          uint32_t queueFamilyIndices[3] = {};
          std::vector<VulkanQueueFamily> queueFamilies;
-@@ -417,6 +419,13 @@ namespace plume {
+@@ -417,6 +421,13 @@ namespace plume {
          std::unique_ptr<RenderBuffer> nullBuffer;
          bool loadStoreOpNoneSupported = false;
          bool nullDescriptorSupported = false;

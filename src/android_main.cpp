@@ -254,22 +254,45 @@ namespace {
 
     void input_poll() {}
 
+    char test_driver() {
+        static const char mode = [] {
+            char value[PROP_VALUE_MAX] = {};
+            return __system_property_get("debug.v8.autoplay", value) > 0 ? value[0] : '0';
+        }();
+        return mode;
+    }
+
+    // Once debug.v8.autoplay changes to 4, presses right on each controller by turns, with time to see every car land.
+    void selector_test(int controller_num, uint16_t& buttons) {
+        char value[PROP_VALUE_MAX] = {};
+        if ((__system_property_get("debug.v8.autoplay", value) <= 0) || (value[0] != '4')) return;
+        constexpr int change_ticks = 180, press_ticks = 6;
+        const auto now = std::chrono::steady_clock::now().time_since_epoch();
+        const int64_t tick = std::chrono::duration_cast<std::chrono::milliseconds>(now).count() * 60 / 1000;
+        buttons = ((tick + controller_num * change_ticks / 2) % change_ticks < press_ticks) ? 0x0100 : 0;
+    }
+
     bool input_get(int controller_num, uint16_t* buttons, float* x, float* y) {
         *buttons = 0;
         *x = *y = 0.0f;
         // The buttons of the other players come from the network, but the game has to see their controllers.
-        if (controller_num != 0) return controller_num < v8::net::players();
+        if (controller_num != 0) {
+            const bool selector = (test_driver() == '3') && (controller_num == 1);
+            if (selector) selector_test(controller_num, *buttons);
+            return selector || (controller_num < v8::net::players());
+        }
         // A tap shorter than a frame would be over before the game looks at the buttons.
         *buttons = static_cast<uint16_t>(g_input_pressed.exchange(0) | g_input_buttons.load());
         *x = g_input_x.load(std::memory_order_relaxed);
         *y = g_input_y.load(std::memory_order_relaxed);
         // Test driver: adb shell setprop debug.v8.autoplay 1, then reopen the game.
         // 2 only walks through the menus and then leaves the controls to the touch screen.
-        static const char autoplay = [] {
-            char value[PROP_VALUE_MAX] = {};
-            return __system_property_get("debug.v8.autoplay", value) > 0 ? value[0] : '0';
-        }();
-        if (autoplay == '1' || autoplay == '2') {
+        // 3 connects a second controller to measure how the cars fall in the driver selection.
+        const char autoplay = test_driver();
+        if (autoplay == '3') {
+            selector_test(0, *buttons);
+        }
+        else if (autoplay == '1' || autoplay == '2') {
             static const auto start = std::chrono::steady_clock::now();
             const std::chrono::duration<double> elapsed = std::chrono::steady_clock::now() - start;
             const int tick = static_cast<int>(elapsed.count() * 60.0);
@@ -286,7 +309,7 @@ namespace {
         if (controller_num == 0) {
             return { ultramodern::input::Device::Controller, ultramodern::input::Pak::RumblePak };
         }
-        if (controller_num < v8::net::players()) return { ultramodern::input::Device::Controller, ultramodern::input::Pak::None };
+        if ((controller_num < v8::net::players()) || ((controller_num == 1) && (test_driver() == '3'))) return { ultramodern::input::Device::Controller, ultramodern::input::Pak::None };
         return { ultramodern::input::Device::None, ultramodern::input::Pak::None };
     }
 

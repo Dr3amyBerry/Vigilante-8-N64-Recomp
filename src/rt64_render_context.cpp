@@ -233,7 +233,16 @@ namespace v8 {
             g_depth_probe = &app->state->depthProbe;
             app->setFullScreen(cur_cfg.wm_option == ultramodern::renderer::WindowMode::Fullscreen);
             app->enhancementConfig.presentation.mode = RT64::EnhancementConfiguration::Presentation::Mode::Console;
-            app->emulatorConfig.framebuffer.copyWithGPU = false;
+#ifdef __ANDROID__
+            const bool fastMenus = (RT64::developerSwitch("debug.v8.menus", "V8_MENUS") == 0);
+#else
+            const bool fastMenus = (RT64::developerSwitch("debug.v8.menus", "V8_MENUS") != 0);
+#endif
+            // The menus draw the cars on their own and use them as textures. Copying them on the GPU is only right for what was drawn by
+            // the same display list: the game reuses that memory, and the title loses its logo if older contents are taken from there.
+            app->emulatorConfig.framebuffer.copyWithGPU = fastMenus;
+            app->emulatorConfig.framebuffer.copyOnlyWithinList = true;
+            app->emulatorConfig.framebuffer.skipMenuBuffers = fastMenus;
 #ifdef __ANDROID__
             // Rendering the scene a second time for the game's memory halves the frame rate. The switch brings it back for comparisons.
             app->emulatorConfig.framebuffer.skipDisplayBuffers = (RT64::developerSwitch("debug.v8.copia", "V8_COPIA") == 0);
@@ -292,7 +301,9 @@ namespace v8 {
             // A match always aims for 60. Otherwise a few slow frames in a row make RT64 take it for a game that runs at 30: it
             // starts generating frames in between, which is slower, and the match can't get back to full speed.
             const bool match = v8_match_running();
-            app->state->extended.refreshRate = match ? 60 : UINT16_MAX;
+            // The same happens in the driver selection, where the cars fell in slow motion.
+            const bool selection = (app->state->pictureWorkloads >= RT64::State::MinimumPictureWorkloads);
+            app->state->extended.refreshRate = (match || selection) ? 60 : UINT16_MAX;
             // Menus draw over the memory of other pictures, so they keep the original timing.
             ultramodern::set_show_on_swap(match);
             app->processDisplayLists(app->core.RDRAM, task->t.data_ptr & 0x3FFFFFF, 0, true);
