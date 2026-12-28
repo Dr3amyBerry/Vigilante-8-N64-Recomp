@@ -148,6 +148,7 @@ Lo que conviene comprobar pronto, por orden:
 35. **Un archivo del juego se cambia al abrirlo.** Basta con enganchar la búsqueda y la lectura del cartucho y dar una dirección más allá del final. Sirve para cualquier archivo, sin tocar el código que lo interpreta.
 36. **Las arenas son datos casi del todo.** Terreno, suelo, salidas, armas y mapa de la IA van en el `.EXP`; el formato está en [PISTAS_PROPIAS](PISTAS_PROPIAS.md). Primero hay que mirar si la segunda parte usa los mismos trozos.
 37. **Los menús se alargan sin rehacerlos.** Las arenas y los pilotos salen de una lista y una tabla. Copiarlas fuera de la memoria del juego, con lo nuevo al final, basta para añadir entradas en todos los modos y también en red.
+38. **El editor de pistas no sabe nada del juego.** `v8_track_editor.cpp` guarda dibujos y un `track.json`. Si la segunda parte usa el mismo formato de arena, solo cambian la lista de bases y `build` en `v8_track.cpp`.
 
 **Menús con coches.** Lo aprendido en la selección de piloto:
 

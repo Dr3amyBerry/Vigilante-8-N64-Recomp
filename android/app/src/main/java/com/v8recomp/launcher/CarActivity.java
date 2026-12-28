@@ -39,9 +39,10 @@ import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
-/** Editor of the car that ModsActivity has opened. It shows the rows that the native part describes. */
+/** Editor of the car or the track that ModsActivity has opened. It shows the rows that the native part describes. */
 public final class CarActivity extends Activity {
-    static final String EXTRA_CAR = "car";
+    static final String EXTRA_CAR = "car", EXTRA_TRACKS = "tracks";
+    private static final int DATA = 6, WEAPONS = 2; // Sections of a car
     private static final int PICK_FILE = 1;
 
     private final Handler handler = new Handler(Looper.getMainLooper());
@@ -53,7 +54,7 @@ public final class CarActivity extends Activity {
     private Button[] tabs;
     private Button save;
     private int section, picking;
-    private boolean busy, changed;
+    private boolean busy, changed, tracks;
     private String notice = "", shape = "";
     private AudioTrack track;
 
@@ -64,7 +65,9 @@ public final class CarActivity extends Activity {
         super.onCreate(state);
         style = new LauncherStyle(this, getIntent().getIntExtra(GameActivity.EXTRA_LANG, NativeBridge.LANG_ES)
                 == NativeBridge.LANG_ES);
-        File cars = getExternalFilesDir("cars");
+        tracks = getIntent().getBooleanExtra(EXTRA_TRACKS, false);
+        File cars = getExternalFilesDir(tracks ? "tracks" : "cars");
+        CarEditor.nativeTracks(tracks);
         String first = CarEditor.text(CarEditor.nativeDescribe(0));
         if (cars == null || first.startsWith("\t\t")) { // The system closed the app and the car is gone
             finish();
@@ -99,19 +102,23 @@ public final class CarActivity extends Activity {
         note.setPadding(0, style.dp(4), 0, 0);
         left.addView(note);
         LinearLayout buttons = new LinearLayout(this);
-        save = style.button(buttons, true, v -> work(CarEditor::nativeSave, style.label("Guardado. Ya está en el selector del juego.",
+        save = style.button(buttons, true, v -> work(CarEditor::nativeSave, tracks ? style.label("Guardada. Ya está en el menú de escenarios.",
+                "Saved. It's already in the menu of arenas.") : style.label("Guardado. Ya está en el selector del juego.",
                 "Saved. It's already in the selection screen of the game.")));
         save.setText(style.label("Guardar", "Save"));
         Button back = style.button(buttons, false, v -> onBackPressed());
         back.setText(style.label("Volver", "Back"));
         String id = getIntent().getStringExtra(EXTRA_CAR);
         Button remove = style.button(buttons, false, v -> ask(style.label("Se borrará del teléfono.", "It will be deleted from the phone."), style.label("Borrar", "Delete"), () -> {
-            CarEditor.nativeRemove(CarEditor.bytes(getExternalFilesDir("cars").getAbsolutePath()), CarEditor.bytes(id));
+            CarEditor.nativeRemove(CarEditor.bytes(getExternalFilesDir(tracks ? "tracks" : "cars").getAbsolutePath()), CarEditor.bytes(id));
             finish();
         }));
         remove.setText(style.label("Borrar", "Delete"));
         remove.setVisibility(id == null ? View.GONE : View.VISIBLE);
-        for (Button button : new Button[]{save, back, remove}) {
+        Button undo = style.button(buttons, false, v -> work(() -> CarEditor.nativePress(CarEditor.UNDO), ""));
+        undo.setText(style.label("Deshacer", "Undo"));
+        undo.setVisibility(tracks ? View.VISIBLE : View.GONE);
+        for (Button button : new Button[]{save, back, remove, undo}) {
             LinearLayout.LayoutParams place = new LinearLayout.LayoutParams(0, style.dp(44), 1);
             place.setMargins(0, style.dp(4), style.dp(6), 0);
             button.setMinHeight(0);
@@ -131,7 +138,7 @@ public final class CarActivity extends Activity {
         tabs = new Button[names.length];
         LinearLayout line = null;
         for (int i = 0; i < names.length; i++) {
-            if (i == 0 || i == 4) right.addView(line = new LinearLayout(this));
+            if (i == 0 || (i == 4 && names.length > 5)) right.addView(line = new LinearLayout(this));
             int index = i;
             tabs[i] = style.button(line, false, v -> {
                 section = index;
@@ -339,7 +346,7 @@ public final class CarActivity extends Activity {
         Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
         intent.addCategory(Intent.CATEGORY_OPENABLE);
         // A script has no type of its own.
-        intent.setType(shape.startsWith("5 ") ? "image/*" : shape.startsWith("2 ") ? "*/*" : "audio/*");
+        intent.setType(tracks || section == DATA ? "image/*" : section == WEAPONS ? "*/*" : "audio/*");
         startActivityForResult(intent, PICK_FILE);
     }
 
@@ -373,13 +380,15 @@ public final class CarActivity extends Activity {
         track.play();
     }
 
-    /** The car. One finger turns it and two bring it closer. */
+    /** The car, or the track. One finger turns it, or paints the ground. Two bring it closer, move the track and turn it. */
     private final class CarView extends View {
         private final Paint smooth = new Paint(Paint.FILTER_BITMAP_FLAG);
         private final ScaleGestureDetector pinch;
         private Bitmap picture;
         private int[] pixels;
-        private float x, y;
+        private float x, y, angle, apart;
+        private boolean waiting, painting, several, known; // A finger isn't painting until it moves: another one can be coming
+        private final float slop = style.dp(6);
 
         CarView() {
             super(CarActivity.this);
@@ -410,8 +419,71 @@ public final class CarActivity extends Activity {
             canvas.drawBitmap(picture, null, new Rect(0, 0, getWidth(), getHeight()), smooth);
         }
 
+        private boolean paint(float px, float py, int moment) {
+            if (busy) return false;
+            boolean done = CarEditor.nativePaint(px / getWidth(), py / getHeight(), (float) getWidth() / getHeight(), section, moment);
+            invalidate();
+            return done;
+        }
+
+        private void leave() {
+            if (painting) {
+                paint(x, y, 2);
+                refresh();
+            }
+            painting = waiting = false;
+        }
+
+        private boolean touchTrack(MotionEvent event) {
+            int action = event.getActionMasked();
+            if (event.getPointerCount() > 1) {
+                leave();
+                float cx = (event.getX(0) + event.getX(1)) / 2, cy = (event.getY(0) + event.getY(1)) / 2;
+                float dx = event.getX(1) - event.getX(0), dy = event.getY(1) - event.getY(0);
+                float now = (float) Math.toDegrees(Math.atan2(dy, dx)), far = Math.max(style.dp(30), (float) Math.hypot(dx, dy));
+                if (known && action == MotionEvent.ACTION_MOVE && !busy) {
+                    CarEditor.nativeZoom(far / apart);
+                    CarEditor.nativePan((cx - x) / getWidth(), (cy - y) / getHeight());
+                    float turned = now - angle;
+                    if (Math.abs(turned) < 40) CarEditor.nativeTurn(-turned / 220f, 0);
+                    invalidate();
+                }
+                several = true; // Until all of them leave
+                known = action != MotionEvent.ACTION_POINTER_UP; // The fingers that are left could be others
+                x = cx;
+                y = cy;
+                angle = now;
+                apart = far;
+                return true;
+            }
+            float px = event.getX(), py = event.getY();
+            if (action == MotionEvent.ACTION_DOWN) {
+                several = known = false;
+                waiting = true;
+                x = px;
+                y = py;
+                return true;
+            }
+            if (several) return true;
+            if (waiting && (action == MotionEvent.ACTION_UP || Math.hypot(px - x, py - y) > slop)) {
+                waiting = false;
+                painting = paint(x, y, 0);
+            }
+            if (waiting) return true;
+            if (action == MotionEvent.ACTION_MOVE) {
+                if (painting) paint(px, py, 1);
+                else if (!busy) CarEditor.nativeTurn((px - x) / getWidth(), (py - y) / getHeight());
+                invalidate();
+            }
+            x = px;
+            y = py;
+            if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) leave();
+            return true;
+        }
+
         @Override
         public boolean onTouchEvent(MotionEvent event) {
+            if (tracks) return touchTrack(event);
             pinch.onTouchEvent(event);
             if (event.getActionMasked() == MotionEvent.ACTION_MOVE && event.getPointerCount() == 1 && !pinch.isInProgress() && !busy) {
                 CarEditor.nativeTurn((event.getX() - x) / getWidth(), (event.getY() - y) / getHeight());

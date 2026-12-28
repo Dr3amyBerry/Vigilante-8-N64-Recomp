@@ -36,6 +36,10 @@ Si alguien pierde la señal o se le cierra el juego, la partida sigue y puede vo
 
 En **Mods**, dentro del launcher, se importa un modelo `.glb`, `.fbx`, `.obj` o `.zip`, se coloca viéndolo en 3D, se le reducen los polígonos y se le pone nombre, foto, arma especial, sonidos y física. Quien sepa programar un poco puede hacer un arma especial nueva en Lua. Sale en el selector como un coche más, y en red se comparte solo con los demás jugadores. Ver [Coches propios](docs/COCHES_PROPIOS.md) y [Programa tu arma especial](docs/ESPECIALES_LUA.md).
 
+## Pistas propias
+
+En **Mods → Pistas** se pinta una pista nueva (terreno, suelo, salidas y armas) o se importa el terreno de un modelo 3D o de una imagen de alturas. Sale en el menú de escenarios, detrás de las 11 arenas, y en red también se comparte sola. Ver [Pistas propias](docs/PISTAS_PROPIAS.md).
+
 ## Integración
 
 | Ruta | Función |
@@ -49,6 +53,7 @@ En **Mods**, dentro del launcher, se importa un modelo `.glb`, `.fbx`, `.obj` o 
 | `src/v8_car.cpp` y `src/v8_mods.cpp` | Lectura de los coches propios y su paso al juego |
 | `src/v8_track.cpp` | Pistas propias. Ver [Pistas propias](docs/PISTAS_PROPIAS.md) |
 | `src/v8_import.cpp` y `src/v8_editor.cpp` | Importador y editor de coches de los dos launchers |
+| `src/v8_track_editor.cpp` | Editor de pistas de los dos launchers |
 | `src/v8_script.cpp` y `src/v8_special.cpp` | Armas especiales en Lua: el script encerrado y su unión con el juego |
 | `src/rt64_render_context.cpp` | Configuración gráfica y presentación de cuadros |
 | `patches/` | Cambios propios sobre N64Recomp, N64ModernRuntime, RT64, plume y zstd |

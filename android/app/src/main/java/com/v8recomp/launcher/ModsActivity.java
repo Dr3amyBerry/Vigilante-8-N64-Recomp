@@ -7,6 +7,7 @@ import android.database.Cursor;
 import android.net.Uri;
 import android.os.Bundle;
 import android.provider.OpenableColumns;
+import android.view.View;
 import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -19,16 +20,16 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 
-/** The cars of the user: chooses one for the editor, or brings a new one from a file. */
+/** The cars and the tracks of the user: chooses one for the editor, or brings a new one from a file. */
 public final class ModsActivity extends Activity {
     private static final int PICK_MODEL = 1;
     private static final long BIGGEST = 192L * 1024 * 1024;
 
     private LauncherStyle style;
     private File cars;
-    private boolean busy;
-    private Button bring;
-    private TextView message, heading;
+    private boolean busy, tracks;
+    private Button bring, create, showCars, showTracks;
+    private TextView message, heading, advice;
     private LinearLayout list;
 
     @Override
@@ -36,15 +37,18 @@ public final class ModsActivity extends Activity {
         super.onCreate(state);
         style = new LauncherStyle(this, getIntent().getIntExtra(GameActivity.EXTRA_LANG, NativeBridge.LANG_ES)
                 == NativeBridge.LANG_ES);
-        cars = getExternalFilesDir("cars"); // The game reads the same folder
         LinearLayout row = style.screen();
         LinearLayout left = style.column(row, 1.1f);
         style.title(left, "MODS", 40);
-        TextView subtitle = style.text(14, LauncherStyle.AMBER);
-        subtitle.setText(style.label("Coches", "Cars"));
-        left.addView(subtitle);
+        LinearLayout kinds = new LinearLayout(this);
+        left.addView(kinds, new LinearLayout.LayoutParams(-2, -2));
+        showCars = kind(kinds, style.label("Coches", "Cars"), false);
+        showTracks = kind(kinds, style.label("Pistas", "Tracks"), true);
+        create = style.button(left, true, v -> work("", () ->
+                CarEditor.text(CarEditor.nativeCreate(CarEditor.bytes(cars.getAbsolutePath()))), null));
+        create.setText(style.label("Pista nueva", "New track"));
+        style.narrow(create);
         bring = style.button(left, true, v -> pick());
-        bring.setText(style.label("Importar coche", "Import a car"));
         style.narrow(bring);
         Button back = style.button(left, false, v -> finish());
         back.setText(style.label("Volver", "Back"));
@@ -58,15 +62,47 @@ public final class ModsActivity extends Activity {
         list = new LinearLayout(this);
         list.setOrientation(LinearLayout.VERTICAL);
         right.addView(list);
-        TextView advice = style.text(13, LauncherStyle.GRAY);
+        advice = style.text(13, LauncherStyle.GRAY);
         advice.setPadding(0, style.dp(12), 0, 0);
-        advice.setText(style.label("En el juego salen en el selector, después del último piloto.\n"
+        right.addView(advice);
+        show(state != null && state.getBoolean(CarActivity.EXTRA_TRACKS));
+        bring.requestFocus();
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle state) {
+        super.onSaveInstanceState(state);
+        state.putBoolean(CarActivity.EXTRA_TRACKS, tracks);
+    }
+
+    private Button kind(LinearLayout line, String name, boolean isTracks) {
+        Button button = style.button(line, false, v -> {
+            if (busy) return;
+            show(isTracks);
+            showCars();
+        });
+        button.setText(name);
+        LinearLayout.LayoutParams place = new LinearLayout.LayoutParams(style.dp(118), style.dp(44));
+        place.setMargins(0, style.dp(6), style.dp(8), 0);
+        button.setMinHeight(0);
+        button.setLayoutParams(place);
+        return button;
+    }
+
+    private void show(boolean isTracks) {
+        tracks = isTracks;
+        cars = getExternalFilesDir(tracks ? "tracks" : "cars"); // The game reads the same folder
+        showCars.setTextColor(tracks ? LauncherStyle.WHITE : LauncherStyle.AMBER);
+        showTracks.setTextColor(tracks ? LauncherStyle.AMBER : LauncherStyle.WHITE);
+        create.setVisibility(tracks ? View.VISIBLE : View.GONE);
+        bring.setText(tracks ? style.label("Importar un terreno", "Import a terrain") : style.label("Importar coche", "Import a car"));
+        advice.setText(tracks ? style.label("En el juego salen en el menú de escenarios, después de las once arenas.",
+                "In the game they are in the menu of arenas, after the eleven ones.")
+                : style.label("En el juego salen en el selector, después del último piloto.\n"
                         + "Para modelar o arreglar una malla: Whisk3D en el teléfono, o Blender en un PC.",
                 "In the game they are in the selection screen, after the last driver.\n"
                         + "To model or repair a mesh: Whisk3D on the phone, or Blender on a PC."));
-        right.addView(advice);
         say("");
-        bring.requestFocus();
     }
 
     @Override
@@ -83,15 +119,18 @@ public final class ModsActivity extends Activity {
 
     private void say(String text) {
         message.setTextColor(text.isEmpty() ? LauncherStyle.GRAY : LauncherStyle.AMBER);
-        message.setText(!text.isEmpty() ? text : style.label(
+        message.setText(!text.isEmpty() ? text : tracks ? style.label(
+                "Vale un modelo .glb, .fbx, .obj o .zip, o un dibujo con las alturas en grises.",
+                "A .glb, .fbx, .obj or .zip model, or an image with the heights in greys.") : style.label(
                 "Vale un modelo .glb, .fbx o un .zip con todo. De un .obj, elige a la vez el .obj, el .mtl y sus imágenes.",
                 "A .glb or .fbx model, or a .zip with everything. For an .obj, choose the .obj, the .mtl and its images together."));
     }
 
     private void showCars() {
+        CarEditor.nativeTracks(tracks);
         String[] lines = cars == null ? new String[]{""}
                 : CarEditor.text(CarEditor.nativeList(CarEditor.bytes(cars.getAbsolutePath()), style.label("1", "").equals("1"))).split("\n");
-        heading.setText(style.label("Tus coches · ", "Your cars · ") + (lines.length - 1));
+        heading.setText((tracks ? style.label("Tus pistas · ", "Your tracks · ") : style.label("Tus coches · ", "Your cars · ")) + (lines.length - 1));
         list.removeAllViews();
         for (int i = 1; i < lines.length; i++) {
             String[] parts = lines[i].split("\t", -1);
@@ -173,9 +212,10 @@ public final class ModsActivity extends Activity {
 
     /** id: folder of the car, or null for a new one. */
     private void work(String what, Task task, String id) {
-        if (busy) return;
+        if (busy || cars == null) return;
         busy = true;
         bring.setEnabled(false);
+        create.setEnabled(false);
         say(what);
         new Thread(() -> {
             String problem = task.run();
@@ -183,10 +223,12 @@ public final class ModsActivity extends Activity {
                 busy = false;
                 if (isDestroyed() || isFinishing()) return;
                 bring.setEnabled(true);
+                create.setEnabled(true);
                 say(problem);
                 if (!problem.isEmpty()) return;
                 Intent intent = new Intent(this, CarActivity.class);
                 intent.putExtras(getIntent());
+                intent.putExtra(CarActivity.EXTRA_TRACKS, tracks);
                 if (id != null) intent.putExtra(CarActivity.EXTRA_CAR, id);
                 startActivity(intent);
             });

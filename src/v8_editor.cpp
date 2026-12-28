@@ -1,10 +1,11 @@
-#include "v8_editor.h"
-#include "v8_car.h"
+#include "v8_editor_tools.h"
+#include "v8_track_editor.h"
 #include "v8_script.h"
 #include "json/json.hpp"
 #include "meshoptimizer.h"
 #include "miniz.h"
 
+#include <atomic>
 #include <cstdio>
 #include <cstring>
 #include <fstream>
@@ -12,54 +13,10 @@
 #include <numeric>
 #include <unordered_map>
 
-namespace {
-    using namespace v8::car;
-    using namespace v8::editor;
-    using nlohmann::json;
-
-    enum Id { TURN = 1, TILT, YAW, PITCH, ROLL, SIZE, HEIGHT, FORWARD, WHEEL_MODE, FRONT_AXLE, BACK_AXLE, FRONT_WIDTH, BACK_WIDTH,
-        SPECIAL, SCRIPT, GUNS_HEIGHT, GUNS_FORWARD, SPECIAL_HEIGHT, SPECIAL_FORWARD, SPECIAL_SIDE, TRIANGLES, SIDES, NAME, DRIVER, PHOTO, BASE, ENGINE_SOUND, VOICE_SOUND, SHOT_SOUND, LIKE_BASE,
-        FIRST_TRAIT = 100, FIRST_PART = 1000 };
-    enum Role { BODY, WHEEL, HIDDEN, GUN, BULLET }; // The last two, only with a script
-    constexpr size_t kGunFaces = 1000, kShotFaces = 300;
-    constexpr int kFewest = 300, kMost = 8000, kAdvised = 4000;
-    constexpr size_t kMostParts = 60; // In the list: the ones with most triangles
-    constexpr size_t kMostSaved = 256 * 1024 * 1024; // original.zip
-
-    struct Axles { float front = 0, back = 0, front_width = 0, back_width = 0, front_height = 0, back_height = 0; }; // In lengths of the body, from its center
-
-    struct State {
-        std::filesystem::path cars;
-        std::string id;               // Folder. Empty: it has never been saved.
-        bool open = false, changed = false;
-        Files original;               // What was imported, to be able to go back to all its triangles
-        std::string original_name;
-        Model model;
-        std::vector<int> role;        // Of each part
-        std::vector<int> listed;      // Parts of the list
-        Files images;
-        json car;                     // car.json
-        Files extra;                  // Photo and sounds
-        Vec turn[3] = { { 1, 0, 0 }, { 0, 1, 0 }, { 0, 0, 1 } };
-        int wanted = kAdvised, sides = 0;
-        bool own_axles = false;
-        Axles axles;
-
-        std::vector<Face> body;       // What can be seen of it, with some tens of thousands of triangles at most
-        std::vector<Face> reduced;    // What is left of the body
-        std::vector<Face> gun, shot;  // The special weapon and its shot
-        std::vector<Material> skins;  // Its materials, with the images that it will have
-        Files pictures;
-        std::map<std::string, std::vector<Tile>> tiles;
-        Files made;
-        Loaded ready;
-        std::string problem;
-        std::vector<std::string> written; // Files of the last time
-    };
-    State g;
-    std::mutex g_mutex;
-    bool g_spanish = true;
-    float g_yaw = 215.0f, g_pitch = 18.0f, g_zoom = 1.0f;
+namespace v8::editor::tools {
+    static bool g_spanish = true;
+    void speak(bool spanish) { g_spanish = spanish; }
+    bool spanish() { return g_spanish; }
 
     std::string label(const char* es, const char* en) { return g_spanish ? es : en; }
 
@@ -106,6 +63,130 @@ namespace {
         const size_t from = result.find_first_not_of(' '), to = result.find_last_not_of(' ');
         return from == std::string::npos ? std::string() : result.substr(from, to - from + 1);
     }
+
+    std::string png(const std::vector<uint8_t>& pixels, int width, int height) {
+        size_t size = 0;
+        void* data = tdefl_write_image_to_png_file_in_memory_ex(pixels.data(), width, height, 3, &size, 9, MZ_FALSE);
+        std::string text(static_cast<const char*>(data), data != nullptr ? size : 0);
+        mz_free(data);
+        return text;
+    }
+
+    std::vector<uint8_t> smaller(const Image& image, int width, int height) {
+        std::vector<uint8_t> pixels;
+        pixels.reserve(size_t(width) * height * 3);
+        for (int y = 0; y < height; y++) for (int x = 0; x < width; x++) {
+            const auto c = average(image.pixels.data(), image.width, image.height, int(int64_t(x) * image.width / width), int(int64_t(y) * image.height / height), int(int64_t(x + 1) * image.width / width), int(int64_t(y + 1) * image.height / height));
+            pixels.insert(pixels.end(), c.begin(), c.end());
+        }
+        return pixels;
+    }
+
+    Reader finder(const Files& files) {
+        return [&files](const std::string& name, std::string& data) {
+            for (const auto& [other, content] : files) if (lower(other) == lower(name)) { data = content; return true; }
+            return false;
+        };
+    }
+
+    // The model that a .zip or a folder has. The biggest one, if there are several.
+    std::string main_file(const Files& files) {
+        std::string best;
+        size_t size = 0;
+        for (const auto& [name, data] : files) {
+            const std::string low = lower(name);
+            const auto ends = [&](const char* kind) { return low.size() > std::strlen(kind) && low.compare(low.size() - std::strlen(kind), std::string::npos, kind) == 0; };
+            if (!ends(".glb") && !ends(".gltf") && !ends(".fbx") && !ends(".obj")) continue;
+            const size_t weight = data.size() + (ends(".gltf") ? 1u << 28 : 0); // Its weight is in another file
+            if (weight > size) { size = weight; best = name; }
+        }
+        return best;
+    }
+
+    std::filesystem::path path_of(const std::filesystem::path& folder, const std::string& name) { return folder / std::filesystem::u8path(name); }
+
+    // Each file only gets its name once it's complete.
+    std::string write_files(const std::filesystem::path& folder, const Files& files) {
+        std::error_code error;
+        std::filesystem::create_directories(folder, error);
+        for (const auto& [name, data] : files) {
+            const std::filesystem::path path = path_of(folder, name), part = path_of(folder, name + ".part");
+            bool done;
+            {
+                std::ofstream out(part, std::ios::binary);
+                out.write(data.data(), std::streamsize(data.size()));
+                done = out.good();
+            }
+            if (done) std::filesystem::rename(part, path, error);
+            if (!done || error) {
+                std::filesystem::remove(part, error);
+                return label("No se pudo guardar. ¿Queda espacio?", "It couldn't be saved. Is there any space left?");
+            }
+        }
+        return {};
+    }
+
+    std::string new_folder(const std::filesystem::path& parent, const std::string& title, const std::string& usual) {
+        std::string id;
+        for (char c : lower(title)) id += (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') ? c : '_';
+        if (id.empty()) id = usual;
+        // Some names mean a device in Windows.
+        for (const char* device : { "con", "prn", "aux", "nul", "com", "lpt" }) if (id.compare(0, 3, device) == 0 && id.size() <= 4) id += "_" + usual;
+        std::string made = id;
+        std::error_code error;
+        for (int i = 2; std::filesystem::exists(path_of(parent, made), error); i++) made = id + "_" + std::to_string(i);
+        return made;
+    }
+}
+
+namespace {
+    using namespace v8::car;
+    using namespace v8::editor;
+    using namespace v8::editor::tools;
+    using nlohmann::json;
+
+    enum Id { TURN = 1, TILT, YAW, PITCH, ROLL, SIZE, HEIGHT, FORWARD, WHEEL_MODE, FRONT_AXLE, BACK_AXLE, FRONT_WIDTH, BACK_WIDTH,
+        SPECIAL, SCRIPT, GUNS_HEIGHT, GUNS_FORWARD, SPECIAL_HEIGHT, SPECIAL_FORWARD, SPECIAL_SIDE, TRIANGLES, SIDES, NAME, DRIVER, PHOTO, BASE, ENGINE_SOUND, VOICE_SOUND, SHOT_SOUND, LIKE_BASE,
+        FIRST_TRAIT = 100, FIRST_PART = 1000 };
+    enum Role { BODY, WHEEL, HIDDEN, GUN, BULLET }; // The last two, only with a script
+    constexpr size_t kGunFaces = 1000, kShotFaces = 300;
+    constexpr int kFewest = 300, kMost = 8000, kAdvised = 4000;
+    constexpr size_t kMostParts = 60; // In the list: the ones with most triangles
+    constexpr size_t kMostSaved = 256 * 1024 * 1024; // original.zip
+
+    struct Axles { float front = 0, back = 0, front_width = 0, back_width = 0, front_height = 0, back_height = 0; }; // In lengths of the body, from its center
+
+    struct State {
+        std::filesystem::path cars;
+        std::string id;               // Folder. Empty: it has never been saved.
+        bool open = false, changed = false;
+        Files original;               // What was imported, to be able to go back to all its triangles
+        std::string original_name;
+        Model model;
+        std::vector<int> role;        // Of each part
+        std::vector<int> listed;      // Parts of the list
+        Files images;
+        json car;                     // car.json
+        Files extra;                  // Photo and sounds
+        Vec turn[3] = { { 1, 0, 0 }, { 0, 1, 0 }, { 0, 0, 1 } };
+        int wanted = kAdvised, sides = 0;
+        bool own_axles = false;
+        Axles axles;
+
+        std::vector<Face> body;       // What can be seen of it, with some tens of thousands of triangles at most
+        std::vector<Face> reduced;    // What is left of the body
+        std::vector<Face> gun, shot;  // The special weapon and its shot
+        std::vector<Material> skins;  // Its materials, with the images that it will have
+        Files pictures;
+        std::map<std::string, std::vector<Tile>> tiles;
+        Files made;
+        Loaded ready;
+        std::string problem;
+        std::vector<std::string> written; // Files of the last time
+    };
+    State g;
+    std::mutex g_mutex;
+    float g_yaw = 215.0f, g_pitch = 18.0f, g_zoom = 1.0f;
 
     std::string text_of(const char* key) { const auto it = g.car.find(key); return it != g.car.end() && it->is_string() ? it->get<std::string>() : std::string(); }
     double number_of(const char* key, double other) { const auto it = g.car.find(key); return it != g.car.end() && it->is_number() ? it->get<double>() : other; }
@@ -283,24 +364,6 @@ namespace {
         std::vector<Face> left;
         for (size_t f = 0; f < faces.size(); f++) if (seen[f] || std::all_of(faces[f].c.begin(), faces[f].c.end(), [&](const Corner& c) { return near.count(key(c.p)) != 0; })) left.push_back(faces[f]);
         return left;
-    }
-
-    std::string png(const std::vector<uint8_t>& pixels, int width, int height) {
-        size_t size = 0;
-        void* data = tdefl_write_image_to_png_file_in_memory_ex(pixels.data(), width, height, 3, &size, 9, MZ_FALSE);
-        std::string text(static_cast<const char*>(data), data != nullptr ? size : 0);
-        mz_free(data);
-        return text;
-    }
-
-    std::vector<uint8_t> smaller(const Image& image, int width, int height) {
-        std::vector<uint8_t> pixels;
-        pixels.reserve(size_t(width) * height * 3);
-        for (int y = 0; y < height; y++) for (int x = 0; x < width; x++) {
-            const auto c = average(image.pixels.data(), image.width, image.height, int(int64_t(x) * image.width / width), int(int64_t(y) * image.height / height), int(int64_t(x + 1) * image.width / width), int(int64_t(y + 1) * image.height / height));
-            pixels.insert(pixels.end(), c.begin(), c.end());
-        }
-        return pixels;
     }
 
     // The images at the size that the console can use. If they don't fit, the ones that cover less lose size.
@@ -547,13 +610,6 @@ namespace {
         return {};
     }
 
-    Reader finder(const Files& files) {
-        return [&files](const std::string& name, std::string& data) {
-            for (const auto& [other, content] : files) if (lower(other) == lower(name)) { data = content; return true; }
-            return false;
-        };
-    }
-
     // car.json and the files that it names, from a folder or a .zip
     void take_options(const Reader& find) {
         std::string text;
@@ -624,22 +680,6 @@ namespace {
         if (const auto a = numbers("axles", 6); !a.empty()) { g.own_axles = true; g.axles = { a[0], a[1], a[2], a[3], a[4], a[5] }; }
     }
 
-    // The model that a .zip or a folder has. The biggest one, if there are several.
-    std::string main_file(const Files& files) {
-        std::string best;
-        size_t size = 0;
-        for (const auto& [name, data] : files) {
-            const std::string low = lower(name);
-            const auto ends = [&](const char* kind) { return low.size() > std::strlen(kind) && low.compare(low.size() - std::strlen(kind), std::string::npos, kind) == 0; };
-            if (!ends(".glb") && !ends(".gltf") && !ends(".fbx") && !ends(".obj")) continue;
-            const size_t weight = data.size() + (ends(".gltf") ? 1u << 28 : 0); // Its weight is in another file
-            if (weight > size) { size = weight; best = name; }
-        }
-        return best;
-    }
-
-    std::filesystem::path path_of(const std::filesystem::path& folder, const std::string& name) { return folder / std::filesystem::u8path(name); }
-
     std::string begin(const std::filesystem::path& cars) {
         g = {};
         g.cars = cars;
@@ -651,65 +691,6 @@ namespace {
     }
 
     // ---------- Drawing ----------
-
-    struct Canvas {
-        uint32_t* pixels;
-        int width, height;
-        std::vector<float> depth;     // 1 / distance
-        Vec axis[3], center;
-        float focus, distance;
-
-        struct Seen { float x, y, w; };
-        bool project(Vec p, Seen& s) const {
-            const Vec q = p - center;
-            const float z = dot(q, axis[2]) + distance;
-            if (z < distance * 0.05f) return false;
-            s = { width * 0.5f + dot(q, axis[0]) * focus / z, height * 0.5f + dot(q, axis[1]) * focus / z, 1.0f / z };
-            return true;
-        }
-
-        // color(a, b, c) gets how much there is of each corner.
-        template <typename F> void triangle(const Vec (&p)[3], bool both, F color) {
-            Seen s[3];
-            for (int i = 0; i < 3; i++) if (!project(p[i], s[i])) return;
-            const float area = (s[1].x - s[0].x) * (s[2].y - s[0].y) - (s[2].x - s[0].x) * (s[1].y - s[0].y);
-            if (!(std::abs(area) > 1e-6f) || (area > 0.0f && !both)) return; // Seen from behind, as in the game
-            const int x0 = std::max(0, int(std::floor(std::min({ s[0].x, s[1].x, s[2].x })))), x1 = std::min(width - 1, int(std::ceil(std::max({ s[0].x, s[1].x, s[2].x }))));
-            const int y0 = std::max(0, int(std::floor(std::min({ s[0].y, s[1].y, s[2].y })))), y1 = std::min(height - 1, int(std::ceil(std::max({ s[0].y, s[1].y, s[2].y }))));
-            for (int y = y0; y <= y1; y++) for (int x = x0; x <= x1; x++) {
-                const float px = float(x) + 0.5f, py = float(y) + 0.5f;
-                float b = ((px - s[0].x) * (s[2].y - s[0].y) - (s[2].x - s[0].x) * (py - s[0].y)) / area, c = ((s[1].x - s[0].x) * (py - s[0].y) - (px - s[0].x) * (s[1].y - s[0].y)) / area;
-                float a = 1.0f - b - c;
-                if (a < 0.0f || b < 0.0f || c < 0.0f) continue;
-                a *= s[0].w; b *= s[1].w; c *= s[2].w;
-                const float near = a + b + c;
-                float& before = depth[size_t(y) * width + x];
-                if (near <= before) continue;
-                before = near;
-                pixels[size_t(y) * width + x] = color(a / near, b / near, c / near);
-            }
-        }
-
-        void flat(Vec a, Vec b, Vec c, Vec color, Vec light) {
-            const float shade = 0.55f + 0.45f * std::abs(dot(unit(cross(b - a, c - a)), light));
-            const uint32_t value = paint(color * shade);
-            triangle({ a, b, c }, true, [&](float, float, float) { return value; });
-        }
-
-        static uint32_t paint(Vec c) {
-            const auto part = [](float v) { return uint32_t(std::clamp(v, 0.0f, 255.0f)); };
-            return 0xFF000000 | part(c.x) << 16 | part(c.y) << 8 | part(c.z);
-        }
-    };
-
-    void draw_box(Canvas& canvas, Vec center, Vec half, Vec color, Vec light) {
-        Vec p[8];
-        for (int i = 0; i < 8; i++) p[i] = center + Vec{ i & 1 ? half.x : -half.x, i & 2 ? half.y : -half.y, i & 4 ? half.z : -half.z };
-        for (const auto& f : { std::array{ 0, 1, 3, 2 }, { 4, 5, 7, 6 }, { 0, 1, 5, 4 }, { 2, 3, 7, 6 }, { 0, 2, 6, 4 }, { 1, 3, 7, 5 } }) {
-            canvas.flat(p[f[0]], p[f[1]], p[f[2]], color, light);
-            canvas.flat(p[f[0]], p[f[2]], p[f[3]], color, light);
-        }
-    }
 
     void draw_car(uint32_t* pixels, int width, int height, int section, bool photo) {
         for (int y = 0; y < height; y++) {
@@ -824,7 +805,7 @@ namespace {
 
     std::string thousands(int value) {
         std::string text = std::to_string(value);
-        if (text.size() > 3) text.insert(text.size() - 3, g_spanish ? "." : ",");
+        if (text.size() > 3) text.insert(text.size() - 3, spanish() ? "." : ",");
         return text;
     }
 
@@ -856,9 +837,17 @@ namespace {
 namespace v8::editor {
     using Lock = std::lock_guard<std::mutex>;
 
-    void language(bool spanish) { g_spanish = spanish; }
+    static std::atomic<bool> g_tracks{ false };
+
+    void language(bool spanish) { speak(spanish); }
+    void tracks(bool yes) { g_tracks = yes; }
+    int sections() { return g_tracks ? track_editor::sections() : int(SECTIONS); }
+    std::string create(const std::filesystem::path& folder) { return track_editor::create(folder); }
+    void pan(float across, float down) { if (g_tracks) track_editor::pan(across, down); }
+    bool paint(float x, float y, float shape, Section section, Moment moment) { return g_tracks && track_editor::paint(x, y, shape, section, moment); }
 
     std::string section_name(Section section) {
+        if (g_tracks) return track_editor::section_name(section);
         switch (section) {
             case PLACE: return label("Colocar", "Place");
             case WHEELS: return label("Ruedas", "Wheels");
@@ -872,6 +861,7 @@ namespace v8::editor {
     }
 
     std::vector<Entry> list(const std::filesystem::path& cars) {
+        if (g_tracks) return track_editor::list(cars);
         std::vector<Entry> entries;
         std::error_code error;
         for (std::filesystem::directory_iterator it(cars, error), end; !error && it != end; it.increment(error)) {
@@ -892,6 +882,7 @@ namespace v8::editor {
     }
 
     std::string open(const std::filesystem::path& cars, const std::string& id) {
+        if (g_tracks) return track_editor::open(cars, id);
         const Lock lock(g_mutex);
         begin(cars);
         if (!plain_name(id)) return label("El nombre de la carpeta no es válido.", "The name of the folder isn't valid.");
@@ -936,6 +927,7 @@ namespace v8::editor {
     }
 
     std::string import(const std::filesystem::path& cars, const std::string& name, const std::string& data, const Finder& find) {
+        if (g_tracks) return track_editor::import(cars, name, data, find);
         const Lock lock(g_mutex);
         begin(cars);
         std::string problem;
@@ -970,45 +962,21 @@ namespace v8::editor {
     }
 
     std::string save() {
+        if (g_tracks) return track_editor::save();
         const Lock lock(g_mutex);
         if (!g.open) return {};
         if (!g.problem.empty()) return explain(g.problem);
-        std::error_code error;
         size_t size = 0;
         for (const auto& [name, data] : g.made) size += data.size();
         if (size > kMaxPackage - 65536) return label("El coche ocupa demasiado para compartirlo. Usa sonidos más cortos.", "The car is too big to be shared. Use shorter sounds.");
-        std::filesystem::create_directories(g.cars, error);
-        if (g.id.empty()) {
-            std::string id;
-            for (char c : lower(text_of("name"))) id += (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') ? c : '_';
-            if (id.empty()) id = "coche";
-            // Some names mean a device in Windows.
-            for (const char* device : { "con", "prn", "aux", "nul", "com", "lpt" }) if (id.compare(0, 3, device) == 0 && id.size() <= 4) id += "_coche";
-            g.id = id;
-            for (int i = 2; std::filesystem::exists(path_of(g.cars, g.id), error); i++) g.id = id + "_" + std::to_string(i);
-        }
+        if (g.id.empty()) g.id = new_folder(g.cars, text_of("name"), "coche");
         const std::filesystem::path folder = path_of(g.cars, g.id);
-        std::filesystem::create_directories(folder, error);
         Files files = g.made, original = g.original;
         original["editor.json"] = editor_text();
         files["original.zip"] = make_zip(original);
-        bool done = true;
-        for (const auto& [name, data] : files) {
-            // Each file only gets its name once it's complete.
-            const std::filesystem::path path = path_of(folder, name), part = path_of(folder, name + ".part");
-            {
-                std::ofstream out(part, std::ios::binary);
-                out.write(data.data(), std::streamsize(data.size()));
-                done = done && out.good();
-            }
-            if (done) std::filesystem::rename(part, path, error);
-            done = done && !error;
-            if (!done) {
-                std::filesystem::remove(part, error);
-                return label("No se pudo guardar. ¿Queda espacio?", "It couldn't be saved. Is there any space left?");
-            }
-        }
+        if (const std::string problem = write_files(folder, files); !problem.empty()) return problem;
         // Images that the car had before and doesn't use now
+        std::error_code error;
         for (const std::string& name : g.written) if (files.count(name) == 0) std::filesystem::remove(path_of(folder, name), error);
         g.written.clear();
         for (const auto& [name, data] : g.made) g.written.push_back(name);
@@ -1017,6 +985,7 @@ namespace v8::editor {
     }
 
     std::string remove(const std::filesystem::path& cars, const std::string& id) {
+        if (g_tracks) return track_editor::remove(cars, id);
         const Lock lock(g_mutex);
         std::error_code error;
         if (plain_name(id)) std::filesystem::remove_all(path_of(cars, id), error);
@@ -1025,9 +994,9 @@ namespace v8::editor {
         return {};
     }
 
-    void close() { const Lock lock(g_mutex); g = {}; }
-    bool changed() { const Lock lock(g_mutex); return g.changed; }
-    std::string title() { const Lock lock(g_mutex); return text_of("name").empty() ? g.id : text_of("name"); }
+    void close() { track_editor::close(); const Lock lock(g_mutex); g = {}; }
+    bool changed() { if (g_tracks) return track_editor::changed(); const Lock lock(g_mutex); return g.changed; }
+    std::string title() { if (g_tracks) return track_editor::title(); const Lock lock(g_mutex); return text_of("name").empty() ? g.id : text_of("name"); }
 
     static std::string note_now() {
         if (!g.open) return {};
@@ -1045,7 +1014,7 @@ namespace v8::editor {
         else if (count > kAdvised) text += label("  ·  Más de 4.000 puede quitar FPS", "  ·  Over 4,000 can cost FPS");
         return text;
     }
-    std::string note() { const Lock lock(g_mutex); return note_now(); }
+    std::string note() { if (g_tracks) return track_editor::note(); const Lock lock(g_mutex); return note_now(); }
 
     static std::vector<Row> rows_now(Section section) {
         std::vector<Row> list;
@@ -1141,9 +1110,10 @@ namespace v8::editor {
         }
         return list;
     }
-    std::vector<Row> rows(Section section) { const Lock lock(g_mutex); return rows_now(section); }
+    std::vector<Row> rows(Section section) { if (g_tracks) return track_editor::rows(section); const Lock lock(g_mutex); return rows_now(section); }
 
     std::string press(int row) {
+        if (g_tracks) return track_editor::press(row);
         const Lock lock(g_mutex);
         if (!g.open) return {};
         if (row >= FIRST_PART && row - FIRST_PART < int(g.role.size())) {
@@ -1187,6 +1157,7 @@ namespace v8::editor {
     }
 
     std::string step(int row, int amount) {
+        if (g_tracks) return track_editor::step(row, amount);
         const Lock lock(g_mutex);
         if (!g.open || amount == 0) return {};
         amount = std::clamp(amount, -20, 20);
@@ -1225,6 +1196,7 @@ namespace v8::editor {
     }
 
     std::string slide(int row, float at) {
+        if (g_tracks) return track_editor::slide(row, at);
         const Lock lock(g_mutex);
         if (!g.open || row != TRIANGLES || !std::isfinite(at)) return {};
         const int wanted = std::clamp(int(std::lround((kFewest + std::clamp(at, 0.0f, 1.0f) * float(kMost - kFewest)) / 100.0f)) * 100, kFewest, kMost);
@@ -1234,6 +1206,7 @@ namespace v8::editor {
     }
 
     std::string type(int row, const std::string& text) {
+        if (g_tracks) return track_editor::type(row, text);
         const Lock lock(g_mutex);
         if (!g.open || (row != NAME && row != DRIVER)) return {};
         const std::string plain = plain_text(text);
@@ -1244,6 +1217,7 @@ namespace v8::editor {
     }
 
     std::string file(int row, const std::string&, const std::string& data) {
+        if (g_tracks) return track_editor::file(row, data);
         const Lock lock(g_mutex);
         if (!g.open) return {};
         if (row == PHOTO) {
@@ -1272,6 +1246,7 @@ namespace v8::editor {
     }
 
     bool sound(int row, std::vector<int16_t>& samples, int& rate) {
+        if (g_tracks) return false;
         const Lock lock(g_mutex);
         const int kind = row == ENGINE_SOUND ? mods::ENGINE : row == VOICE_SOUND ? mods::VOICE : row == SHOT_SOUND ? mods::SHOT : -1;
         if (!g.open || kind < 0 || g.ready.sounds[kind].samples.empty()) return false;
@@ -1281,22 +1256,23 @@ namespace v8::editor {
     }
 
     void draw(uint32_t* pixels, int width, int height, Section section) {
+        if (g_tracks) return track_editor::draw(pixels, width, height, section);
         const Lock lock(g_mutex);
         if (width > 0 && height > 0) draw_car(pixels, width, height, section, false);
     }
 
     void turn(float across, float down) {
+        if (g_tracks) return track_editor::turn(across, down);
         const Lock lock(g_mutex);
         g_yaw = std::fmod(g_yaw + across * 220.0f, 360.0f);
         g_pitch = std::clamp(g_pitch + down * 160.0f, -80.0f, 85.0f);
     }
-    void zoom(float times) { const Lock lock(g_mutex); g_zoom = std::clamp(g_zoom * times, 0.4f, 6.0f); }
+    void zoom(float times) { if (g_tracks) return track_editor::zoom(times); const Lock lock(g_mutex); g_zoom = std::clamp(g_zoom * times, 0.4f, 6.0f); }
 
     std::string describe(Section section) {
-        const Lock lock(g_mutex);
-        const std::string name = text_of("name").empty() ? g.id : text_of("name");
-        std::string text = name + "\t" + note_now() + "\t" + (g.changed ? "1" : "0") + "\n";
-        for (Row& row : rows_now(section)) {
+        std::vector<Row> list = rows(section);
+        std::string text = title() + "\t" + note() + "\t" + (changed() ? "1" : "0") + "\n";
+        for (Row& row : list) {
             for (std::string* part : { &row.name, &row.value }) std::replace_if(part->begin(), part->end(), [](char c) { return c == '\t' || c == '\n'; }, ' ');
             text += std::to_string(row.id) + "\t" + std::to_string(row.can) + "\t" + std::to_string(row.at) + "\t" + row.name + "\t" + row.value + "\n";
         }

@@ -445,6 +445,12 @@ namespace v8::track {
         }
     }
 
+    std::vector<Thing> filled(const Track& track) {
+        std::vector<Thing> things = track.things;
+        complete(Terrain(track), things);
+        return things;
+    }
+
     std::string build(const Track& track, const std::string& base) {
         const auto number = [&](size_t at, int bytes) { uint32_t n = 0; for (int i = 0; i < bytes; i++) n = n << 8 | uint8_t(base[at + i]); return n; };
         if (base.size() < 12 || base.compare(0, 4, "FORM") != 0) return {};
@@ -499,8 +505,7 @@ namespace v8::track {
         std::string ways;
         for (const auto& node : paths.nodes) for (uint16_t v : node) half(ways, v);
 
-        std::vector<Thing> things = track.things;
-        complete(terrain, things);
+        const std::vector<Thing> things = filled(track);
         std::string objects;
         int starts = 0, enemies = 0, items = 256;
         for (const Thing& thing : things) {

@@ -38,6 +38,8 @@ namespace v8::track {
     std::string read_track(car::Source& source, Track& track);
     // The file of the arena for the game, from the one of its base. Empty if it can't be done.
     std::string build(const Track& track, const std::string& base);
+    // Its things and the ones that the game gets where the track doesn't say it
+    std::vector<Thing> filled(const Track& track);
     // The sign with 256 colors, in the format of the console
     void sign_colors(const Track& track, std::vector<uint16_t>& palette, std::vector<uint8_t>& pixels);
 

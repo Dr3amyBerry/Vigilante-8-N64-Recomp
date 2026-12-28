@@ -1,4 +1,4 @@
-// The editor of cars for the launcher of Android. It only passes on what v8_editor says.
+// The editor of cars and of tracks for the launcher of Android. It only passes on what v8_editor says.
 
 #include "v8_editor.h"
 
@@ -39,7 +39,7 @@ namespace {
 EDITOR(jbyteArray, nativeList)(JNIEnv* env, jclass, jbyteArray cars, jboolean spanish) {
     editor::language(spanish);
     std::string text;
-    for (int i = 0; i < editor::SECTIONS; i++) text += (i > 0 ? "\t" : "") + editor::section_name(editor::Section(i));
+    for (int i = 0; i < editor::sections(); i++) text += (i > 0 ? "\t" : "") + editor::section_name(editor::Section(i));
     for (editor::Entry& car : editor::list(text_of(env, cars))) {
         std::replace_if(car.name.begin(), car.name.end(), [](char c) { return c == '\t' || c == '\n'; }, ' ');
         text += "\n" + car.id + "\t" + car.name;
@@ -47,6 +47,9 @@ EDITOR(jbyteArray, nativeList)(JNIEnv* env, jclass, jbyteArray cars, jboolean sp
     return java_text(env, text);
 }
 
+// The next functions are for the tracks, or for the cars.
+EDITOR(void, nativeTracks)(JNIEnv*, jclass, jboolean yes) { editor::tracks(yes); }
+EDITOR(jbyteArray, nativeCreate)(JNIEnv* env, jclass, jbyteArray tracks) { return java_text(env, editor::create(text_of(env, tracks))); }
 EDITOR(jbyteArray, nativeOpen)(JNIEnv* env, jclass, jbyteArray cars, jbyteArray id) { return java_text(env, editor::open(text_of(env, cars), text_of(env, id))); }
 
 // The other files that the model needs have to be next to it.
@@ -90,4 +93,6 @@ EDITOR(void, nativeDraw)(JNIEnv* env, jclass, jintArray pixels, jint width, jint
     env->SetIntArrayRegion(pixels, 0, width * height, reinterpret_cast<const jint*>(view.data()));
 }
 EDITOR(void, nativeTurn)(JNIEnv*, jclass, jfloat across, jfloat down) { editor::turn(across, down); }
+EDITOR(void, nativePan)(JNIEnv*, jclass, jfloat across, jfloat down) { editor::pan(across, down); }
+EDITOR(jboolean, nativePaint)(JNIEnv*, jclass, jfloat x, jfloat y, jfloat shape, jint section, jint moment) { return editor::paint(x, y, shape, editor::Section(section), editor::Moment(moment)); }
 EDITOR(void, nativeZoom)(JNIEnv*, jclass, jfloat times) { editor::zoom(times); }

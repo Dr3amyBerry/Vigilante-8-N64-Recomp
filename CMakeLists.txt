@@ -64,6 +64,7 @@ set(V8_COMMON_SOURCES
     src/v8_i18n.cpp
     src/v8_car.cpp
     src/v8_editor.cpp
+    src/v8_track_editor.cpp
     src/v8_import.cpp
     src/v8_mods.cpp
     src/v8_net.cpp

@@ -1,10 +1,34 @@
 # Pistas propias
 
-Una pista propia es una carpeta con un dibujo de las alturas y otro del suelo. El juego la usa en el lugar de una de sus arenas (la **base**), que pone el cielo, la luz, la niebla y la música.
+Una pista propia se hace en el launcher, pintándola o a partir de un modelo 3D. Por dentro es una carpeta con un dibujo de las alturas y otro del suelo. El juego la usa en el lugar de una de sus arenas (la **base**), que pone el cielo, la luz, la niebla y la música.
 
-**Estado (28 de diciembre de 2026):** la pista se elige en el menú de escenarios del juego, detrás de las 11 arenas, y se juega con rivales y armas. En red, la sala la comparte. Ver [Falta](#falta).
+**Estado (28 de diciembre de 2026):** la pista se hace en **Mods → Pistas**, en Windows y en Android, se elige en el menú de escenarios del juego, detrás de las 11 arenas, y se juega con rivales y armas. En red, la sala la comparte. Ver [Falta](#falta).
 
-## Hacer una
+## Hacer una en el launcher
+
+En **Mods → Pistas** hay dos formas de empezar, y las dos acaban en el mismo editor:
+
+- **Pista nueva:** un terreno plano de 508 × 508 metros, para pintarlo.
+- **Importar un terreno:** un modelo `.glb`, `.fbx`, `.obj` o `.zip`, una imagen con las alturas en grises, o un `.zip` con la carpeta de una pista.
+
+| Apartado | Qué se hace |
+| --- | --- |
+| Terreno | Subir, bajar, alisar y aplanar con el pincel. En rojo, las cuestas por las que no pasan los rivales |
+| Suelo | Pintar hasta 8 tipos, con texturas del editor o propias. Cada uno puede frenar o resbalar |
+| Cosas | Tocar pone una salida, un rival, un arma o una ayuda; arrastrar la mueve. Las apagadas son las que pondrá el juego si no se ponen |
+| Forma | Medidas, girar, colinas al azar y altura. Con un modelo, también su tamaño |
+| Datos | Nombre, base, muro, cuántas armas hay y foto del menú |
+
+- **En Windows:** el botón izquierdo pinta, el derecho gira, la rueda acerca y Mayús + arrastrar mueve. Ctrl + Z deshace.
+- **En Android:** un dedo pinta, y dos mueven, acercan y giran. Fuera del terreno, un dedo gira.
+
+De un modelo se toma lo que se ve **desde arriba**, con Y hacia arriba y −Z al norte:
+
+- Cada punto tiene una sola altura, la del sitio más alto: los puentes quedan macizos y las cuevas se tapan.
+- Si mide entre 128 y 1536 metros, conserva su tamaño. Si no, mide 636 metros por el lado más largo.
+- Una textura que se repite pasa a ser un tipo de suelo. De las demás se sacan los colores principales, hasta 5.
+
+## La carpeta de una pista
 
 En la carpeta de datos del juego, `tracks/MiPista/`:
 
@@ -74,10 +98,8 @@ En una sala no hay que copiar nada: cada uno recibe las pistas de los demás, ig
 
 ## Falta
 
-- Verlas y editarlas en el launcher.
 - Edificios y objetos propios, o los de la base. Ahora solo hay terreno.
 - Una imagen propia para la pantalla de carga: sale la de la base.
-- Un editor para no tener que escribir `track.json`.
 - Las misiones: una pista propia se juega siempre en Arcade o en los modos de varios jugadores.
 
 ## El menú
@@ -111,5 +133,7 @@ El juego lee el resultado como si estuviera después del final del cartucho (`v8
 - **Salidas:** objetos `PlaceHolder` con el número −1 a −4. Los rivales entran por los de 1 a 9.
 - **Lo que se recoge:** objetos de tipo 5 con el número 256 o más. Los avisos dicen qué puede salir ahí: bit 19 mejora, 20 escudo, 21 inhibidor, 22 salud, 25 cohetes, 26 misiles, 27 cañón, 28 mortero, 29 minas y 30 especial.
 - Cada arena tiene su función, que mueve sus cosas y reparte las armas. En una pista propia se usa la general del juego (`0x8013C60C`): la de Sand Factory y la de Ski Resort buscan objetos de su arena y cerraban el juego.
+
+El editor es `src/v8_track_editor.cpp`, el mismo en los dos launchers: `v8_editor.cpp` le pasa todo después de `editor::tracks(true)`. Guarda las alturas en 766 niveles, usando grises con un tono de diferencia entre sus tres colores, y `smooth` a 0 para no cambiarlas cada vez que se abre.
 
 Para probar una: `V8_TRACK=MiPista` en Windows, o `debug.v8.track` en Android.

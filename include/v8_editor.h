@@ -1,6 +1,7 @@
 #pragma once
 // Editor of the cars of the user, for the launchers. It says which rows it has and draws the car; each launcher only shows them, so
 // that Windows and Android have the same one. Every change makes the files of the car again and reads them like the game does.
+// After tracks(true), all the functions are for the tracks: v8_track_editor.cpp.
 // Everything can be called from any thread.
 
 #include <cstdint>
@@ -22,7 +23,12 @@ namespace v8::editor {
     };
     struct Entry { std::string id, name; };
 
+    enum Moment { BEGIN, MOVE, END, HOVER };
+    constexpr int kUndo = 12;         // The row that undoes, in the sections of a track
+
     void language(bool spanish);
+    void tracks(bool yes);
+    int sections();                   // From 0 to this one. The names of Section are the ones of a car.
     std::string section_name(Section section);
     std::vector<Entry> list(const std::filesystem::path& cars);
 
@@ -31,6 +37,7 @@ namespace v8::editor {
     // A model of another program, or a .zip with it. find: gives the other files that the model needs, by name.
     using Finder = std::function<bool(const std::string& name, std::string& data)>;
     std::string import(const std::filesystem::path& cars, const std::string& name, const std::string& data, const Finder& find);
+    std::string create(const std::filesystem::path& tracks); // A new one, flat. Only for the tracks.
     std::string save();
     std::string remove(const std::filesystem::path& cars, const std::string& id);
     void close();
@@ -51,6 +58,10 @@ namespace v8::editor {
     void draw(uint32_t* pixels, int width, int height, Section section);
     void turn(float across, float down); // In parts of the view
     void zoom(float times);
+    // Only for the tracks. paint: what the pointer does in that place of the view, from 0 to 1. shape: width / height. False if it's
+    // not for the ground, so the view can turn.
+    void pan(float across, float down);
+    bool paint(float x, float y, float shape, Section section, Moment moment);
 
     // For the launcher of Android: all of it in a text. The first line has the title, the note and if there are changes. Each of the
     // others, a row: id, what it can do, position of the bar, name and value, with tabs between them.

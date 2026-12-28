@@ -44,7 +44,7 @@ namespace {
     enum class Edit { None, Name, Address, Row };
     // Focus goes by number, because the texts and the rooms change while the screen is open.
     enum Id { NONE, PLAY, MULTI, GRAPHICS, CONTROLS, GENERAL, ASPECT, WINDOW, DISPLAY, DETAIL, RATE, LANGUAGE, ROM,
-              NAME, CREATE, ADDRESS, BACK, BEGIN, LEAVE, MODS, IMPORT, FOLDER, SAVE, REMOVE, LESS, MORE, TABS = 60, ROOMS = 100, CARS = 200,
+              NAME, CREATE, ADDRESS, BACK, BEGIN, LEAVE, MODS, IMPORT, FOLDER, SAVE, REMOVE, LESS, MORE, NEW, SHOW_CARS, SHOW_TRACKS, TABS = 60, ROOMS = 100, CARS = 200,
               ROW = 10000, MINUS = 20000, PLUS = 30000, FILE_OF = 40000, LISTEN = 50000 }; // The last ones, plus the number of the row
 
     struct Item {
@@ -74,14 +74,15 @@ namespace {
         SDL_GameController* pad = nullptr;
         uint32_t pad_held = 0;
 
-        // The editor of cars. What takes long is done in another thread, and the screen waits for it.
+        // The editor of cars and of tracks. What takes long is done in another thread, and the screen waits for it.
         editor::Section tab = editor::PLACE;
         int page = 0, row = 0, sure = NONE;
         std::vector<editor::Entry> cars;
         std::string opened;
         std::future<std::string> work;
         std::function<void(const std::string&)> after;
-        bool busy = false, dragging = false, sliding = false;
+        bool busy = false, tracks = false, dragging = false, moving = false, painting = false;
+        int sliding = NONE;           // The row whose bar is being dragged
         int held = NONE;
         std::chrono::steady_clock::time_point held_since;
         POINT mouse{};
@@ -212,7 +213,7 @@ namespace {
 
     // ---------- Cars of the user ----------
 
-    std::filesystem::path cars_folder() { return g.folder / "cars"; }
+    std::filesystem::path cars_folder() { return g.folder / (g.tracks ? "tracks" : "cars"); }
 
     // Does something in another thread. If it's quick, nobody notices.
     void work(std::function<std::string()> action, std::function<void(const std::string&)> after) {
@@ -228,10 +229,11 @@ namespace {
     void show_garage() {
         editor::language(g.settings->spanish);
         editor::close();
+        editor::tracks(g.tracks);
         PlaySoundW(nullptr, nullptr, 0);
         g.cars = editor::list(cars_folder());
         g.page = 0;
-        go(Screen::Garage, IMPORT);
+        go(Screen::Garage, g.tracks ? NEW : IMPORT);
     }
 
     void show_car(const std::string& problem) {
@@ -288,8 +290,8 @@ namespace {
     }
 
     void pick_for(int row) {
-        const bool photo = row == g.row && g.tab == editor::DATA;
-        const std::filesystem::path path = pick_file(g.tab == editor::WEAPONS ? L"Lua\0*.lua;*.txt\0" : photo ? L"PNG, JPG, TGA, BMP\0*.png;*.jpg;*.jpeg;*.tga;*.bmp\0" : L"WAV\0*.wav\0");
+        const bool photo = g.tracks || (row == g.row && g.tab == editor::DATA);
+        const std::filesystem::path path = pick_file(!g.tracks && g.tab == editor::WEAPONS ? L"Lua\0*.lua;*.txt\0" : photo ? L"PNG, JPG, TGA, BMP\0*.png;*.jpg;*.jpeg;*.tga;*.bmp\0" : L"WAV\0*.wav\0");
         std::string data;
         if (path.empty()) return;
         if (!read_file(path, data)) g.notice = label(L"No se puede leer el archivo.", L"The file can't be read.");
@@ -546,8 +548,21 @@ namespace {
     void build_garage() {
         Column left{ kLeft, 430.0f };
         left.text(L"MODS", 42.0f, kWhite, 52.0f, 0.0f, true);
-        left.text(label(L"Coches", L"Cars"), 14.0f, kAmber, 22.0f);
-        left.primary(IMPORT, label(L"Importar coche", L"Import a car"), [] { import_car(pick_file(L"GLB, FBX, OBJ, ZIP\0*.glb;*.gltf;*.fbx;*.obj;*.zip\0")); }, 300.0f);
+        const auto kind = [&](int id, const std::wstring& name, bool tracks) {
+            Item& item = left.button(id, name, [tracks] { g.tracks = tracks; g.notice.clear(); show_garage(); }, 146.0f);
+            if (g.tracks == tracks) item.color = kAmber;
+        };
+        kind(SHOW_CARS, label(L"Coches", L"Cars"), false);
+        left.y -= 49.0f;
+        kind(SHOW_TRACKS, label(L"Pistas", L"Tracks"), true);
+        g.items.back().area.X += 154.0f;
+        if (g.tracks) {
+            left.primary(NEW, label(L"Pista nueva", L"New track"), [] {
+                g.opened.clear();
+                work([] { return editor::create(cars_folder()); }, show_car);
+            }, 300.0f);
+            left.button(IMPORT, label(L"Importar un terreno", L"Import a terrain"), [] { import_car(pick_file(L"GLB, FBX, OBJ, ZIP, PNG, JPG\0*.glb;*.gltf;*.fbx;*.obj;*.zip;*.png;*.jpg;*.jpeg\0")); }, 300.0f);
+        } else left.primary(IMPORT, label(L"Importar coche", L"Import a car"), [] { import_car(pick_file(L"GLB, FBX, OBJ, ZIP\0*.glb;*.gltf;*.fbx;*.obj;*.zip\0")); }, 300.0f);
         left.button(FOLDER, label(L"Abrir la carpeta", L"Open the folder"), [] {
             std::error_code error;
             std::filesystem::create_directories(cars_folder(), error);
@@ -557,12 +572,14 @@ namespace {
             g.notice.clear();
             go(Screen::Home, MODS);
         }, 300.0f);
-        left.text(!g.notice.empty() ? g.notice : label(L"Vale un modelo .glb, .fbx, .obj o un .zip con todo. También puedes soltarlo en esta ventana.",
+        left.text(!g.notice.empty() ? g.notice : g.tracks ? label(L"Un modelo .glb, .fbx, .obj o .zip, o un dibujo con las alturas en grises. También puedes soltarlo aquí.",
+            L"A .glb, .fbx, .obj or .zip model, or an image with the heights in greys. You can also drop it here.") : label(L"Vale un modelo .glb, .fbx, .obj o un .zip con todo. También puedes soltarlo en esta ventana.",
             L"A .glb, .fbx or .obj model, or a .zip with everything. You can also drop it in this window."), 14.0f, g.notice.empty() ? kGray : kAmber, 60.0f, 14.0f);
+        g.items.back().area.Width = 390.0f;
         left.center();
 
         Column right{ kRight, kRightWidth };
-        right.text(label(L"Tus coches · ", L"Your cars · ") + std::to_wstring(g.cars.size()), 18.0f, kAmber, 26.0f);
+        right.text((g.tracks ? label(L"Tus pistas · ", L"Your tracks · ") : label(L"Tus coches · ", L"Your cars · ")) + std::to_wstring(g.cars.size()), 18.0f, kAmber, 26.0f);
         constexpr int kShown = 7;
         const int pages = std::max(1, (int(g.cars.size()) + kShown - 1) / kShown);
         g.page = std::clamp(g.page, 0, pages - 1);
@@ -570,9 +587,11 @@ namespace {
             right.button(CARS + i, wide(g.cars[i].name), [id = g.cars[i].id] { open_car(id); }).centered = false;
         }
         if (pages > 1) right.button(MORE, label(L"Más · ", L"More · ") + std::to_wstring(g.page + 1) + L"/" + std::to_wstring(pages), [pages] { g.page = (g.page + 1) % pages; }, 130.0f);
-        right.text(g.cars.empty() ? label(L"Aquí salen los coches que importes.", L"The cars that you import appear here.")
+        if (g.tracks) right.text(g.cars.empty() ? label(L"Aquí salen las pistas que hagas.", L"The tracks that you make appear here.")
+            : label(L"Elige una para cambiarla. En el juego salen en el menú de escenarios, después de las once arenas.", L"Choose one to change it. In the game they are in the menu of arenas, after the eleven ones."), 14.0f, kGray, 44.0f, 8.0f);
+        else right.text(g.cars.empty() ? label(L"Aquí salen los coches que importes.", L"The cars that you import appear here.")
             : label(L"Elige uno para cambiarlo. En el juego salen en el selector, después del último piloto.", L"Choose one to change it. In the game they are in the selection screen, after the last driver."), 14.0f, kGray, 44.0f, 8.0f);
-        right.text(label(L"Para modelar o arreglar una malla: Blender, o Whisk3D en el teléfono.", L"To model or repair a mesh: Blender, or Whisk3D on the phone."), 13.0f, kGray, 40.0f);
+        if (!g.tracks) right.text(label(L"Para modelar o arreglar una malla: Blender, o Whisk3D en el teléfono.", L"To model or repair a mesh: Blender, or Whisk3D on the phone."), 13.0f, kGray, 40.0f);
         right.center();
     }
 
@@ -594,7 +613,7 @@ namespace {
         const float bottom = 452.0f;
         Item& save = place_item(SAVE, RectF(kView.X + 6, bottom, 170, 46), label(L"Guardar", L"Save"), [] {
             g.sure = NONE;
-            work([] { return editor::save(); }, [](const std::string& problem) { g.notice = problem.empty() ? label(L"Guardado. Ya está en el selector del juego.", L"Saved. It's already in the selection screen of the game.") : wide(problem); });
+            work([] { return editor::save(); }, [](const std::string& problem) { g.notice = !problem.empty() ? wide(problem) : g.tracks ? label(L"Guardada. Ya está en el menú de escenarios.", L"Saved. It's already in the menu of arenas.") : label(L"Guardado. Ya está en el selector del juego.", L"Saved. It's already in the selection screen of the game."); });
         });
         save.primary = true;
         save.size = 18.0f;
@@ -612,16 +631,17 @@ namespace {
         name.title = true;
         name.size = 27.0f;
         float y = 56.0f;
-        for (int i = 0; i < editor::SECTIONS; i++) {
-            constexpr float w = (width - 18) / 4;
-            Item& tab = place_item(TABS + i, RectF(x + float(i < 4 ? i : i - 4) * (w + 6), y + (i < 4 ? 0.0f : 36.0f), w, 30), wide(editor::section_name(editor::Section(i))), [i] {
+        const int sections = editor::sections(), across = sections > 5 ? 4 : sections;
+        for (int i = 0; i < sections; i++) {
+            const float w = (width - 6 * float(across - 1)) / float(across);
+            Item& tab = place_item(TABS + i, RectF(x + float(i % across) * (w + 6), y + float(i / across) * 36.0f, w, 30), wide(editor::section_name(editor::Section(i))), [i] {
                 g.tab = editor::Section(i);
                 g.page = 0;
             });
             tab.size = 13.0f;
             if (i == g.tab) tab.color = kAmber;
         }
-        y += 80.0f;
+        y += sections > across ? 80.0f : 44.0f;
         const std::vector<editor::Row> rows = editor::rows(g.tab);
         constexpr int kShown = 8;
         const int count = int(rows.size()), pages = count <= kShown ? 1 : (count + kShown - 2) / (kShown - 1), shown = pages > 1 ? kShown - 1 : kShown;
@@ -645,7 +665,7 @@ namespace {
             item.detail = typing ? g.typed + L"|" : wide(row.value);
             if (typing) item.color = kAmber;
             if (row.can & editor::STEP) item.step = [id](int amount) { change([id, amount] { return editor::step(id, amount); }); };
-            if (slides) item.bar = g.sliding ? g.slide : row.at;
+            if (slides) item.bar = g.sliding == ROW + id ? g.slide : row.at;
             float right = x + width - 5;
             const auto side = [&](int kind, const wchar_t* text, std::function<void()> action, float size = 34.0f) {
                 right -= size;
@@ -718,7 +738,9 @@ namespace {
         canvas.DrawImage(&picture, kView, 0, 0, Gdiplus::REAL(g.view_width), Gdiplus::REAL(g.view_height), Gdiplus::UnitPixel);
         Gdiplus::Pen border(Color(0xff3a424c), 2.0f);
         canvas.DrawRectangle(&border, kView);
-        write(canvas, label(L"Arrastra para girar · Rueda para acercar", L"Drag to turn · Wheel to zoom"), RectF(kView.X + 10, kView.GetBottom() - 26, 400, 20), 12.0f, 0xff8b939d, false, false);
+        if (g.tracks) write(canvas, g.tab < 3 ? label(L"Botón derecho: girar · Rueda: acercar · Mayús + arrastrar: mover", L"Right button: turn · Wheel: zoom · Shift + drag: move") : label(L"Arrastra para girar · Rueda: acercar · Mayús + arrastrar: mover", L"Drag to turn · Wheel: zoom · Shift + drag: move"),
+            RectF(kView.X + 10, kView.GetBottom() - 26, 500, 20), 12.0f, 0xff8b939d, false, false);
+        else write(canvas, label(L"Arrastra para girar · Rueda para acercar", L"Drag to turn · Wheel to zoom"), RectF(kView.X + 10, kView.GetBottom() - 26, 400, 20), 12.0f, 0xff8b939d, false, false);
     }
 
     void draw(Gdiplus::Graphics& canvas, float width, float height) {
@@ -848,32 +870,44 @@ namespace {
 
     // Position of the mouse in the bar that is being dragged
     void drag_bar(LPARAM position) {
-        for (const Item& item : g.items) if (item.bar >= 0.0f) g.slide = std::clamp(((float(GET_X_LPARAM(position)) - g.left) / g.scale - item.area.X - 14) / (item.area.Width - 28), 0.0f, 1.0f);
+        for (const Item& item : g.items) if (item.id == g.sliding) g.slide = std::clamp(((float(GET_X_LPARAM(position)) - g.left) / g.scale - item.area.X - 14) / (item.area.Width - 28), 0.0f, 1.0f);
         refresh();
     }
 
-    // The mouse in the editor: turning the car, and the bar of triangles
-    bool grab(LPARAM position) {
+    // What the mouse does over the ground of a track. False if it isn't for it.
+    bool paint(LPARAM position, editor::Moment moment) {
+        const float x = (float(GET_X_LPARAM(position)) - g.left) / g.scale, y = (float(GET_Y_LPARAM(position)) - g.top) / g.scale;
+        return !g.busy && editor::paint((x - kView.X) / kView.Width, (y - kView.Y) / kView.Height, kView.Width / kView.Height, g.tab, moment);
+    }
+
+    // The mouse in the editor: turning the view or painting, and the bars
+    bool grab(LPARAM position, bool other_button = false, bool move = false) {
         const float x = (float(GET_X_LPARAM(position)) - g.left) / g.scale, y = (float(GET_Y_LPARAM(position)) - g.top) / g.scale;
         if (g.screen != Screen::Car || g.busy) return false;
         g.mouse = { GET_X_LPARAM(position), GET_Y_LPARAM(position) };
-        for (const Item& item : g.items) if (item.bar >= 0.0f && item.area.Contains(x, y) && y > item.area.GetBottom() - 23) g.sliding = true;
-        g.dragging = !g.sliding && kView.Contains(x, y);
+        for (const Item& item : g.items) if (item.bar >= 0.0f && item.area.Contains(x, y) && y > item.area.GetBottom() - 23 && !other_button) g.sliding = item.id;
+        const bool inside = !g.sliding && kView.Contains(x, y);
+        g.moving = inside && g.tracks && move;
+        g.painting = inside && !other_button && !g.moving && paint(position, editor::BEGIN);
+        g.dragging = inside && !g.painting;
         if (g.sliding) drag_bar(position);
-        if (g.sliding || g.dragging) SetCapture(g.window);
-        return g.sliding || g.dragging;
+        if (g.painting) refresh();
+        if (g.sliding || inside) SetCapture(g.window);
+        return g.sliding || inside;
     }
 
     void release() {
         if (GetCapture() == g.window) ReleaseCapture();
         g.held = NONE;
         g.dragging = false;
-        if (!g.sliding) return;
-        g.sliding = false;
-        for (const Item& item : g.items) if (item.bar >= 0.0f) {
-            change([row = item.id - ROW, at = g.slide] { return editor::slide(row, at); });
-            break;
+        if (g.painting) {
+            g.painting = false;
+            editor::paint(-1, -1, 1, g.tab, editor::END);
+            refresh();
         }
+        if (g.sliding == NONE) return;
+        change([row = g.sliding - ROW, at = g.slide] { return editor::slide(row, at); });
+        g.sliding = NONE;
         refresh();
     }
 
@@ -978,13 +1012,21 @@ namespace {
                 return 0;
             case WM_MOUSEMOVE: {
                 if (g.sliding) { drag_bar(param); return 0; }
+                if (g.painting && (wide_param & MK_LBUTTON) == 0) release();
+                if (g.painting) {
+                    paint(param, editor::MOVE);
+                    InvalidateRect(window, nullptr, FALSE);
+                    return 0;
+                }
                 if (g.dragging) {
-                    if (!g.busy) editor::turn(float(GET_X_LPARAM(param) - g.mouse.x) / (kView.Width * g.scale), float(GET_Y_LPARAM(param) - g.mouse.y) / (kView.Height * g.scale));
+                    if (!g.busy) (g.moving ? editor::pan : editor::turn)(float(GET_X_LPARAM(param) - g.mouse.x) / (kView.Width * g.scale), float(GET_Y_LPARAM(param) - g.mouse.y) / (kView.Height * g.scale));
                     g.mouse = { GET_X_LPARAM(param), GET_Y_LPARAM(param) };
                     InvalidateRect(window, nullptr, FALSE);
                     return 0;
                 }
                 const int id = item_at(param);
+                const bool over = g.screen == Screen::Car && g.tracks && paint(param, editor::HOVER);
+                if (over) InvalidateRect(window, nullptr, FALSE);
                 SetCursor(LoadCursor(nullptr, id != NONE ? IDC_HAND : IDC_ARROW));
                 if (id != g.hover) {
                     g.hover = id;
@@ -999,7 +1041,7 @@ namespace {
                 const int id = item_at(param);
                 if (g.edit != Edit::None) end_edit(g.edit != Edit::Address);
                 refresh();
-                if (grab(param)) return 0;
+                if (grab(param, false, (wide_param & MK_SHIFT) != 0)) return 0;
                 press(id);
                 if (id >= MINUS && id < FILE_OF) {
                     g.held = id;
@@ -1007,7 +1049,13 @@ namespace {
                 }
                 return 0;
             }
+            case WM_RBUTTONDOWN:
+            case WM_MBUTTONDOWN:
+                if (GetCapture() != window) grab(param, true, message == WM_MBUTTONDOWN);
+                return 0;
             case WM_LBUTTONUP:
+            case WM_RBUTTONUP:
+            case WM_MBUTTONUP:
                 release();
                 return 0;
             case WM_CAPTURECHANGED:
@@ -1024,7 +1072,7 @@ namespace {
                 const bool one = DragQueryFileW(drop, 0, path, 1024) > 0;
                 DragFinish(drop);
                 if (!one || g.busy || g.screen == Screen::Search || g.screen == Screen::Room) return 0;
-                if (g.screen == Screen::Car && editor::changed()) g.notice = label(L"Guarda o cierra este coche antes de importar otro.", L"Save or close this car before importing another one.");
+                if (g.screen == Screen::Car && editor::changed()) g.notice = g.tracks ? label(L"Guarda o cierra esta pista antes de importar otra.", L"Save or close this track before importing another one.") : label(L"Guarda o cierra este coche antes de importar otro.", L"Save or close this car before importing another one.");
                 else import_car(path);
                 refresh();
                 return 0;
@@ -1050,6 +1098,7 @@ namespace {
                     case VK_RIGHT: change_side(true); break;
                     case VK_RETURN: case VK_SPACE: if ((param & (1 << 30)) == 0) press(g.focus); break;
                     case VK_ESCAPE: back(); break;
+                    case 'Z': if (g.tracks && g.screen == Screen::Car && GetKeyState(VK_CONTROL) < 0) change([] { return editor::press(editor::kUndo); }); refresh(); break;
                 }
                 return 0;
             case WM_CLOSE:

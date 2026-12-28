@@ -25,6 +25,8 @@
 !/include/v8_autopilot.h
 !/include/v8_car.h
 !/include/v8_editor.h
+!/include/v8_editor_tools.h
+!/include/v8_track_editor.h
 !/include/v8_hooks.h
 !/include/v8_i18n.h
 !/include/v8_launcher.h
@@ -51,6 +53,7 @@
 !/src/v8_script.cpp
 !/src/v8_special.cpp
 !/src/v8_track.cpp
+!/src/v8_track_editor.cpp
 !/android/
 /android/*
 !/android/build_apk.ps1
