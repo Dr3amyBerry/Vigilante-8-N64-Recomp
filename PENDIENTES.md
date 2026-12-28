@@ -18,7 +18,6 @@ El detalle técnico de cada punto está en [docs/ESTADO.md](docs/ESTADO.md).
 
 - Recorrer entero cada mapa. Las 11 arenas se han visto en Windows, pero solo cerca de la salida. En el TECNO también se han visto las 11.
 - Una partida completa con un mando real, también con los botones cambiados, las palancas y la zona muerta. Hasta ahora los botones se han probado con pulsaciones simuladas.
-- El objeto amarillo de Ski Resort que está en la carretera al empezar: su cara trasera es negra del todo, en Windows y en Android. Falta saber si el original la dibuja así.
 - Importar la ROM desde cero en Android.
 - Una partida a pantalla dividida con el HUD nuevo: no debería cambiar nada, pero no se ha jugado.
 
