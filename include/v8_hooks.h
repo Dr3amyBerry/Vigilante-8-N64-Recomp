@@ -16,6 +16,8 @@ void v8_hook_wait_screen(uint8_t* rdram);
 void v8_hook_path(recomp_context* ctx);
 void v8_hook_sound_seed(uint8_t* rdram, int begin);
 void v8_hook_pause(int player);
+void v8_hook_car_place(gpr place);
+gpr v8_hook_car_model(uint8_t* rdram, gpr model, gpr data);
 void v8_hook_views(uint8_t* rdram);
 void v8_hook_view_cameras(uint8_t* rdram, recomp_context* ctx);
 void v8_hook_view_end(uint8_t* rdram, recomp_context* ctx);

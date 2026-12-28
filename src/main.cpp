@@ -37,6 +37,7 @@
 #include "v8_launcher.h"
 #include "v8_notices.h"
 #endif
+#include "v8_mods.h"
 #include "v8_net.h"
 #include "xxHash/xxh3.h"
 
@@ -704,6 +705,7 @@ int main(int argc, char** argv) {
     std::filesystem::path cfg_dir = std::filesystem::current_path() / "v8_userdata";
     std::filesystem::create_directories(cfg_dir);
     recomp::register_config_path(cfg_dir);
+    v8::mods::load(cfg_dir / "mods");
 
     v8::register_overlays();
 

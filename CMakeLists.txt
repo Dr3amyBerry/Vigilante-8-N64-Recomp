@@ -59,6 +59,7 @@ set(V8_COMMON_SOURCES
     src/register_overlays.cpp
     src/v8_hooks.cpp
     src/v8_i18n.cpp
+    src/v8_mods.cpp
     src/v8_net.cpp
     src/n_aspMain_rsp.cpp
     RecompiledFuncs/lookup.cpp

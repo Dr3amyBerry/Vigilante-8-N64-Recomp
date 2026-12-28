@@ -47,6 +47,9 @@ public final class NativeBridge {
 
     public static native void nativeSetLanguage(int langCode);
 
+    /** Folder with the cars of the user. Has to be called before the game starts. */
+    public static native void nativeSetMods(String folder);
+
     /** 0 without combos; otherwise the selected weapon (1 to 5) plus COMBO_READY when it can fire. */
     public static final int COMBO_READY = 0x100;
     public static native int nativeGetComboState();

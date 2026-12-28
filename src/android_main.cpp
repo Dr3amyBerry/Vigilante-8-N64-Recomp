@@ -36,6 +36,7 @@
 #include "ultramodern/ultramodern.hpp"
 #include "v8_autopilot.h"
 #include "v8_hooks.h"
+#include "v8_mods.h"
 #include "v8_net.h"
 #include "v8_i18n.h"
 #include "xxHash/xxh3.h"
@@ -404,6 +405,8 @@ namespace {
         }).detach();
     }
 
+    std::string g_mods; // Set before the engine starts
+
     void run_v8_engine(std::string rom_str, std::string user_dir_str, int lang_code, bool widescreen, int detail, bool classic) {
         start_stdio_logcat_redirect();
         LOGI("Starting V8 engine: rom=%s dir=%s lang=%d widescreen=%d detail=%d",
@@ -425,6 +428,7 @@ namespace {
         setenv("HOME", user_dir_str.c_str(), 1);
         setenv("XDG_DATA_HOME", user_dir_str.c_str(), 1);
         recomp::register_config_path(cfg_dir);
+        v8::mods::load(g_mods.empty() ? cfg_dir / "mods" : std::filesystem::path(g_mods));
 
         static bool overlays_registered = false;
         if (!overlays_registered) {
@@ -656,6 +660,15 @@ JNIEXPORT void JNICALL
 Java_com_v8recomp_launcher_NativeBridge_nativeSetLanguage(
     JNIEnv*, jclass, jint langCode) {
     v8::set_language(langCode == 1 ? v8::Language::Spanish : v8::Language::English);
+}
+
+JNIEXPORT void JNICALL
+Java_com_v8recomp_launcher_NativeBridge_nativeSetMods(
+    JNIEnv* env, jclass, jstring folder) {
+    const char* text = env->GetStringUTFChars(folder, nullptr);
+    if (text == nullptr) return;
+    g_mods = text;
+    env->ReleaseStringUTFChars(folder, text);
 }
 
 JNIEXPORT jboolean JNICALL

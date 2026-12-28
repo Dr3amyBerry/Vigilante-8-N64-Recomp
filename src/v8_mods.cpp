@@ -1,0 +1,733 @@
+// Cars made by the users: reads .obj and images, and builds with them the models that the game understands.
+// The format is explained in docs/COCHES_PROPIOS.md.
+
+#include "v8_mods.h"
+#include "v8_hooks.h"
+#include "v8_net.h"
+#include "json/json.hpp"
+
+#define STB_IMAGE_IMPLEMENTATION
+#define STB_IMAGE_STATIC
+#define STBI_ONLY_PNG
+#define STBI_ONLY_JPEG
+#define STBI_ONLY_TGA
+#define STBI_ONLY_BMP
+#define STBI_MAX_DIMENSIONS 4096
+#include "stb/stb_image.h"
+
+#ifdef __ANDROID__
+#include <sys/system_properties.h>
+#endif
+
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <fstream>
+#include <map>
+#include <sstream>
+
+namespace {
+    using v8::mods::Car;
+
+    // A file that comes from another person can't make the game use too much memory or time.
+    constexpr size_t kMaxFile = 16 * 1024 * 1024;
+    constexpr size_t kMaxPoints = 60000, kMaxFaces = 20000, kMaxDrawn = 8000, kMaxTiles = 96;
+    // Measured in a TECNO phone, in the slowest arena: 16000 triangles in sight don't change its 60 FPS, and 32000 take 3 of them.
+    constexpr int kTile = 64;         // Pixels of each side. With 16 colors, it fills the texture memory of the console.
+
+    struct Vec { float x = 0, y = 0, z = 0; };
+    Vec operator+(Vec a, Vec b) { return { a.x + b.x, a.y + b.y, a.z + b.z }; }
+    Vec operator-(Vec a, Vec b) { return { a.x - b.x, a.y - b.y, a.z - b.z }; }
+    Vec operator*(Vec a, float k) { return { a.x * k, a.y * k, a.z * k }; }
+    float dot(Vec a, Vec b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
+    Vec cross(Vec a, Vec b) { return { a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x }; }
+    Vec unit(Vec a) { const float n = std::sqrt(dot(a, a)); return n > 1e-12f ? a * (1.0f / n) : Vec{ 0, -1, 0 }; }
+
+    struct Corner { Vec p, n; float u = 0, v = 0; };
+    struct Face { std::array<Corner, 3> c; int material = 0; };
+    struct Material { std::string name, image; float color[3] = { 0.7f, 0.7f, 0.7f }; };
+    struct Tile { uint16_t colors[16] = {}; uint8_t pixels[kTile * kTile / 2] = {}; };
+    struct Drawn { std::array<Corner, 3> c; int tile = 0; }; // u and v in pixels of its tile
+
+    struct Shape {
+        std::vector<Drawn> faces;
+        std::vector<Tile> tiles;
+        Vec low, high;                // Of the body, with the axes of the game and the size of the file
+        bool wheels = false;
+        Vec wheel[4];                 // Front left, front right, back left, back right
+        float scale = 1.0f;
+    };
+    struct Loaded { Car info; Shape shape; };
+
+    std::vector<Loaded> g_loaded;
+    std::vector<Car> g_cars;
+    int g_chosen[4] = { -1, -1, -1, -1 };
+
+    constexpr const char* kBases[] = { "chassey", "clyde", "sheila", "torque", "dave", "convoy", "loki", "houston", "boogie", "beezwax", "molo", "sid" };
+
+    std::string lower(std::string text) {
+        for (char& c : text) if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
+        return text;
+    }
+
+    bool read_file(const std::filesystem::path& path, std::string& text) {
+        std::error_code error;
+        const auto size = std::filesystem::file_size(path, error);
+        if (error || size > kMaxFile) return false;
+        std::ifstream file(path, std::ios::binary);
+        text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+        return file.good() || file.eof();
+    }
+
+    // Only files of the folder of the car: a name can't take us anywhere else.
+    std::filesystem::path beside(const std::filesystem::path& folder, const std::string& name) {
+        const size_t cut = name.find_last_of("/\\");
+        return folder / std::filesystem::u8path(cut == std::string::npos ? name : name.substr(cut + 1));
+    }
+
+    std::string rest_of(std::istringstream& line) {
+        std::string text;
+        std::getline(line, text);
+        const size_t from = text.find_first_not_of(" \t\r"), to = text.find_last_not_of(" \t\r");
+        return from == std::string::npos ? std::string() : text.substr(from, to - from + 1);
+    }
+
+    void read_materials(const std::filesystem::path& path, std::vector<Material>& materials) {
+        std::string text;
+        if (!read_file(path, text)) return;
+        std::istringstream lines(text);
+        std::string line;
+        Material* current = nullptr;
+        while (std::getline(lines, line) && materials.size() < 256) {
+            std::istringstream words(line);
+            std::string word;
+            words >> word;
+            if (word == "newmtl") {
+                materials.push_back({});
+                current = &materials.back();
+                current->name = rest_of(words);
+            } else if (current != nullptr && word == "Kd") {
+                for (float& c : current->color) if (!(words >> c)) c = 0.7f;
+            } else if (current != nullptr && word == "map_Kd") {
+                current->image = rest_of(words);
+                // It can have options before the name, as in "-s 1 1 1 image.png".
+                if (!current->image.empty() && current->image[0] == '-') current->image = current->image.substr(current->image.find_last_of(" \t") + 1);
+            }
+        }
+    }
+
+    // The nearest 16 colors of a piece of image, moving them a few times towards the pixels that take them.
+    Tile make_tile(const std::vector<std::array<uint8_t, 3>>& pixels) {
+        Vec colors[16];
+        const auto value = [&](size_t i) { return Vec{ float(pixels[i][0]), float(pixels[i][1]), float(pixels[i][2]) }; };
+        // Each new color is the pixel that is farthest from the ones that are already there.
+        std::vector<float> distance(pixels.size(), 1e12f);
+        size_t next = 0;
+        int count = 0;
+        for (; count < 16; count++) {
+            colors[count] = value(next);
+            float worst = 0.0f;
+            for (size_t i = 0; i < pixels.size(); i++) {
+                const Vec d = value(i) - colors[count];
+                distance[i] = std::min(distance[i], dot(d, d));
+                if (distance[i] > worst) { worst = distance[i]; next = i; }
+            }
+            if (worst < 1.0f) { count++; break; }
+        }
+        std::vector<uint8_t> chosen(pixels.size());
+        for (int turn = 0; turn < 6; turn++) {
+            Vec sum[16];
+            int amount[16] = {};
+            for (size_t i = 0; i < pixels.size(); i++) {
+                const Vec pixel = value(i);
+                float best = 1e12f;
+                for (int k = 0; k < count; k++) {
+                    const Vec d = pixel - colors[k];
+                    if (dot(d, d) < best) { best = dot(d, d); chosen[i] = uint8_t(k); }
+                }
+                sum[chosen[i]] = sum[chosen[i]] + pixel;
+                amount[chosen[i]]++;
+            }
+            for (int k = 0; k < count; k++) if (amount[k] > 0) colors[k] = sum[k] * (1.0f / amount[k]);
+        }
+        Tile tile;
+        const auto part = [](float c) { return uint16_t(std::clamp(int(c * 31.0f / 255.0f + 0.5f), 0, 31)); };
+        for (int k = 0; k < 16; k++) tile.colors[k] = uint16_t(part(colors[k].x) << 11 | part(colors[k].y) << 6 | part(colors[k].z) << 1 | 1);
+        for (size_t i = 0; i + 1 < pixels.size(); i += 2) tile.pixels[i / 2] = uint8_t(chosen[i] << 4 | chosen[i + 1]);
+        return tile;
+    }
+
+    struct Picture { int first = -1, across = 1, down = 1; }; // Its tiles
+
+    Picture add_picture(const std::filesystem::path& path, std::vector<Tile>& tiles) {
+        std::string bytes;
+        Picture picture;
+        int width = 0, height = 0, channels = 0;
+        if (!read_file(path, bytes)) return picture;
+        const auto* data = reinterpret_cast<const stbi_uc*>(bytes.data());
+        if (!stbi_info_from_memory(data, int(bytes.size()), &width, &height, &channels) || width > 4096 || height > 4096 || width < 1 || height < 1) return picture;
+        stbi_uc* image = stbi_load_from_memory(data, int(bytes.size()), &width, &height, &channels, 3);
+        if (image == nullptr) return picture;
+        const auto pieces = [](int size) { return size <= 64 ? 1 : size <= 128 ? 2 : 4; };
+        picture.across = pieces(width);
+        picture.down = pieces(height);
+        if (tiles.size() + size_t(picture.across * picture.down) > kMaxTiles) { stbi_image_free(image); return picture; }
+        picture.first = int(tiles.size());
+        const int full_width = picture.across * kTile, full_height = picture.down * kTile;
+        for (int row = 0; row < picture.down; row++) for (int column = 0; column < picture.across; column++) {
+            std::vector<std::array<uint8_t, 3>> pixels(kTile * kTile);
+            for (int y = 0; y < kTile; y++) for (int x = 0; x < kTile; x++) {
+                // The average of what each pixel covers in the original image
+                const int left = (column * kTile + x) * width / full_width, right = std::max(left + 1, (column * kTile + x + 1) * width / full_width);
+                const int top = (row * kTile + y) * height / full_height, bottom = std::max(top + 1, (row * kTile + y + 1) * height / full_height);
+                int sum[3] = {};
+                for (int b = top; b < bottom; b++) for (int a = left; a < right; a++) for (int c = 0; c < 3; c++) sum[c] += image[(b * width + a) * 3 + c];
+                for (int c = 0; c < 3; c++) pixels[y * kTile + x][c] = uint8_t(sum[c] / ((bottom - top) * (right - left)));
+            }
+            tiles.push_back(make_tile(pixels));
+        }
+        stbi_image_free(image);
+        return picture;
+    }
+
+    // Keeps the part of a polygon where the value is over a limit (or under it).
+    template <typename F> void cut(std::vector<Corner>& shape, F side) {
+        std::vector<Corner> kept;
+        for (size_t i = 0; i < shape.size(); i++) {
+            const Corner &a = shape[i], &b = shape[(i + 1) % shape.size()];
+            const float da = side(a), db = side(b);
+            if (da >= 0.0f) kept.push_back(a);
+            if ((da >= 0.0f) != (db >= 0.0f)) {
+                const float t = da / (da - db);
+                kept.push_back({ a.p + (b.p - a.p) * t, a.n + (b.n - a.n) * t, a.u + (b.u - a.u) * t, a.v + (b.v - a.v) * t });
+            }
+        }
+        shape.swap(kept);
+    }
+
+    // Each face can only use one tile, so the ones that go over several are cut by their edges.
+    bool add_face(const Face& face, const Picture& picture, std::vector<Drawn>& drawn) {
+        std::vector<Corner> whole(face.c.begin(), face.c.end());
+        for (Corner& c : whole) {
+            if (!std::isfinite(c.u) || !std::isfinite(c.v)) c.u = c.v = 0.0f;
+            c.u *= picture.across;
+            c.v = (1.0f - c.v) * picture.down;
+        }
+        const auto [left, right] = std::minmax({ whole[0].u, whole[1].u, whole[2].u });
+        const auto [top, bottom] = std::minmax({ whole[0].v, whole[1].v, whole[2].v });
+        const float small = 1.0f / 256.0f;
+        const int x0 = int(std::floor(std::clamp(left + small, -10000.0f, 10000.0f))), x1 = std::max(x0, int(std::ceil(std::clamp(right - small, -10000.0f, 10000.0f))) - 1);
+        const int y0 = int(std::floor(std::clamp(top + small, -10000.0f, 10000.0f))), y1 = std::max(y0, int(std::ceil(std::clamp(bottom - small, -10000.0f, 10000.0f))) - 1);
+        if (int64_t(x1 - x0 + 1) * (y1 - y0 + 1) > 256) return false;
+        for (int y = y0; y <= y1; y++) for (int x = x0; x <= x1; x++) {
+            std::vector<Corner> piece = whole;
+            if (x > x0) cut(piece, [&](const Corner& c) { return c.u - x; });
+            if (x < x1) cut(piece, [&](const Corner& c) { return x + 1 - c.u; });
+            if (y > y0) cut(piece, [&](const Corner& c) { return c.v - y; });
+            if (y < y1) cut(piece, [&](const Corner& c) { return y + 1 - c.v; });
+            if (piece.size() < 3) continue;
+            const int column = ((x % picture.across) + picture.across) % picture.across, row = ((y % picture.down) + picture.down) % picture.down;
+            for (Corner& c : piece) { c.u = (c.u - x) * kTile; c.v = (c.v - y) * kTile; }
+            for (size_t i = 1; i + 1 < piece.size(); i++) drawn.push_back({ { piece[0], piece[i], piece[i + 1] }, picture.first + row * picture.across + column });
+            if (drawn.size() > kMaxDrawn) return false;
+        }
+        return true;
+    }
+
+    bool is_wheel(const std::string& name) {
+        const std::string text = lower(name);
+        for (const char* word : { "wheel", "rueda", "tire", "tyre", "llanta" }) if (text.find(word) != std::string::npos) return true;
+        return false;
+    }
+
+    // Returns an explanation if the car can't be used.
+    std::string read_car(const std::filesystem::path& folder, Loaded& car) {
+        nlohmann::json options = nlohmann::json::object();
+        std::string text;
+        if (read_file(folder / "car.json", text)) {
+            options = nlohmann::json::parse(text, nullptr, false, true);
+            if (!options.is_object()) return "car.json isn't valid";
+        }
+        const auto word = [&](const char* key, const char* other) { const auto it = options.find(key); return it != options.end() && it->is_string() ? it->get<std::string>() : std::string(other); };
+        const auto number = [&](const char* key, double other) { const auto it = options.find(key); return it != options.end() && it->is_number() ? it->get<double>() : other; };
+        car.info.name = word("name", car.info.id.c_str()).substr(0, 24);
+        const std::string base = lower(word("base", "chassey"));
+        car.info.base = -1;
+        for (int i = 0; i < int(std::size(kBases)); i++) if (base == kBases[i]) car.info.base = i;
+        if (car.info.base < 0) return "unknown base car: " + base;
+
+        // The axes of the file. Blender writes -Z forward and Y up.
+        const auto axis = [](const std::string& name, Vec other) {
+            Vec v;
+            const float sign = !name.empty() && name[0] == '-' ? -1.0f : 1.0f;
+            const char letter = name.empty() ? ' ' : name.back();
+            if (letter == 'x') v.x = sign; else if (letter == 'y') v.y = sign; else if (letter == 'z') v.z = sign; else return other;
+            return v;
+        };
+        const Vec front = axis(lower(word("front", "-z")), { 0, 0, -1 }), up = axis(lower(word("up", "y")), { 0, 1, 0 });
+        if (dot(front, up) != 0.0f) return "front and up are the same axis";
+        const Vec right = cross(front, up);
+        const auto turned = [&](Vec v) { return Vec{ dot(v, right), -dot(v, up), dot(v, front) }; };
+
+        const std::string model = word("model", "model.obj");
+        if (!read_file(beside(folder, model), text)) return "there isn't a " + model + " that can be read";
+        std::vector<Vec> points, normals;
+        std::vector<std::array<float, 2>> places;
+        std::vector<Material> materials(1);
+        std::vector<Face> faces;
+        std::vector<std::array<int, 3>> face_points;
+        std::vector<Vec> wheel_points;
+        std::vector<bool> has_normals;
+        int material = 0;
+        bool wheel_object = false, wheel_material = false;
+        std::istringstream lines(text);
+        std::string line;
+        while (std::getline(lines, line)) {
+            std::istringstream words(line);
+            std::string kind;
+            words >> kind;
+            if (kind == "v") {
+                Vec v;
+                if (!(words >> v.x >> v.y >> v.z) || !(std::abs(v.x) + std::abs(v.y) + std::abs(v.z) < 1e6f) || points.size() >= kMaxPoints) return "too many points, or one isn't valid";
+                points.push_back(turned(v));
+            } else if (kind == "vn") {
+                Vec v;
+                words >> v.x >> v.y >> v.z;
+                normals.push_back(unit(turned(v)));
+            } else if (kind == "vt") {
+                std::array<float, 2> t = {};
+                words >> t[0] >> t[1];
+                places.push_back(t);
+            } else if (kind == "o" || kind == "g") {
+                wheel_object = is_wheel(rest_of(words));
+            } else if (kind == "mtllib") {
+                read_materials(beside(folder, rest_of(words)), materials);
+            } else if (kind == "usemtl") {
+                const std::string name = rest_of(words);
+                material = 0;
+                for (size_t i = 1; i < materials.size(); i++) if (materials[i].name == name) material = int(i);
+                wheel_material = is_wheel(name);
+            } else if (kind == "f") {
+                struct Index { int p = 0, t = 0, n = 0; };
+                std::vector<Index> polygon;
+                std::string item;
+                while (words >> item && polygon.size() < 64) {
+                    Index index;
+                    int* const parts[] = { &index.p, &index.t, &index.n };
+                    const size_t sizes[] = { points.size(), places.size(), normals.size() };
+                    size_t from = 0;
+                    for (int part = 0; part < 3 && from <= item.size(); part++) {
+                        const size_t to = std::min(item.find('/', from), item.size());
+                        int value = 0;
+                        if (to > from) value = int(std::strtol(item.substr(from, to - from).c_str(), nullptr, 10));
+                        if (value < 0) value += int(sizes[part]) + 1; // From the end
+                        if (value < 0 || size_t(value) > sizes[part]) return "a face uses something that doesn't exist";
+                        *parts[part] = value;
+                        from = to + 1;
+                    }
+                    if (index.p == 0) return "a face uses something that doesn't exist";
+                    polygon.push_back(index);
+                }
+                if (wheel_object || wheel_material) {
+                    for (const Index& index : polygon) wheel_points.push_back(points[index.p - 1]);
+                    continue;
+                }
+                for (size_t i = 1; i + 1 < polygon.size(); i++) {
+                    if (faces.size() >= kMaxFaces) return "it has more than " + std::to_string(kMaxFaces) + " triangles";
+                    Face face;
+                    face.material = material;
+                    bool complete = true;
+                    const Index corners[] = { polygon[0], polygon[i], polygon[i + 1] };
+                    for (int k = 0; k < 3; k++) {
+                        face.c[k].p = points[corners[k].p - 1];
+                        if (corners[k].t > 0) { face.c[k].u = places[corners[k].t - 1][0]; face.c[k].v = places[corners[k].t - 1][1]; }
+                        if (corners[k].n > 0) face.c[k].n = normals[corners[k].n - 1]; else complete = false;
+                    }
+                    faces.push_back(face);
+                    has_normals.push_back(complete);
+                    face_points.push_back({ corners[0].p - 1, corners[1].p - 1, corners[2].p - 1 });
+                }
+            }
+        }
+        if (faces.empty()) return "the model has no faces";
+
+        // Without normals in the file: round the edges that turn less than 45 degrees, and leave the others sharp.
+        std::vector<Vec> flat(faces.size());
+        std::vector<std::vector<int>> around(points.size());
+        for (size_t i = 0; i < faces.size(); i++) {
+            flat[i] = cross(faces[i].c[1].p - faces[i].c[0].p, faces[i].c[2].p - faces[i].c[0].p);
+            for (int p : face_points[i]) around[p].push_back(int(i));
+        }
+        for (size_t i = 0; i < faces.size(); i++) {
+            if (has_normals[i]) continue;
+            const Vec own = unit(flat[i]);
+            for (int k = 0; k < 3; k++) {
+                Vec sum;
+                const auto& others = around[face_points[i][k]];
+                for (size_t j = 0; j < others.size() && j < 64; j++) if (dot(unit(flat[others[j]]), own) > 0.7f) sum = sum + flat[others[j]];
+                faces[i].c[k].n = dot(sum, sum) > 0.0f ? unit(sum) : own;
+            }
+        }
+
+        // The pictures first. The plain colors share tiles of 16.
+        Shape& shape = car.shape;
+        std::vector<Picture> pictures(materials.size());
+        std::vector<bool> used(materials.size());
+        for (const Face& face : faces) used[face.material] = true;
+        const std::string common = word("texture", "");
+        std::vector<int> plain;
+        for (size_t i = 0; i < materials.size(); i++) {
+            if (!used[i]) continue;
+            std::string image = materials[i].image;
+            if (image.empty()) image = common;
+            if (image.empty() && i == 0) for (const char* name : { "texture.png", "texture.jpg" }) if (std::filesystem::exists(folder / name)) image = name;
+            if (!image.empty()) pictures[i] = add_picture(beside(folder, image), shape.tiles);
+            if (pictures[i].first < 0) plain.push_back(int(i));
+        }
+        for (size_t i = 0; i < plain.size(); i += 16) {
+            std::vector<std::array<uint8_t, 3>> pixels(kTile * kTile);
+            const int tile = int(shape.tiles.size());
+            for (int y = 0; y < kTile; y++) for (int x = 0; x < kTile; x++) {
+                const size_t k = std::min(i + size_t(y / 16 * 4 + x / 16), plain.size() - 1);
+                for (int c = 0; c < 3; c++) pixels[y * kTile + x][c] = uint8_t(std::clamp(materials[plain[k]].color[c], 0.0f, 1.0f) * 255.0f);
+            }
+            shape.tiles.push_back(make_tile(pixels));
+            for (size_t k = i; k < std::min(i + 16, plain.size()); k++) {
+                const float u = (float((k - i) % 4) + 0.5f) / 4.0f, v = 1.0f - (float((k - i) / 4) + 0.5f) / 4.0f;
+                pictures[plain[k]].first = tile;
+                for (Face& face : faces) if (face.material == plain[k]) for (Corner& c : face.c) { c.u = u; c.v = v; }
+            }
+        }
+        shape.low = shape.high = faces[0].c[0].p;
+        for (const Face& face : faces) {
+            for (const Corner& c : face.c) {
+                shape.low = { std::min(shape.low.x, c.p.x), std::min(shape.low.y, c.p.y), std::min(shape.low.z, c.p.z) };
+                shape.high = { std::max(shape.high.x, c.p.x), std::max(shape.high.y, c.p.y), std::max(shape.high.z, c.p.z) };
+            }
+            if (!add_face(face, pictures[face.material], shape.faces)) return "too many triangles once the textures are cut (the limit is " + std::to_string(kMaxDrawn) + ")";
+        }
+        if (shape.high.z - shape.low.z < 1e-6f || shape.high.x - shape.low.x < 1e-6f) return "the model is flat";
+        std::stable_sort(shape.faces.begin(), shape.faces.end(), [](const Drawn& a, const Drawn& b) { return a.tile < b.tile; });
+        shape.scale = float(std::clamp(number("scale", 1.0), 0.25, 3.0));
+
+        // The wheels of the file tell where to put the ones of the game.
+        const float middle_x = (shape.low.x + shape.high.x) / 2, middle_z = (shape.low.z + shape.high.z) / 2;
+        Vec low[4], high[4];
+        bool found[4] = {};
+        for (const Vec& p : wheel_points) {
+            const int k = (p.z < middle_z ? 2 : 0) + (p.x > middle_x ? 1 : 0);
+            if (!found[k]) { low[k] = high[k] = p; found[k] = true; }
+            low[k] = { std::min(low[k].x, p.x), std::min(low[k].y, p.y), std::min(low[k].z, p.z) };
+            high[k] = { std::max(high[k].x, p.x), std::max(high[k].y, p.y), std::max(high[k].z, p.z) };
+        }
+        shape.wheels = found[0] && found[1] && found[2] && found[3];
+        for (int k = 0; k < 4; k++) shape.wheel[k] = (low[k] + high[k]) * 0.5f;
+
+        // The color of the car is the one that covers most of its surface, without counting the greys.
+        std::map<int, float> area;
+        for (const Drawn& face : shape.faces) {
+            const Vec size = cross(face.c[1].p - face.c[0].p, face.c[2].p - face.c[0].p);
+            const Tile& tile = shape.tiles[face.tile];
+            const int x = std::clamp(int((face.c[0].u + face.c[1].u + face.c[2].u) / 3), 0, kTile - 1), y = std::clamp(int((face.c[0].v + face.c[1].v + face.c[2].v) / 3), 0, kTile - 1);
+            const uint8_t pair = tile.pixels[(y * kTile + x) / 2];
+            const int color = tile.colors[(x & 1) ? pair & 15 : pair >> 4];
+            const int r = color >> 11, g = color >> 6 & 31, b = color >> 1 & 31;
+            area[(r >> 2) << 6 | (g >> 2) << 3 | b >> 2] += std::sqrt(dot(size, size)) * (0.15f + float(std::max({ r, g, b }) - std::min({ r, g, b })) / 31.0f);
+        }
+        const int best = std::max_element(area.begin(), area.end(), [](const auto& a, const auto& b) { return a.second < b.second; })->first;
+        const auto part = [&](int shift) { return uint32_t((best >> shift & 7) * 255 / 7); };
+        car.info.color = part(6) << 16 | part(3) << 8 | part(0);
+        car.info.triangles = int(shape.faces.size());
+        return {};
+    }
+
+    // From here on, the model for the game. Its memory only has 8 MB and is full, so the cars go above.
+    constexpr uint32_t kRoom = 0x80B00000, kRoomSize = 0x130000; // For each player
+    constexpr float kUnit = 256.0f; // The places of the pieces have 8 bits more than the points
+
+    struct Builder {
+        std::vector<uint8_t> bytes;
+        uint32_t address;
+        explicit Builder(uint32_t address) : address(address) {}
+        uint32_t here() const { return address + uint32_t(bytes.size()); }
+        void half(int value) { bytes.push_back(uint8_t(value >> 8)); bytes.push_back(uint8_t(value)); }
+        void word(uint32_t value) { half(int(value >> 16)); half(int(value & 0xFFFF)); }
+        void align() { while (bytes.size() % 16 != 0) bytes.push_back(0); }
+        void set(uint32_t at, uint32_t value) { for (int i = 0; i < 4; i++) bytes[at - address + i] = uint8_t(value >> (24 - i * 8)); }
+    };
+
+    struct Point {
+        int16_t p[3], t[2];
+        int8_t n[3];
+        bool operator==(const Point& o) const { return std::memcmp(p, o.p, sizeof(p)) == 0 && std::memcmp(t, o.t, sizeof(t)) == 0 && std::memcmp(n, o.n, sizeof(n)) == 0; }
+    };
+
+    // A model with its list for the graphics chip, and copies of it that only change the colors. Returns their addresses.
+    // Each entry of colors has the ones of all the tiles.
+    std::vector<uint32_t> build_model(Builder& out, const std::vector<Drawn>& faces, const std::vector<uint32_t>& pixels, const std::vector<std::vector<uint32_t>>& colors, float scale, Vec move) {
+        struct Command { uint32_t a, b; int tile = -1; };
+        std::vector<Command> list = { { 0xE7000000, 0 }, { 0xE200001C, 0x00553078 }, { 0xE3000A01, 0 }, { 0xD9FBFFFF, 0 }, { 0xD9FFFFFF, 0x00020400 }, { 0xFC127E24, 0xFFFFF3F9 }, { 0xD7000002, 0xFFFFFFFF } };
+        std::vector<Point> points;
+        size_t batch = 0; // First point of the group that is being filled
+        std::vector<int> corners;
+        float radius = 0.0f;
+        const auto flush = [&] {
+            const uint32_t count = uint32_t(points.size() - batch);
+            if (count > 0) list.push_back({ 0x01000000 | count << 12 | count << 1, 0x01000000 | uint32_t(batch * 16) });
+            const auto three = [&](size_t i) { return uint32_t(corners[i] * 2 << 16 | corners[i + 1] * 2 << 8 | corners[i + 2] * 2); };
+            size_t i = 0;
+            for (; i + 6 <= corners.size(); i += 6) list.push_back({ 0x06000000 | three(i), three(i + 3) });
+            if (i < corners.size()) list.push_back({ 0x05000000 | three(i), 0 });
+            corners.clear();
+            batch = points.size();
+        };
+        int tile = -1;
+        for (const Drawn& face : faces) {
+            if (face.tile != tile) {
+                flush();
+                tile = face.tile;
+                list.insert(list.end(), { { 0xE7000000, 0 }, { 0xFD100000, 0, tile }, { 0xE8000000, 0 }, { 0xF5000100, 0x07000000 }, { 0xE6000000, 0 }, { 0xF0000000, 0x0703C000 }, { 0xE7000000, 0 }, { 0xE3001001, 0x8000 },
+                    { 0xFD500000, pixels[tile] & 0xFFFFFF }, { 0xF5500000, 0x07098260 }, { 0xE6000000, 0 }, { 0xF3000000, 0x073FF000 }, { 0xE7000000, 0 }, { 0xF5400800, 0x00098260 }, { 0xF2000000, 0x000FC0FC } });
+            }
+            Point made[3];
+            for (int k = 0; k < 3; k++) {
+                const Corner& c = face.c[k];
+                const Vec p = c.p * scale + move, n = unit(c.n) * 127.0f;
+                const auto shorter = [](float v) { return int16_t(std::clamp(std::lround(v), -32000L, 32000L)); };
+                made[k] = { { shorter(p.x), shorter(p.y), shorter(p.z) }, { shorter(c.u * 32.0f - 16.0f), shorter(c.v * 32.0f - 16.0f) }, { int8_t(n.x), int8_t(n.y), int8_t(n.z) } };
+                radius = std::max(radius, std::sqrt(dot(p, p)));
+            }
+            int index[3];
+            for (int attempt = 0; attempt < 2; attempt++) {
+                const size_t before = points.size();
+                for (int k = 0; k < 3; k++) {
+                    const auto it = std::find(points.begin() + batch, points.end(), made[k]);
+                    index[k] = int(it - (points.begin() + batch));
+                    if (it == points.end()) points.push_back(made[k]);
+                }
+                if (points.size() - batch <= 32) break;
+                points.resize(before);
+                flush();
+            }
+            corners.insert(corners.end(), index, index + 3);
+        }
+        flush();
+        list.push_back({ 0xE7000000, 0 });
+        list.push_back({ 0xDF000000, 0 });
+
+        if (points.empty()) points.resize(3); // The game could look for one of them
+        out.align();
+        const uint32_t first_point = out.here();
+        for (const Point& point : points) {
+            for (int16_t v : point.p) out.half(v);
+            out.half(0);
+            for (int16_t v : point.t) out.half(v);
+            for (int8_t v : point.n) out.bytes.push_back(uint8_t(v));
+            out.bytes.push_back(255);
+        }
+        std::vector<uint32_t> made;
+        for (const auto& own : colors) {
+            out.align();
+            made.push_back(out.here());
+            out.word(uint32_t(points.size()));
+            out.word(first_point);
+            out.word(out.here() + 16);
+            out.word(0);
+            out.word(0);
+            out.word(0x08000000 | std::min(uint32_t(radius), 0xFFFFu));
+            for (const Command& command : list) { out.word(command.a); out.word(command.tile < 0 ? command.b : own[command.tile] & 0xFFFFFF); }
+        }
+        return made;
+    }
+
+    gpr place(uint32_t address) { return (gpr)(int32_t)address; }
+
+    // The car of the base with another body. Everything that isn't the body stays: the wheels, the places of the weapons and the special one.
+    bool build(uint8_t* rdram, const Loaded& car, uint32_t room, gpr model) {
+        const gpr file = MEM_W(0, model);
+        const int models = MEM_W(0, file), pieces = MEM_W(0x18, file);
+        if (models <= 0 || models > 500 || pieces <= 0 || pieces > 500) return false;
+        constexpr int kSize = 28;
+        const auto piece = [&](int i) { return file + 0x1C + i * kSize; };
+        const auto kind = [&](int i) { return MEM_HU(0, piece(i)); };
+        const auto next = [&](int i) { const int n = MEM_HU(0x18, piece(i)); return n < pieces ? n : -1; };
+        const auto child = [&](int i) { const int n = MEM_HU(0x1A, piece(i)); return n < pieces ? n : -1; };
+        const int kBody = models, kDamaged = models + 1, kBurnt = models + 2, kEmpty = models + 3;
+
+        // What each piece draws now: -1, the same.
+        std::vector<int> other(pieces, -1);
+        Vec low{ 1e9f, 1e9f, 1e9f }, high{ -1e9f, -1e9f, -1e9f };
+        int front_piece = -1, anchors[4] = { -1, -1, -1, -1 };
+        const auto where = [&](int i) { return Vec{ MEM_W(4, piece(i)) / kUnit, MEM_W(8, piece(i)) / kUnit, MEM_W(12, piece(i)) / kUnit }; };
+        const auto measure = [&](int i) {
+            const int number = kind(i) & 0x7FF;
+            if (number >= models) return;
+            const gpr drawn = MEM_W(number * 4, MEM_W(4, file)), points = MEM_W(4, drawn);
+            const Vec at = where(i);
+            for (int k = 0; k < MEM_W(0, drawn); k++) {
+                const Vec p = at + Vec{ float(MEM_H(k * 16, points)), float(MEM_H(k * 16 + 2, points)), float(MEM_H(k * 16 + 4, points)) };
+                low = { std::min(low.x, p.x), std::min(low.y, p.y), std::min(low.z, p.z) };
+                high = { std::max(high.x, p.x), std::max(high.y, p.y), std::max(high.z, p.z) };
+            }
+        };
+        int limit = pieces;
+        for (int i = child(0); i >= 0 && limit-- > 0; i = next(i)) {
+            const int type = kind(i) >> 12, id = MEM_HU(0x16, piece(i));
+            if (kind(i) >= 0x8000 && kind(i) <= 0x8003 && anchors[kind(i) & 3] < 0) anchors[kind(i) & 3] = i;
+            if (type == 0xC) other[i] = kBody;  // Seen from far away
+            if (type == 0xF) other[i] = kBurnt; // What is left of it, with the places where its pieces jump
+            if (type != 0 || id > 2 || (kind(i) & 0x7FF) >= models) continue;
+            // One of the three parts of the body: all of ours goes in the first one.
+            measure(i);
+            const bool first = id == 0 && front_piece < 0;
+            if (first) front_piece = i;
+            other[i] = first ? kBody : kEmpty;
+            std::vector<int> below;
+            if (child(i) >= 0) below.push_back(child(i));
+            for (int turns = 0; !below.empty() && turns < pieces; turns++) {
+                const int k = below.back();
+                below.pop_back();
+                const int below_type = kind(k) >> 12;
+                if (below_type == 0 || below_type == 0xF) other[k] = first && below_type == 0xF ? kDamaged : kEmpty;
+                if (next(k) >= 0) below.push_back(next(k));
+                if (child(k) >= 0) below.push_back(child(k));
+            }
+        }
+        if (front_piece < 0) return false;
+
+        const Shape& shape = car.shape;
+        const float scale = (high.z - low.z) / (shape.high.z - shape.low.z) * shape.scale;
+        float axle = 0.0f; // Height of the wheels of the base
+        for (int a : anchors) if (a >= 0) axle += MEM_W(8, piece(a)) / kUnit / 4.0f;
+        Vec move{ -(shape.low.x + shape.high.x) / 2 * scale, high.y - shape.high.y * scale, (low.z + high.z) / 2 - (shape.low.z + shape.high.z) / 2 * scale };
+        if (shape.wheels) move.y = axle - (shape.wheel[0].y + shape.wheel[1].y + shape.wheel[2].y + shape.wheel[3].y) / 4 * scale;
+
+        Builder out(room + 16);
+        for (int i = 0; i < 0x1C + pieces * kSize; i += 4) out.word(uint32_t(MEM_W(i, file)));
+        const uint32_t start = room + 16;
+        for (int i = 0; i < pieces; i++) {
+            if (other[i] < 0) continue;
+            const uint32_t at = start + 0x1C + i * kSize;
+            if (other[i] == kBurnt || (other[i] == kBody && i != front_piece)) {
+                // The body is made for the place of the front piece.
+                for (int k = 4; k < 16; k += 4) out.set(at + k, uint32_t(MEM_W(k, piece(front_piece))));
+                out.set(at + 16, 0);
+                out.set(at + 20, uint32_t(MEM_HU(0x16, piece(i))));
+            }
+            out.set(at, uint32_t((kind(i) & 0xF800) | other[i]) << 16 | uint32_t(MEM_HU(2, piece(i))));
+        }
+        const float wide = (shape.high.x - shape.low.x) * scale / (high.x - low.x);
+        for (int k = 0; k < 4; k++) {
+            if (anchors[k] < 0) continue;
+            const gpr from = piece(anchors[k]);
+            const uint32_t at = start + 0x1C + anchors[k] * kSize;
+            Vec p{ MEM_W(4, from) / kUnit * wide, MEM_W(8, from) / kUnit, MEM_W(12, from) / kUnit * shape.scale };
+            if (shape.wheels) p = shape.wheel[k] * scale + move;
+            out.set(at + 4, uint32_t(int32_t(p.x * kUnit)));
+            out.set(at + 8, uint32_t(int32_t(p.y * kUnit)));
+            out.set(at + 12, uint32_t(int32_t(p.z * kUnit)));
+        }
+        const uint32_t table = out.here();
+        for (int i = 0; i < models; i++) out.word(uint32_t(MEM_W(i * 4, MEM_W(4, file))));
+        for (int i = models; i <= kEmpty; i++) out.word(0);
+        out.set(start, uint32_t(kEmpty + 1));
+        out.set(start + 4, table);
+        std::vector<uint32_t> pixels;
+        std::vector<std::vector<uint32_t>> colors(3); // As new, damaged and burnt
+        for (const Tile& tile : shape.tiles) {
+            out.align();
+            for (int state = 0; state < 3; state++) {
+                colors[state].push_back(out.here());
+                for (uint16_t color : tile.colors) {
+                    int c[3] = { color >> 11, color >> 6 & 31, color >> 1 & 31 };
+                    const int grey = (c[0] * 2 + c[1] * 5 + c[2]) / 8;
+                    for (int& v : c) v = state == 0 ? v : state == 1 ? (v * 2 + grey) / 4 : grey / 4;
+                    out.half(c[0] << 11 | c[1] << 6 | c[2] << 1 | 1);
+                }
+            }
+            out.align();
+            pixels.push_back(out.here());
+            out.bytes.insert(out.bytes.end(), std::begin(tile.pixels), std::end(tile.pixels));
+        }
+        const auto bodies = build_model(out, shape.faces, pixels, colors, scale, move - where(front_piece));
+        for (int i = 0; i < 3; i++) out.set(table + (models + i) * 4, bodies[i]);
+        out.set(table + kEmpty * 4, build_model(out, {}, {}, { {} }, 1.0f, {})[0]);
+        if (out.bytes.size() + 16 > kRoomSize) return false;
+
+        for (size_t i = 0; i < out.bytes.size(); i++) MEM_B(i, place(start)) = int8_t(out.bytes[i]);
+        // The animations and the sound of the base
+        MEM_W(0, place(room)) = int32_t(start);
+        MEM_W(4, place(room)) = MEM_W(4, model);
+        MEM_W(8, place(room)) = MEM_W(8, model);
+        return true;
+    }
+}
+
+namespace v8::mods {
+    int load(const std::filesystem::path& folder) {
+        g_loaded.clear();
+        g_cars.clear();
+        std::fill(std::begin(g_chosen), std::end(g_chosen), -1);
+        const auto start = std::chrono::steady_clock::now();
+        std::error_code error;
+        std::vector<std::filesystem::path> folders;
+        for (std::filesystem::directory_iterator it(folder / "cars", error), end; !error && it != end; it.increment(error)) {
+            if (it->is_directory(error)) folders.push_back(it->path());
+        }
+        std::sort(folders.begin(), folders.end());
+        for (const auto& path : folders) {
+            Loaded car;
+            const auto id = path.filename().u8string(); // char8_t in C++20
+            car.info.id.assign(id.begin(), id.end());
+            std::string problem;
+            try {
+                problem = read_car(path, car);
+            } catch (const std::exception& e) {
+                problem = e.what();
+            }
+            if (!problem.empty()) {
+                fprintf(stderr, "[Mods] %s: %s\n", car.info.id.c_str(), problem.c_str());
+                continue;
+            }
+            fprintf(stderr, "[Mods] %s: \"%s\", base %s, %d triangles, %zu textures, color %06X%s\n", car.info.id.c_str(), car.info.name.c_str(), kBases[car.info.base],
+                    car.info.triangles, car.shape.tiles.size(), car.info.color, car.shape.wheels ? ", with places for the wheels" : "");
+            g_cars.push_back(car.info);
+            g_loaded.push_back(std::move(car));
+        }
+        if (!folders.empty()) {
+            const auto time = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start);
+            fprintf(stderr, "[Mods] %zu cars read in %d ms\n", g_cars.size(), int(time.count()));
+        }
+        // For tests: V8_CAR=name,name chooses the ones of the first players.
+        std::string wanted;
+        if (const char* text = std::getenv("V8_CAR")) wanted = text;
+#ifdef __ANDROID__
+        char prop[PROP_VALUE_MAX] = {};
+        if (__system_property_get("debug.v8.car", prop) > 0) wanted = prop;
+#endif
+        std::istringstream names(wanted);
+        std::string name;
+        for (int player = 0; std::getline(names, name, ','); player++) choose(player, find(name));
+        fflush(stderr);
+        return int(g_cars.size());
+    }
+
+    const std::vector<Car>& cars() { return g_cars; }
+
+    int find(const std::string& id) {
+        for (size_t i = 0; i < g_cars.size(); i++) if (g_cars[i].id == id) return int(i);
+        return -1;
+    }
+
+    void choose(int player, int car) { if (player >= 0 && player < 4) g_chosen[player] = car < int(g_cars.size()) ? car : -1; }
+    int chosen(int player) { return player >= 0 && player < 4 ? g_chosen[player] : -1; }
+
+    uint32_t build_car(uint8_t* rdram, int car, int player, uint64_t model) {
+        if (car < 0 || car >= int(g_loaded.size()) || player < 0 || player >= 4) return 0;
+        const uint32_t room = kRoom + uint32_t(player) * kRoomSize;
+        return build(rdram, g_loaded[car], room, model) ? room : 0;
+    }
+}

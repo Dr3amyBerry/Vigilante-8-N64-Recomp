@@ -16,6 +16,8 @@ import android.view.WindowManager;
 import android.widget.FrameLayout;
 import android.widget.TextView;
 
+import java.io.File;
+
 /**
  * Fullscreen Vulkan gameplay activity hosting the native Vigilante 8 engine,
  * zero-GC touch controls, and full hardware gamepad input.
@@ -185,6 +187,8 @@ public final class GameActivity extends Activity
         if (gameStarted) {
             NativeBridge.nativeSurfaceCreated(holder.getSurface());
         } else if (romPath != null && userDir != null) {
+            File mods = getExternalFilesDir("mods"); // A place that can be reached with a USB cable
+            if (mods != null) NativeBridge.nativeSetMods(mods.getAbsolutePath());
             gameStarted = NativeBridge.nativeStartGame(
                     holder.getSurface(), romPath, userDir, langCode, widescreen, detail, classic);
         }

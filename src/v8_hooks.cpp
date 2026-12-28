@@ -2,6 +2,7 @@
 #include "v8_dlls.h"
 #include "v8_i18n.h"
 #include "v8_autopilot.h"
+#include "v8_mods.h"
 #include "v8_net.h"
 #if __has_include("v8_combos.h")
 #include "v8_combos.h"
@@ -136,7 +137,12 @@ static std::string test_arena() {
 }
 
 // A quest places targets that only exist in its own arena, so play an arcade match instead.
+// It's also the moment to set the drivers: the game only reads the models of the ones of the match.
 extern "C" void v8_hook_arena_mode(uint8_t* rdram) {
+    for (int player = 0; player < 4; player++) {
+        const int car = v8::mods::chosen(player);
+        if (car >= 0) MEM_B(player, static_cast<gpr>(static_cast<int32_t>(0x80186AE0))) = static_cast<int8_t>(v8::mods::cars()[car].base);
+    }
     constexpr uint32_t kGameModeAddr = 0x181561u; // 0 = quest, 1 = arcade, 4 = versus, 5 = cooperative, 6 = two player quest
     uint8_t& mode = rdram[kGameModeAddr ^ 3u];
     if (test_arena().empty()) return;
@@ -1368,4 +1374,21 @@ extern "C" void v8_hook_hud(uint8_t* rdram, recomp_context* ctx, int piece) {
     } else {
         hud_align(rdram, ctx, g_hud_align[piece]);
     }
+}
+
+// Cars of the users. The game first decides which driver goes in each place (a negative number is a player) and then creates its
+// car, where we change the model.
+static int g_car_player = -1;
+
+extern "C" void v8_hook_car_place(gpr place) {
+    g_car_player = static_cast<int32_t>(place) < 0 ? ~static_cast<int32_t>(place) : -1;
+}
+
+extern "C" gpr v8_hook_car_model(uint8_t* rdram, gpr model, gpr data) {
+    const int player = g_car_player, car = v8::mods::chosen(player);
+    g_car_player = -1;
+    if (car < 0 || MEM_BU(0xD, data) != v8::mods::cars()[car].base) return model;
+    const uint32_t own = v8::mods::build_car(rdram, car, player, model);
+    fprintf(stderr, "[Mods] player %d: %s%s\n", player + 1, v8::mods::cars()[car].id.c_str(), own != 0 ? "" : " doesn't fit, it will use its base");
+    return own != 0 ? static_cast<gpr>(static_cast<int32_t>(own)) : model;
 }
