@@ -51,6 +51,9 @@ public final class NativeBridge {
     public static final int COMBO_READY = 0x100;
     public static native int nativeGetComboState();
 
+    /** Center of the radar, weapon, armor or target (0 to 3), from 0 to 1 across the screen. Negative: next to the border. */
+    public static native void nativeSetHudPosition(int piece, float x, float y);
+
     /** Fires combo 1 or 2 of the selected weapon. */
     public static native void nativeRequestCombo(int combo);
 }

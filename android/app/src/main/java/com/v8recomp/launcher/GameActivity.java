@@ -30,6 +30,7 @@ public final class GameActivity extends Activity
     public static final String EXTRA_DETAIL = "detail";
     public static final String EXTRA_CLASSIC = "classic_fps";
     public static final String EXTRA_TOUCH_MODE = "touch_mode";
+    public static final String EXTRA_LAYOUT = "layout";
 
     private SurfaceView surfaceView;
     private TouchControlsView touchControls;
@@ -99,9 +100,10 @@ public final class GameActivity extends Activity
         touchControls = new TouchControlsView(this);
         touchControls.useSideMargins = !widescreen;
         touchControls.setSpanishLabels(langCode == NativeBridge.LANG_ES);
+        touchControls.setLayout(getIntent().getFloatArrayExtra(EXTRA_LAYOUT));
         touchControls.setInputListener(this);
         if (touchMode == LauncherPrefs.TOUCH_HIDDEN) {
-            touchControls.setVisibility(View.GONE);
+            showTouchControls(false);
         }
         root.addView(touchControls, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
@@ -132,6 +134,11 @@ public final class GameActivity extends Activity
         root.addView(exitPill, pillLp);
 
         setContentView(root);
+    }
+
+    private void showTouchControls(boolean visible) {
+        touchControls.setVisibility(visible ? View.VISIBLE : View.GONE);
+        touchControls.updateHud();
     }
 
     private void applyImmersiveMode() {
@@ -270,7 +277,7 @@ public final class GameActivity extends Activity
         if (mask != 0) {
             if (touchMode == LauncherPrefs.TOUCH_AUTO && touchControls.getVisibility() == View.VISIBLE) {
                 touchControls.resetInput();
-                touchControls.setVisibility(View.GONE);
+                showTouchControls(false);
             }
             if (event.getAction() == KeyEvent.ACTION_DOWN) {
                 padButtons |= mask;
@@ -293,7 +300,7 @@ public final class GameActivity extends Activity
                 && event.getAction() == MotionEvent.ACTION_MOVE) {
             if (touchMode == LauncherPrefs.TOUCH_AUTO && touchControls.getVisibility() == View.VISIBLE) {
                 touchControls.resetInput();
-                touchControls.setVisibility(View.GONE);
+                showTouchControls(false);
             }
 
             padX = applyDeadzone(event.getAxisValue(MotionEvent.AXIS_X));
@@ -332,7 +339,7 @@ public final class GameActivity extends Activity
         if (touchMode == LauncherPrefs.TOUCH_AUTO
                 && ev.getActionMasked() == MotionEvent.ACTION_DOWN
                 && touchControls.getVisibility() != View.VISIBLE) {
-            touchControls.setVisibility(View.VISIBLE);
+            showTouchControls(true);
         }
         return super.dispatchTouchEvent(ev);
     }

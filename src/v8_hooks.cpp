@@ -505,3 +505,106 @@ extern "C" void v8_hook_start_weapons(uint8_t* rdram, recomp_context* ctx) {
     static const int weapons = test_number("V8_WEAPONS", "debug.v8.weapons");
     if (weapons != 0 && MEM_H(6, ctx->r4) == -1) ctx->r5 = weapons;
 }
+
+// The HUD of a single player match, split in pieces that can be placed anywhere on the screen. The game draws them inside of the
+// original 4:3 area; RT64 extended commands move the rectangles, so the game itself doesn't notice.
+namespace {
+    struct HudPiece { int left, top, right, bottom; };
+    // Bounds of each piece in a 640x480 screen, as in TouchControlsView.java. Both HUDs of the game, with radar and without it, use the same ones.
+    constexpr HudPiece kHudBounds[v8::HUD_PIECES] = { { 56, 38, 168, 152 }, { 208, 36, 356, 108 }, { 496, 38, 580, 142 }, { 56, 396, 150, 444 } };
+    struct HudPosition { std::atomic<float> x{ -1.0f }, y{ -1.0f }; };
+    HudPosition g_hud_positions[v8::HUD_PIECES];
+
+    // Tests: V8_HUD="x,y;x,y;..." places the pieces, as the settings of the user do
+    void hud_test_positions() {
+#ifndef __ANDROID__
+        const char* text = std::getenv("V8_HUD");
+        float x, y;
+        int used = 0;
+        for (int i = 0; text && i < v8::HUD_PIECES && std::sscanf(text, "%f,%f;%n", &x, &y, &used) == 2; i++, text += used) v8::set_hud_position(i, x, y);
+#endif
+    }
+    constexpr int kHudOriginNone = 0x800, kHudOriginRight = 0x400;
+    struct HudAlign { int origin, x, y; };
+    HudAlign g_hud_align[v8::HUD_PIECES];
+    bool g_hud_active = false;
+
+    void hud_command(uint8_t* rdram, recomp_context* ctx, uint32_t w0, uint32_t w1) {
+        MEM_W(0, ctx->r19) = w0;
+        MEM_W(4, ctx->r19) = w1;
+        ctx->r19 = ADD32(ctx->r19, 8);
+    }
+
+    void hud_align(uint8_t* rdram, recomp_context* ctx, const HudAlign& align) {
+        const uint32_t offset = (uint32_t(align.x & 0xFFFF) << 16) | uint32_t(align.y & 0xFFFF);
+        hud_command(rdram, ctx, 0x64000006, (uint32_t(align.origin) << 12) | uint32_t(align.origin));
+        hud_command(rdram, ctx, offset, offset);
+    }
+}
+
+void v8::set_hud_position(int piece, float x, float y) {
+    if (piece < 0 || piece >= HUD_PIECES) return;
+    g_hud_positions[piece].x.store(x, std::memory_order_relaxed);
+    g_hud_positions[piece].y.store(y, std::memory_order_relaxed);
+}
+
+extern "C" void v8_hook_hud(uint8_t* rdram, recomp_context* ctx, int piece) {
+    if (piece == HUD_BEGIN) {
+        const int layout = MEM_W(0x6C, ctx->r29);
+        const float scale = v8::g_view_scale.load(std::memory_order_relaxed);
+        static const bool tested = (hud_test_positions(), true);
+        (void)tested;
+        // Split screen has its own places for each view: they stay as they are.
+        const bool one_player = MEM_W(0, (gpr)(int32_t)0x80181530) == 0;
+        g_hud_active = one_player && (layout == 0 || layout == 1) && scale > 1.01f;
+        if (!g_hud_active) return;
+        // The game draws in 320, 480 or 640 pixels, depending on the resolution picked in the pause menu.
+        const int width = MEM_W(0, (gpr)(int32_t)0x801981C4);
+        const float unit = width / 640.0f;
+        for (int i = 0; i < v8::HUD_PIECES; i++) {
+            const HudPiece& bounds = kHudBounds[i];
+            const float x = g_hud_positions[i].x.load(std::memory_order_relaxed), y = g_hud_positions[i].y.load(std::memory_order_relaxed);
+            const float half = (bounds.right - bounds.left) * 0.5f, tall = (bounds.bottom - bounds.top) * 0.5f;
+            const float center = bounds.left + half, middle = bounds.top + tall;
+            float dx, dy = 0.0f;
+            if (x < 0.0f || y < 0.0f) {
+                // Same distance to the border of the screen as in the original
+                dx = ((i == v8::HUD_ARMOR) ? 320.0f : -320.0f) * (scale - 1.0f);
+            } else {
+                const float side = 320.0f * scale;
+                dx = std::clamp(320.0f + (x * 2.0f - 1.0f) * side, 320.0f - side + half, 320.0f + side - half) - center;
+                dy = std::clamp(y * 480.0f, tall, 480.0f - tall) - middle;
+            }
+            // RT64 crops what falls outside of the 4:3 area, but not if it's placed with an origin: a point across the whole
+            // screen that the rectangle keeps its distance to. It has to be subtracted from the position.
+            const float moved = 0.5f + dx / (640.0f * (scale - 1.0f));
+            const int origin = std::clamp(int(std::lround(moved * kHudOriginRight)), 0, kHudOriginRight);
+            const float rest = dx - (float(origin) / kHudOriginRight - 0.5f) * 640.0f * (scale - 1.0f);
+            g_hud_align[i] = { origin, int(std::lround(rest * unit)) * 4 - (origin * width * 4) / kHudOriginRight, int(std::lround(dy * unit)) * 4 };
+        }
+        hud_command(rdram, ctx, 0xE0525464, 0x10000064);
+        hud_command(rdram, ctx, 0x64000034, 1);
+        return;
+    }
+    if (!g_hud_active) return;
+    if (piece == HUD_PANEL) {
+        // The four backgrounds come from a loop: r10 is the position being read, out of the four that start at r21.
+        const uint32_t start = uint32_t(ctx->r19);
+        const int panel = int(uint32_t(ctx->r10) - uint32_t(ctx->r21)) / 4;
+        static constexpr int kPanels[] = { v8::HUD_ARMOR, v8::HUD_RADAR, v8::HUD_WEAPON, v8::HUD_TARGET };
+        piece = kPanels[std::clamp(panel, 0, 3)];
+        hud_align(rdram, ctx, g_hud_align[piece]);
+        ctx->r6 = ADD32(ctx->r6, uint32_t(ctx->r19) - start);
+        return;
+    }
+    if (piece == HUD_END) {
+        hud_align(rdram, ctx, { kHudOriginNone, 0, 0 });
+        hud_command(rdram, ctx, 0x64000034, 0);
+        hud_command(rdram, ctx, 0xE0525464, 0x20000000);
+        g_hud_active = false;
+    } else if (piece == HUD_FIXED) {
+        hud_align(rdram, ctx, { kHudOriginNone, 0, 0 });
+    } else {
+        hud_align(rdram, ctx, g_hud_align[piece]);
+    }
+}

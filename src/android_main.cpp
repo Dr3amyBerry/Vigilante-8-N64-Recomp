@@ -504,6 +504,11 @@ Java_com_v8recomp_launcher_NativeBridge_nativeRequestCombo(JNIEnv*, jclass, jint
 }
 
 JNIEXPORT void JNICALL
+Java_com_v8recomp_launcher_NativeBridge_nativeSetHudPosition(JNIEnv*, jclass, jint piece, jfloat x, jfloat y) {
+    v8::set_hud_position(piece, x, y);
+}
+
+JNIEXPORT void JNICALL
 Java_com_v8recomp_launcher_NativeBridge_nativeSetLanguage(
     JNIEnv*, jclass, jint langCode) {
     v8::set_language(langCode == 1 ? v8::Language::Spanish : v8::Language::English);

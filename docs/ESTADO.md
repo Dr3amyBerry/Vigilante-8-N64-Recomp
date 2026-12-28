@@ -33,7 +33,6 @@ Los escenarios y menús de Vigilante 8 son 13 módulos DLL comprimidos que el ju
 | Logo al volver de la demo | Confirmado en Windows con una captura del título. Falta verlo en el TECNO |
 | Datos de música corruptos | Una vez el juego se cerró al leer un comando de música imposible. `v8_hook_music_invalid` detiene esa pista en lugar de cerrar el juego, pero no se sabe qué estropea los datos ni se ha visto actuar a la protección |
 | El coche atraviesa a otro coche | Visto por el usuario en el TECNO, sin reproducir. En las partidas medidas los choques se detectan en ambos equipos, y la simulación avanza siempre a 1/60 s, sin depender de los FPS |
-| HUD agrupado en el centro | Conserva su posición 4:3. Falta llevarlo a los lados sin que lo tapen los botones |
 | Idioma | Cambiarlo con el juego abierto no restaura los textos ya traducidos en memoria |
 | Fidelidad 1:1 | Sin comparar con una consola real |
 
@@ -64,6 +63,14 @@ Estos enganches van en la configuración local de N64Recomp, que no se publica. 
 | --- | --- | --- | --- |
 | Vértices del terreno | `0x80800000` | 0x50000 | `0x8014193C`, `0x80141940`, `0x80141944` |
 | Listas de dibujo | `0x80A04000` | 0x40000 | `0x801282A4`, `0x801282AC`, `0x80128474`, `0x80128478`, `0x8012D1C8` |
+
+### HUD
+
+En una partida de un jugador, el HUD va a los lados de la pantalla. Son cuatro piezas que se mueven enteras: radar, arma, vida y rival. En Windows, y en Android con mando, quedan a la misma distancia del borde que en el original. Con los botones táctiles a la vista, se colocan junto a ellos para que no las tapen.
+
+En Android, **Mover HUD y botones** abre desde el launcher una pantalla para arrastrar cada pieza del HUD y cada botón táctil (`LayoutActivity`). Los cuatro botones C se mueven juntos. La pantalla completa y la 4:3 guardan colocaciones distintas; en 4:3 solo se mueven los botones. En Windows todavía no hay una pantalla para esto: `V8_HUD="x,y;x,y;x,y;x,y"` lo permite en pruebas, con el centro de cada pieza de 0 a 1.
+
+El juego dibuja todo el HUD en `func_801431DC`. `v8_hook_hud` añade una orden `SetRectAlign` de RT64 al empezar cada pieza, y el juego no se entera. La posición se da respecto a un punto de la pantalla (el «origen» de RT64), porque si se da como un simple desplazamiento RT64 recorta lo que sale del recuadro 4:3. En pantalla dividida y en 4:3 no se añade ninguna orden.
 
 ## Expansion Pak
 

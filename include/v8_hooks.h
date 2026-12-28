@@ -23,6 +23,9 @@ int v8_hook_music_invalid(uint8_t* rdram, recomp_context* ctx);
 void v8_hook_sky_panels(uint8_t* rdram, recomp_context* ctx);
 void v8_hook_combo(uint8_t* rdram, recomp_context* ctx);
 void v8_hook_start_weapons(uint8_t* rdram, recomp_context* ctx);
+// Marks where each piece of the HUD starts: a piece below, or one of these
+enum { HUD_BEGIN = -1, HUD_END = -2, HUD_FIXED = -3, HUD_PANEL = -4 };
+void v8_hook_hud(uint8_t* rdram, recomp_context* ctx, int piece);
 
 #ifdef __cplusplus
 }
@@ -33,4 +36,10 @@ int v8_combo_state();
 // True during a match, but not in the demos, which run at 30 FPS on purpose.
 bool v8_match_running();
 void v8_request_combo(int combo);
+
+namespace v8 {
+    enum { HUD_RADAR, HUD_WEAPON, HUD_ARMOR, HUD_TARGET, HUD_PIECES };
+    // Center of a piece of the HUD, from 0 to 1 across the whole screen. Negative: next to the border.
+    void set_hud_position(int piece, float x, float y);
+}
 #endif

@@ -46,7 +46,7 @@ public final class LauncherActivity extends Activity implements InputManager.Inp
     private boolean busy;
     private boolean ready;
     private TextView status, controls, sequel;
-    private Button play, select, language, profile, aspect, quality, touch, frameRate;
+    private Button play, select, language, profile, aspect, quality, touch, frameRate, layout;
 
     @Override
     protected void onCreate(Bundle state) {
@@ -223,6 +223,7 @@ public final class LauncherActivity extends Activity implements InputManager.Inp
             prefs.setTouchMode((prefs.getTouchMode() + 1) % 3);
             refresh();
         });
+        layout = button(settings, false, v -> startActivity(new Intent(this, LayoutActivity.class)));
         setContentView(scroll);
         play.requestFocus();
     }
@@ -261,6 +262,8 @@ public final class LauncherActivity extends Activity implements InputManager.Inp
         String mode = label("Automático", "Auto");
         if (prefs.getTouchMode() == LauncherPrefs.TOUCH_ALWAYS) mode = label("Siempre", "Always");
         if (prefs.getTouchMode() == LauncherPrefs.TOUCH_HIDDEN) mode = label("Oculto", "Hidden");
+        layout.setText(prefs.isWidescreen() ? label("Mover HUD y botones", "Move HUD and buttons")
+                : label("Mover botones", "Move buttons"));
         touch.setText(label("Táctil · ", "Touch · ") + mode);
     }
 
@@ -371,6 +374,7 @@ public final class LauncherActivity extends Activity implements InputManager.Inp
         intent.putExtra(GameActivity.EXTRA_DETAIL, prefs.getDetail());
         intent.putExtra(GameActivity.EXTRA_CLASSIC, prefs.isClassic());
         intent.putExtra(GameActivity.EXTRA_TOUCH_MODE, prefs.getTouchMode());
+        intent.putExtra(GameActivity.EXTRA_LAYOUT, prefs.getLayout(prefs.isWidescreen()));
         startActivity(intent);
     }
 

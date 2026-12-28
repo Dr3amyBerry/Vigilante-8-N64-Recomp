@@ -40,6 +40,17 @@ public final class TouchControlsView extends View {
 
     private static final int COMBO_POLL_MS = 100;
 
+    // What the player can place: the stick, the buttons (the four C buttons go together) and the HUD of the game.
+    private static final int ITEM_STICK = 0;
+    private static final int ITEM_C = 7;
+    private static final int ITEM_HUD = 10;
+    private static final int[] ITEM_BUTTON = {
+            ROLE_NONE, BTN_A, BTN_B, BTN_Z, BTN_L, BTN_R, BTN_START, ROLE_NONE, BTN_COMBO_1, BTN_COMBO_2};
+    public static final int NUM_ITEMS = 14;
+
+    // Radar, weapon, armor and target: left, top, right and bottom in a 640x480 screen, as in src/v8_hooks.cpp
+    private static final int[][] HUD_BOUNDS = {{56, 38, 168, 152}, {208, 36, 356, 108}, {496, 38, 580, 142}, {56, 396, 150, 444}};
+
     // Pre-allocated Paints (zero per-frame allocations)
     private final Paint paintStickOuter = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint paintStickRing = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -85,6 +96,15 @@ public final class TouchControlsView extends View {
     private boolean spanishLabels = true;
     private int comboState;
 
+    // Centers of the items from 0 to 1 across the screen. A negative value means its usual place.
+    private final float[] layout = new float[NUM_ITEMS * 2];
+    private final float[] hudX = new float[HUD_BOUNDS.length];
+    private final float[] hudY = new float[HUD_BOUNDS.length];
+    private float cCenterX, cCenterY, cDist;
+    private boolean editing;
+    private int dragged = ROLE_NONE;
+    private float dragX, dragY;
+
     private final Runnable comboPoll = new Runnable() {
         @Override
         public void run() {
@@ -101,6 +121,7 @@ public final class TouchControlsView extends View {
         super(context);
         setFocusable(false);
         setFocusableInTouchMode(false);
+        java.util.Arrays.fill(layout, -1.0f);
 
         paintStickOuter.setStyle(Paint.Style.FILL);
         paintStickOuter.setColor(0x38121216);
@@ -212,7 +233,7 @@ public final class TouchControlsView extends View {
     protected void onAttachedToWindow() {
         super.onAttachedToWindow();
         removeCallbacks(comboPoll);
-        post(comboPoll);
+        if (!editing) post(comboPoll);
     }
 
     @Override
@@ -231,7 +252,11 @@ public final class TouchControlsView extends View {
     protected void onSizeChanged(int w, int h, int oldw, int oldh) {
         super.onSizeChanged(w, h, oldw, oldh);
         if (w <= 0 || h <= 0) return;
+        placeAll(w, h);
+        updateHud();
+    }
 
+    private void placeAll(int w, int h) {
         float unit = Math.min(w, h);
         float marginX = w * 0.055f;
         float marginY = h * 0.09f;
@@ -283,9 +308,9 @@ public final class TouchControlsView extends View {
         btnR[BTN_START] = medR * 1.02f;
 
         // Compact C-button diamond above left-side of right cluster
-        float cCenterX = rightAnchorX - bigR * 3.55f;
-        float cCenterY = bottomAnchorY - bigR * 1.65f;
-        float cDist = smallR * 1.65f;
+        cCenterX = rightAnchorX - bigR * 3.55f;
+        cCenterY = bottomAnchorY - bigR * 1.65f;
+        cDist = smallR * 1.65f;
 
         btnX[BTN_C_UP] = cCenterX;
         btnY[BTN_C_UP] = cCenterY - cDist;
@@ -337,11 +362,184 @@ public final class TouchControlsView extends View {
             btnX[BTN_COMBO_2] = center + medR * 1.15f;
             btnY[BTN_COMBO_1] = btnY[BTN_COMBO_2] = (btnY[BTN_START] + btnR[BTN_START] + stickBaseY - stickOuterR) / 2f;
         }
+
+        // The HUD goes to the sides of the screen, right next to the buttons of the corners.
+        float pixel = h / 480f;
+        float gap = 10f * pixel;
+        for (int i = 0; i < HUD_BOUNDS.length; i++) {
+            hudY[i] = (HUD_BOUNDS[i][1] + HUD_BOUNDS[i][3]) * 0.5f * pixel;
+        }
+        hudX[0] = btnX[BTN_L] + btnR[BTN_L] + gap + itemHalfWidth(ITEM_HUD);
+        hudX[1] = hudX[0] + itemHalfWidth(ITEM_HUD) + 2f * gap + itemHalfWidth(ITEM_HUD + 1);
+        hudX[2] = btnX[BTN_R] - btnR[BTN_R] - gap - itemHalfWidth(ITEM_HUD + 2);
+        hudX[3] = stickBaseX + stickOuterR + gap + itemHalfWidth(ITEM_HUD + 3);
+
+        for (int i = 0; i < NUM_ITEMS; i++) {
+            if (layout[i * 2] >= 0f && layout[i * 2 + 1] >= 0f) {
+                moveItem(i, layout[i * 2] * w, layout[i * 2 + 1] * h);
+            }
+        }
+    }
+
+    // ---------- Layout picked by the player ----------
+
+    public void setLayout(float[] saved) {
+        if (saved != null && saved.length == layout.length) {
+            System.arraycopy(saved, 0, layout, 0, layout.length);
+        }
+    }
+
+    public float[] getLayout() {
+        return layout.clone();
+    }
+
+    public void setEditing() {
+        editing = true;
+        removeCallbacks(comboPoll);
+        comboState = NativeBridge.COMBO_READY | 1;
+    }
+
+    public void resetLayout() {
+        java.util.Arrays.fill(layout, -1.0f);
+        if (getWidth() > 0) placeAll(getWidth(), getHeight());
+        invalidate();
+    }
+
+    /** Tells the game where to draw its HUD. Without touch buttons there is nothing to avoid, so it goes to the corners. */
+    public void updateHud() {
+        if (editing) return;
+        boolean avoidButtons = getVisibility() == VISIBLE && getWidth() > 0;
+        for (int i = 0; i < HUD_BOUNDS.length; i++) {
+            int item = (ITEM_HUD + i) * 2;
+            float x = layout[item];
+            float y = layout[item + 1];
+            if ((x < 0f || y < 0f) && avoidButtons) {
+                x = hudX[i] / getWidth();
+                y = hudY[i] / getHeight();
+            }
+            NativeBridge.nativeSetHudPosition(i, x, y);
+        }
+    }
+
+    // The HUD only moves in full screen.
+    private int itemCount() {
+        return useSideMargins ? ITEM_HUD : NUM_ITEMS;
+    }
+
+    private float itemX(int item) {
+        if (item == ITEM_STICK) return stickBaseX;
+        if (item == ITEM_C) return cCenterX;
+        return item >= ITEM_HUD ? hudX[item - ITEM_HUD] : btnX[ITEM_BUTTON[item]];
+    }
+
+    private float itemY(int item) {
+        if (item == ITEM_STICK) return stickBaseY;
+        if (item == ITEM_C) return cCenterY;
+        return item >= ITEM_HUD ? hudY[item - ITEM_HUD] : btnY[ITEM_BUTTON[item]];
+    }
+
+    private float itemHalfWidth(int item) {
+        if (item == ITEM_STICK) return stickOuterR;
+        if (item == ITEM_C) return cDist + btnR[BTN_C_UP];
+        if (item < ITEM_HUD) return btnR[ITEM_BUTTON[item]];
+        int[] bounds = HUD_BOUNDS[item - ITEM_HUD];
+        return (bounds[2] - bounds[0]) * 0.5f * getHeight() / 480f;
+    }
+
+    private float itemHalfHeight(int item) {
+        if (item < ITEM_HUD) return itemHalfWidth(item);
+        int[] bounds = HUD_BOUNDS[item - ITEM_HUD];
+        return (bounds[3] - bounds[1]) * 0.5f * getHeight() / 480f;
+    }
+
+    private void moveItem(int item, float x, float y) {
+        float halfW = itemHalfWidth(item);
+        float halfH = itemHalfHeight(item);
+        x = Math.max(halfW, Math.min(getWidth() - halfW, x));
+        y = Math.max(halfH, Math.min(getHeight() - halfH, y));
+        if (item == ITEM_STICK) {
+            stickBaseX = stickKnobX = x;
+            stickBaseY = stickKnobY = y;
+        } else if (item == ITEM_C) {
+            for (int i = BTN_C_UP; i <= BTN_C_RIGHT; i++) {
+                btnX[i] += x - cCenterX;
+                btnY[i] += y - cCenterY;
+            }
+            cCenterX = x;
+            cCenterY = y;
+        } else if (item >= ITEM_HUD) {
+            hudX[item - ITEM_HUD] = x;
+            hudY[item - ITEM_HUD] = y;
+        } else {
+            btnX[ITEM_BUTTON[item]] = x;
+            btnY[ITEM_BUTTON[item]] = y;
+        }
+    }
+
+    // The closest item under the finger, so that a big one doesn't hide the small ones next to it.
+    private int itemAt(float x, float y) {
+        int best = ROLE_NONE;
+        float bestDist = 1.2f;
+        for (int i = 0; i < itemCount(); i++) {
+            float dist = Math.max(Math.abs(x - itemX(i)) / itemHalfWidth(i), Math.abs(y - itemY(i)) / itemHalfHeight(i));
+            if (dist < bestDist) {
+                bestDist = dist;
+                best = i;
+            }
+        }
+        return best;
+    }
+
+    private boolean editTouch(MotionEvent event) {
+        float x = event.getX();
+        float y = event.getY();
+        switch (event.getActionMasked()) {
+            case MotionEvent.ACTION_DOWN:
+                dragged = itemAt(x, y);
+                if (dragged != ROLE_NONE) {
+                    dragX = itemX(dragged) - x;
+                    dragY = itemY(dragged) - y;
+                }
+                break;
+            case MotionEvent.ACTION_MOVE:
+                if (dragged != ROLE_NONE) {
+                    moveItem(dragged, x + dragX, y + dragY);
+                    layout[dragged * 2] = itemX(dragged) / getWidth();
+                    layout[dragged * 2 + 1] = itemY(dragged) / getHeight();
+                }
+                break;
+            case MotionEvent.ACTION_UP:
+            case MotionEvent.ACTION_CANCEL:
+                dragged = ROLE_NONE;
+                break;
+            default:
+                break;
+        }
+        invalidate();
+        return true;
+    }
+
+    private void drawHudPieces(Canvas canvas) {
+        for (int item = ITEM_HUD; item < itemCount(); item++) {
+            float x = itemX(item), y = itemY(item), halfW = itemHalfWidth(item), halfH = itemHalfHeight(item);
+            float corner = Math.min(halfW, halfH) * 0.25f;
+            canvas.drawRoundRect(x - halfW, y - halfH, x + halfW, y + halfH, corner, corner, item == dragged ? paintBtnPressed : paintAccentFill);
+            canvas.drawRoundRect(x - halfW, y - halfH, x + halfW, y + halfH, corner, corner, paintBtnStroke);
+            String name;
+            switch (item - ITEM_HUD) {
+                case 0: name = spanishLabels ? "RADAR" : "RADAR"; break;
+                case 1: name = spanishLabels ? "ARMA" : "WEAPON"; break;
+                case 2: name = spanishLabels ? "VIDA" : "ARMOR"; break;
+                default: name = spanishLabels ? "RIVAL" : "TARGET"; break;
+            }
+            canvas.drawText(name, x, y - (paintSmallLabel.descent() + paintSmallLabel.ascent()) * 0.5f, paintSmallLabel);
+        }
     }
 
     @Override
     protected void onDraw(Canvas canvas) {
         // ZERO object allocations in onDraw
+        if (editing) drawHudPieces(canvas);
         canvas.drawCircle(stickBaseX, stickBaseY, stickOuterR, paintStickOuter);
         canvas.drawCircle(stickBaseX, stickBaseY, stickOuterR, paintStickRing);
         canvas.drawCircle(stickKnobX, stickKnobY, stickKnobR, paintStickKnob);
@@ -399,6 +597,10 @@ public final class TouchControlsView extends View {
         return relativeDistSq(current, x, y) <= 2.0f * 2.0f ? current : ROLE_NONE;
     }
 
+    private boolean onStickSide(float x) {
+        return stickBaseX < getWidth() * 0.5f ? x < getWidth() * 0.45f : x > getWidth() * 0.55f;
+    }
+
     private void updateStick(float x, float y) {
         float dx = x - stickBaseX;
         float dy = y - stickBaseY;
@@ -448,6 +650,7 @@ public final class TouchControlsView extends View {
     @Override
     public boolean onTouchEvent(MotionEvent event) {
         // ZERO object allocations in onTouchEvent
+        if (editing) return editTouch(event);
         int action = event.getActionMasked();
         int actionIndex = event.getActionIndex();
         int count = event.getPointerCount();
@@ -466,7 +669,7 @@ public final class TouchControlsView extends View {
                     if (isCombo(btn)) {
                         NativeBridge.nativeRequestCombo(btn - BTN_COMBO_1 + 1);
                     }
-                } else if (stickPointerId == -1 && x < getWidth() * 0.45f) {
+                } else if (stickPointerId == -1 && onStickSide(x)) {
                     stickPointerId = pid;
                     pointerRole[slot] = ROLE_STICK;
                     updateStick(x, y);

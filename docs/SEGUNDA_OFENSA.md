@@ -97,6 +97,8 @@ Faltan el bucle principal (espera del refresco) y el dibujo del terreno, que han
 
 - **Los combos ya tienen botón en el primer juego.** Para llevarlo hay que localizar estas piezas: la función que lee las acciones del jugador (`func_80147210`), el número de arma seleccionada (coche `+0xB3`), los tres huecos de armas (coche `+0x110`), la munición (arma `+0xC`), la función de cada arma (arma `+0x64`), la recarga (coche `+0xAE`) y las últimas direcciones (mando `+4`). La función que da las armas iniciales (`func_80146ACC`) sirve para probar sin tener que recogerlas.
 
+- **El HUD se mueve sin tocar el juego.** Buscar la función que lo dibuja (tiene muchas órdenes `0xE4`), registrar qué rectángulos salen entre dos puntos de ella y añadir un `SetRectAlign` al empezar cada pieza. Hay que usar los orígenes de RT64 y poner `extAspectRatio` en `Expand`. Las posiciones de los paneles estaban en una tabla (`0x80186C00`), con una fila por tipo de pantalla dividida.
+
 ## Rendimiento
 
 Lo medido en el primer juego está en [Rendimiento](ESTADO.md#rendimiento). La regla que sirve para el segundo: primero mirar qué hilo está ocupado todo el tiempo y separar su trabajo de sus esperas. Optimizar cualquier otro hilo no sube los FPS.

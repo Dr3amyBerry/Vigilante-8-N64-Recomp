@@ -9,8 +9,8 @@ El detalle técnico de cada punto está en [docs/ESTADO.md](docs/ESTADO.md).
 3. **Z-fighting** y destellos en bordes finos.
 4. **Logo de «PULSA START»** al volver de la demo: confirmado en Windows, falta verlo en el TECNO.
 5. **Choques entre coches**: averiguar cuándo un coche atraviesa a otro. No se ha podido reproducir; hace falta saber la arena o tener un vídeo.
-6. **HUD en pantalla ancha**: aprovechar los lados sin quedar debajo de los botones táctiles. Después, que el usuario pueda recolocarlo en la misma pantalla que los botones táctiles. **Es lo siguiente.**
-7. **Configurar los controles desde el launcher**: sensibilidad, asignación de botones y posición de los botones táctiles, para mando, teclado y pantalla táctil.
+6. **HUD movible en Windows**: en Android ya se coloca a los lados y el usuario puede moverlo junto con los botones táctiles. En Windows va a los lados, pero falta una pantalla para moverlo.
+7. **Configurar los controles desde el launcher**: sensibilidad y asignación de botones, para mando, teclado y pantalla táctil. La posición de los botones táctiles ya se puede cambiar.
 8. **Modo «High» del menú de pausa** en pantalla ancha: la imagen solo ocupa tres cuartos del ancho.
 9. **Combos con mando y teclado**: los dos botones de combo solo existen en la pantalla táctil. Con mando siguen funcionando las direcciones originales.
 
@@ -19,6 +19,7 @@ El detalle técnico de cada punto está en [docs/ESTADO.md](docs/ESTADO.md).
 - Recorrer entero cada mapa. Las 11 arenas se han visto en Windows, pero solo cerca de la salida. En el TECNO también se han visto las 11.
 - Una partida completa con un mando real.
 - Importar la ROM desde cero en Android.
+- Una partida a pantalla dividida con el HUD nuevo: no debería cambiar nada, pero no se ha jugado.
 
 ## Para después (sin prioridad)
 

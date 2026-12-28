@@ -11,6 +11,8 @@ public final class LauncherPrefs {
     private static final String KEY_DETAIL = "detail";
     private static final String KEY_CLASSIC = "classic_fps";
     private static final String KEY_TOUCH_MODE = "touch_mode";
+    private static final String KEY_LAYOUT_WIDE = "layout_wide";
+    private static final String KEY_LAYOUT_CLASSIC = "layout_classic";
 
     public static final int DETAIL_LOW = 0;    // 320 wide, like the console without Expansion Pak.
     public static final int DETAIL_HIGH = 1;   // 640 wide.
@@ -81,6 +83,26 @@ public final class LauncherPrefs {
 
     public void setClassic(boolean enabled) {
         prefs.edit().putBoolean(KEY_CLASSIC, enabled).apply();
+    }
+
+    /** Places of the HUD and the touch buttons. The 4:3 screen has its own, as the buttons go outside of the game. */
+    public float[] getLayout(boolean widescreen) {
+        float[] layout = new float[TouchControlsView.NUM_ITEMS * 2];
+        java.util.Arrays.fill(layout, -1.0f);
+        String[] saved = prefs.getString(widescreen ? KEY_LAYOUT_WIDE : KEY_LAYOUT_CLASSIC, "").split(",");
+        if (saved.length != layout.length) return layout;
+        try {
+            for (int i = 0; i < saved.length; i++) layout[i] = Float.parseFloat(saved[i]);
+        } catch (NumberFormatException error) {
+            java.util.Arrays.fill(layout, -1.0f);
+        }
+        return layout;
+    }
+
+    public void setLayout(boolean widescreen, float[] layout) {
+        StringBuilder text = new StringBuilder();
+        for (float value : layout) text.append(text.length() > 0 ? "," : "").append(value);
+        prefs.edit().putString(widescreen ? KEY_LAYOUT_WIDE : KEY_LAYOUT_CLASSIC, text.toString()).apply();
     }
 
     public int getTouchMode() {

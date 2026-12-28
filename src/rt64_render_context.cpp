@@ -94,7 +94,7 @@ static void apply_config(RT64::Application* app, const ultramodern::renderer::Gr
     }
 
     app->userConfig.aspectRatio = to_rt64(config.ar_option);
-    app->userConfig.extAspectRatio = RT64::UserConfiguration::AspectRatio::Original;
+    app->userConfig.extAspectRatio = RT64::UserConfiguration::AspectRatio::Expand; // v8_hook_hud places the HUD across the whole screen.
     app->userConfig.antialiasing = to_rt64(config.msaa_option);
     app->userConfig.refreshRate = to_rt64(config.rr_option);
     app->userConfig.refreshRateTarget = config.rr_manual_value;
