@@ -56,6 +56,7 @@ namespace {
             case Kind::Suspended: line.text = own ? label(L"La partida siguió sin ti", L"The match went on without you") : name + label(L" está ausente", L" is away"); break;
             case Kind::Back: line.text = own ? label(L"Volviste a la partida", L"You are back in the match") : name + label(L" volvió a la partida", L" is back in the match"); break;
             case Kind::Different: line.text = label(L"La partida ya no es igual en el aparato de ", L"The match is no longer the same for ") + name; break;
+            case Kind::Paused: line.text = own ? label(L"Pausaste la partida", L"You paused the match") : name + label(L" pausó la partida", L" paused the match"); break;
         }
         g_lines.push_back(std::move(line));
         if (g_lines.size() > kMaxLines) g_lines.erase(g_lines.begin());

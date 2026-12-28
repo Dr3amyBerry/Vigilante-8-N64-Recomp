@@ -566,6 +566,7 @@ namespace {
     void show_message_box(const char* msg) {
         fprintf(stderr, "[ERROR] %s\n", msg);
         fflush(stderr);
+        if (std::getenv("V8_DEMO_CAPTURE")) return; // Hidden tests: only in the log
         SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Vigilante 8: Recompiled", msg, g_window);
     }
 

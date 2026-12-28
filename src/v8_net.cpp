@@ -36,7 +36,7 @@ void convert_to_n64_range(float x, float y, int8_t& stick_x, int8_t& stick_y);
 namespace v8::net {
 namespace {
     // Raise it when the packets or the game hooks change: two different versions wouldn't compute the same match.
-    constexpr uint32_t kVersion = 4;
+    constexpr uint32_t kVersion = 5;
     constexpr uint32_t kMagic = 0x5638'4E50; // "V8NP"
     constexpr uint32_t kHistory = 512;       // Own steps that the host may not have yet, a power of two
     constexpr uint32_t kMaxSteps = 48;       // Steps of one player in a packet
@@ -94,6 +94,8 @@ namespace {
         bool alone = false;                      // The host isn't coming back
         std::atomic<bool> suspended{ false };
         uint32_t used = 0;                       // Last step that the game asked for
+        int paused_by = -1;                      // Who opened the pause menu, and when. Nobody else can close it.
+        uint32_t paused_step = 0;
         uint32_t check_step[kMaxPlayers] = {}, check_value[kMaxPlayers] = {};
         uint32_t checked = 0;
         std::atomic<uint32_t> different{ 0 };
@@ -191,7 +193,7 @@ namespace {
     }
 
     void add_message(Message::Kind kind, int player, const std::string& text = {}) {
-        static const char* const names[] = { "says", "left", "lost the connection", "is away", "is back", "has a different match" };
+        static const char* const names[] = { "says", "left", "lost the connection", "is away", "is back", "has a different match", "paused the match" };
         fprintf(stderr, "[Net] player %d %s\n", player + 1, names[int(kind)]);
         fflush(stderr);
         s.messages.push_back({ kind, player, text });
@@ -410,11 +412,17 @@ namespace {
         }
     }
 
-    // Gives the match what the ones that aren't answering would press: nothing.
+    // What a player that isn't answering presses: nothing. If it left the pause menu open, START closes it, or the match would be over.
+    Pad absent_pad(int player, uint32_t step) {
+        Pad pad;
+        if (s.paused_by == player && step > s.paused_step + 60 && step % 60 < 6) pad.buttons = 0x1000;
+        return pad;
+    }
+
     void fill_away(uint32_t end) {
         for (int player = 1; player < s.players; player++) {
             if (!s.peers[player].away && !s.peers[player].gone) continue;
-            for (; known(player) < end; s.dirty = true) s.pads[player].push_back({});
+            for (; known(player) < end; s.dirty = true) s.pads[player].push_back(absent_pad(player, known(player)));
         }
     }
 
@@ -465,7 +473,7 @@ namespace {
             for (int i = 0; i < count; i++) {
                 const uint8_t kind = r.u8(), player = r.u8();
                 const std::string text = clean_name(r.text(), kTextBytes);
-                if (!r.good || kind > uint8_t(Message::Kind::Different) || player >= s.players) return;
+                if (!r.good || kind > uint8_t(Message::Kind::Paused) || player >= s.players) return;
                 if (size_t(messages) + size_t(i) == s.messages.size()) s.messages.push_back({ Message::Kind(kind), player, text });
             }
         }
@@ -702,6 +710,7 @@ namespace {
         s.outbox.clear();
         s.said = 0;
         s.alone = s.behind = false;
+        s.paused_by = -1;
         s.suspended = false;
         std::fill(std::begin(s.check_step), std::end(s.check_step), 0u);
         std::fill(std::begin(s.check_value), std::end(s.check_value), 0u);
@@ -937,11 +946,19 @@ bool read(uint32_t step, Pad pads[kMaxPlayers]) {
     std::lock_guard<std::mutex> lock(s.mutex);
     s.used = step;
     for (int player = 0; player < s.players; player++) {
-        if (s.alone) while (known(player) <= step) s.pads[player].push_back({});
+        if (s.alone) while (known(player) <= step) s.pads[player].push_back(absent_pad(player, known(player)));
         if (step >= known(player)) return false;
         pads[player] = s.pads[player][step];
     }
     return true;
+}
+
+void set_paused(int player) {
+    std::lock_guard<std::mutex> lock(s.mutex);
+    if (player >= s.players) return;
+    s.paused_by = player;
+    s.paused_step = s.used;
+    if (player >= 0 && (s.config.host || s.alone)) add_message(Message::Kind::Paused, player);
 }
 
 uint32_t pending(uint32_t step) {

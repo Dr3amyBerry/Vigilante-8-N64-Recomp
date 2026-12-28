@@ -14,6 +14,8 @@ gpr v8_hook_wait_tick(uint8_t* rdram, gpr elapsed);
 gpr v8_hook_clock(uint8_t* rdram, gpr next);
 void v8_hook_wait_screen(uint8_t* rdram);
 void v8_hook_path(recomp_context* ctx);
+void v8_hook_sound_seed(uint8_t* rdram, int begin);
+void v8_hook_pause(int player);
 void v8_hook_views(uint8_t* rdram);
 void v8_hook_view_cameras(uint8_t* rdram, recomp_context* ctx);
 void v8_hook_view_end(uint8_t* rdram, recomp_context* ctx);

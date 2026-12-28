@@ -137,8 +137,11 @@ static std::string test_arena() {
 
 // A quest places targets that only exist in its own arena, so play an arcade match instead.
 extern "C" void v8_hook_arena_mode(uint8_t* rdram) {
-    constexpr uint32_t kGameModeAddr = 0x181561u; // 0 = quest, 1 = arcade, 6 = two player quest
-    if (!test_arena().empty()) rdram[kGameModeAddr ^ 3u] = 1;
+    constexpr uint32_t kGameModeAddr = 0x181561u; // 0 = quest, 1 = arcade, 4 = versus, 5 = cooperative, 6 = two player quest
+    uint8_t& mode = rdram[kGameModeAddr ^ 3u];
+    if (test_arena().empty()) return;
+    if (mode < 4) mode = 1;
+    else if (mode == 6) mode = 5;
 }
 
 extern "C" void v8_hook_arena(uint8_t* rdram, recomp_context* ctx) {
@@ -716,6 +719,12 @@ namespace {
         const bool loaded = valid_object(selected) && MEM_HU(0xC, selected) > 0;
         if (loaded && std::fabs(aim) < 0.2f && range < 30.0f && driver.steps % 45 < 6) buttons |= kWeapon;
         if (!loaded && armed > 0 && driver.steps % 30 < 5) buttons |= kNextWeapon;
+        // Test switch: every combo of every weapon that it has, by turns.
+        static const int combos = test_number("V8_COMBO", "debug.v8.combo");
+        if (combos != 0 && v8::net::active()) {
+            if (driver.steps % 240 == 0) buttons |= kNextWeapon;
+            if (driver.steps % 120 == 60 && loaded) v8_request_combo(1 + driver.steps / 120 % 2);
+        }
         g_chase = 0x80000000u | uint32_t(int(stick * 100.0f) + 100) << 16 | buttons;
     }
 
@@ -865,6 +874,28 @@ extern "C" void v8_hook_path(recomp_context* ctx) {
     if (!in_steps() || (ctx->r7 & 2) != 0) return;
     ctx->r6 = (gpr)(int32_t)(static_cast<uint32_t>(ctx->r6) >> 11);
     ctx->r7 |= 2;
+}
+
+// The tone of each sound changes a bit at random. Each device only plays the ones that are close to its own car, so that can't
+// take numbers from the match.
+extern "C" void v8_hook_sound_seed(uint8_t* rdram, int begin) {
+    static bool kept = false;
+    static int32_t seed = 0;
+    static int8_t next = 0;
+    if (begin) {
+        kept = in_steps();
+        seed = MEM_W(0, kSeed);
+        next = MEM_B(4, kSeed);
+    } else if (kept) {
+        kept = false;
+        MEM_W(0, kSeed) = seed;
+        MEM_B(4, kSeed) = next;
+    }
+}
+
+// The pause menu only listens to the player that opened it.
+extern "C" void v8_hook_pause(int player) {
+    if (v8::net::active()) v8::net::set_paused(player);
 }
 
 namespace { void draw_names(uint8_t* rdram, recomp_context* ctx); }
@@ -1094,6 +1125,8 @@ extern "C" void v8_hook_combo(uint8_t* rdram, recomp_context* ctx) {
         } else if (!reloading) {
             MEM_W(4, ctx->r23) = weapon_combos[type - 1].sequence[request.combo - 1];
             ctx->r21 |= 0x20000;
+            static const bool log = test_number("V8_COMBO", "debug.v8.combo") != 0;
+            if (log) fprintf(stderr, "[Combo] step %u player %d weapon %d combo %d ammo %d\n", g_step, player + 1, type, request.combo, ammo);
             request.combo = 0;
         }
         return;
@@ -1133,7 +1166,8 @@ extern "C" void v8_hook_combo(uint8_t* rdram, recomp_context* ctx) {
 extern "C" void v8_hook_start_weapons(uint8_t* rdram, recomp_context* ctx) {
     // Bit 0 is the machine gun, 1 to 5 the weapons above and 6 the special one. The car has room for three besides the gun.
     static const int weapons = test_number("V8_WEAPONS", "debug.v8.weapons");
-    if (weapons != 0 && MEM_H(6, ctx->r4) == -1) ctx->r5 = weapons;
+    const int player = -1 - MEM_H(6, ctx->r4);
+    if (weapons != 0 && player >= 0 && player < std::max(v8::net::players(), 1)) ctx->r5 = weapons;
 }
 
 // The HUD of a single player match, split in pieces that can be placed anywhere on the screen. The game draws them inside of the

@@ -76,6 +76,7 @@ namespace v8::net {
     bool read(uint32_t step, Pad pads[kMaxPlayers]);
     // Compares the match with the other devices. Every device has to call it at the same steps.
     void check(uint32_t step, uint32_t fingerprint);
+    void set_paused(int player); // Who opened the pause menu, or -1 when it's closed. Every device has to call it at the same steps.
     uint32_t different_step(); // Last check that wasn't the same. 0: none.
     // Steps from this one on that this device has to compute as fast as it can, because the match went on without it.
     uint32_t pending(uint32_t step);
@@ -85,7 +86,7 @@ namespace v8::net {
 
     // What happens in the match and what the players write, in the same order for everybody.
     struct Message {
-        enum class Kind { Text, Left, Lost, Suspended, Back, Different } kind;
+        enum class Kind { Text, Left, Lost, Suspended, Back, Different, Paused } kind;
         int player;
         std::string text;
     };

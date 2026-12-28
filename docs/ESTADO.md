@@ -158,11 +158,29 @@ Orden acordado: partida de dos, launcher para conectarse (Android y Windows), ha
 - **Aviso falso de partidas distintas.** La huella incluía los canales de sonido del motor (byte 5 del coche) y del terreno (byte `0xD3`), que cada aparato reparte a su manera. Ya no cuentan. Se vio en Hoover Dam.
 - **Dibujar no debe cambiar la partida.** Cada aparato dibuja otra cosa, así que el azar se guarda antes de dibujar y se restaura después, y la marca de coche oculto (bit 2) se limpia en todos los coches.
 
+- **Casino City y Wild West se separaban siempre.** Cada sonido con posición cambia un poco de tono al azar (`func_8015C168`), y cada aparato solo reproduce los que están cerca de su coche. El que sonaba en uno y no en otro gastaba un número del azar de la partida. En red, el sonido ya no lo gasta (`v8_hook_sound_seed`).
+- **Partida parada para siempre.** El menú de pausa solo obedece a quien lo abrió. Si ese jugador se desconectaba, nadie podía cerrarlo. Ahora se pulsa START por él, en cuanto se le da por ausente.
+- **Sin explicar:** una partida de Casino City se separó hacia el paso 7.000 en una tanda de diez copias, cuando Windows se quedó sin memoria. No se ha repetido en las 19 siguientes de esa arena.
+
 Cuando dos partidas se separan, el registro guarda en líneas `[D]` los coches de esa comprobación. Comparando las de los dos aparatos se ve qué dato cambió.
+
+### Modos y arenas probados
+
+La IA de pruebas jugó sola con el modo rápido, y se comparó la huella de cada copia cada 60 pasos. Cada partida duró entre 7.800 y 17.400 pasos (de 2 a casi 5 minutos de juego):
+
+| Modo | Arenas | Resultado |
+| --- | --- | --- |
+| Versus, dos copias en el PC | Las 11 | Iguales, también cada combo |
+| Cooperativo, dos copias en el PC | Las 11 | Iguales, también cada combo |
+| Multijugador, tres copias | Wild West | Iguales, 86 combos |
+| Multijugador, cuatro copias | Casino City | Iguales, 122 combos |
+| Versus, TECNO y PC por Wi-Fi | Casino City | Iguales, 4.800 pasos a 60 FPS |
+
+La pausa se ve en todos los aparatos y la maneja quien la abrió; los demás ven el aviso «… pausó la partida». Probado en Versus y en cooperativo: abrir, moverse, cerrar, abrirla luego el otro y salir con «Quit», que lleva a todos al título.
 
 ### Para probarlo
 
-`V8_NET=host:2` en el servidor y `V8_NET=join:IP` en el otro (`debug.v8.net` en Android). `V8_DRIVE=1` conduce solo, y `V8_TRACE=1` escribe el estado de cada paso para comparar dos registros. `V8_DRIVE=2` pasa además las pantallas entre partidas, para encadenar misiones. `V8_FAST=paso` (`debug.v8.fast`) avanza desde ese paso sin dibujar ni sonar, tan rápido como pueda: unos 7 minutos de juego por minuto en el PC. `host:2:2:PUERTO` y `join:IP:PUERTO` permiten varias parejas a la vez. `V8_NAME` pone el nombre, `V8_NET_CUT=paso:ms` simula una pérdida de señal y `V8_NOTICES_SHOT=prefijo` guarda en imágenes los avisos de Windows.
+`V8_NET=host:2` en el servidor y `V8_NET=join:IP` en el otro (`debug.v8.net` en Android). `V8_DRIVE=1` conduce solo, y `V8_TRACE=1` escribe el estado de cada paso para comparar dos registros. `V8_DRIVE=2` pasa además las pantallas entre partidas, para encadenar misiones. `V8_FAST=paso` (`debug.v8.fast`) avanza desde ese paso sin dibujar ni sonar, tan rápido como pueda: unos 7 minutos de juego por minuto en el PC. `host:2:2:PUERTO` y `join:IP:PUERTO` permiten varias parejas a la vez. `V8_ARENA` cambia la arena también en red y respeta el modo, salvo la campaña de dos, que pasa a cooperativo. `V8_COMBO=1` hace que la IA lance combos y apunta cada uno (`[Combo]`), y `V8_WEAPONS` da armas iniciales a todos; los dos tienen que ser iguales en todas las copias. Cada copia reserva mucha memoria: con diez a la vez, Windows se quedó sin ella. `V8_NAME` pone el nombre, `V8_NET_CUT=paso:ms` simula una pérdida de señal y `V8_NOTICES_SHOT=prefijo` guarda en imágenes los avisos de Windows.
 
 ### Lo comprobado antes de empezar
 

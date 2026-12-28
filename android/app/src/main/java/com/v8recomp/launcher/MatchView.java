@@ -27,7 +27,7 @@ final class MatchView extends FrameLayout {
     private static final int POLL_MS = 250, SHOWN_MS = 8000, MAX_LINES = 4;
     private static final int AMBER = 0xffffb547, WHITE = 0xfffff6e8;
     // Values of Message::Kind in v8_net.h
-    private static final int TEXT = 0, LEFT = 1, LOST = 2, SUSPENDED = 3, BACK = 4, DIFFERENT = 5;
+    private static final int TEXT = 0, LEFT = 1, LOST = 2, SUSPENDED = 3, BACK = 4, DIFFERENT = 5, PAUSED = 6;
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable poll = this::poll;
@@ -186,6 +186,8 @@ final class MatchView extends FrameLayout {
             case BACK: return own ? label("Volviste a la partida", "You are back in the match")
                     : name + label(" volvió a la partida", " is back in the match");
             case DIFFERENT: return label("La partida ya no es igual en el aparato de ", "The match is no longer the same for ") + name;
+            case PAUSED: return own ? label("Pausaste la partida", "You paused the match")
+                    : name + label(" pausó la partida", " paused the match");
             default: return "";
         }
     }
