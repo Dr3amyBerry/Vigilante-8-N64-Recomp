@@ -1,5 +1,6 @@
 #include "v8_editor.h"
 #include "v8_car.h"
+#include "v8_script.h"
 #include "json/json.hpp"
 #include "meshoptimizer.h"
 #include "miniz.h"
@@ -17,8 +18,9 @@ namespace {
     using nlohmann::json;
 
     enum Id { TURN = 1, TILT, YAW, PITCH, ROLL, SIZE, HEIGHT, FORWARD, WHEEL_MODE, FRONT_AXLE, BACK_AXLE, FRONT_WIDTH, BACK_WIDTH,
-        SPECIAL, GUNS_HEIGHT, GUNS_FORWARD, SPECIAL_HEIGHT, SPECIAL_FORWARD, SPECIAL_SIDE, TRIANGLES, SIDES, NAME, DRIVER, PHOTO, BASE, ENGINE_SOUND, VOICE_SOUND, SHOT_SOUND, FIRST_PART = 1000 };
-    enum Role { BODY, WHEEL, HIDDEN };
+        SPECIAL, SCRIPT, GUNS_HEIGHT, GUNS_FORWARD, SPECIAL_HEIGHT, SPECIAL_FORWARD, SPECIAL_SIDE, TRIANGLES, SIDES, NAME, DRIVER, PHOTO, BASE, ENGINE_SOUND, VOICE_SOUND, SHOT_SOUND, FIRST_PART = 1000 };
+    enum Role { BODY, WHEEL, HIDDEN, GUN, BULLET }; // The last two, only with a script
+    constexpr size_t kGunFaces = 1000, kShotFaces = 300;
     constexpr int kFewest = 300, kMost = 8000, kAdvised = 4000;
     constexpr size_t kMostParts = 60; // In the list: the ones with most triangles
     constexpr size_t kMostSaved = 256 * 1024 * 1024; // original.zip
@@ -44,6 +46,7 @@ namespace {
 
         std::vector<Face> body;       // What can be seen of it, with some tens of thousands of triangles at most
         std::vector<Face> reduced;    // What is left of the body
+        std::vector<Face> gun, shot;  // The special weapon and its shot
         std::vector<Material> skins;  // Its materials, with the images that it will have
         Files pictures;
         std::map<std::string, std::vector<Tile>> tiles;
@@ -80,6 +83,7 @@ namespace {
             { "the .zip has nothing", "El .zip no tiene nada que se pueda leer." },
             { "a face uses something", "El modelo está mal: una cara usa algo que no existe." },
             { "too many points", "El modelo está mal: tiene demasiados puntos o uno no es válido." },
+            { "the special weapon or its shot has too many", "El arma especial o su disparo tienen demasiados triángulos." },
             { "it isn't a WAV file", "No es un archivo WAV." },
             { "only WAV files without", "Solo valen archivos WAV sin comprimir." },
             { "it's too short", "El sonido es demasiado corto." },
@@ -345,12 +349,43 @@ namespace {
         return plain + drawn.size();
     }
 
+    // What counts are the triangles once they are cut by the edges of the textures, so it takes some attempts.
+    std::vector<Face> fewer(const std::vector<Face>& faces, size_t limit) {
+        if (faces.empty() || (faces.size() <= limit && count_drawn(faces) <= limit)) return faces;
+        std::vector<Face> result = faces;
+        float target = float(limit) * 0.9f;
+        size_t best = 0;
+        unsigned int way = kAnyWay;
+        for (int turn = 0; turn < 6; turn++) {
+            std::vector<Face> less = reduce(faces, std::max<size_t>(size_t(target), 50), way);
+            const size_t drawn = count_drawn(less);
+            if (best == 0 || (drawn <= limit ? drawn > best || best > limit : drawn < best)) { best = drawn; result = std::move(less); }
+            if (drawn <= limit && drawn * 100 >= limit * 92) break;
+            target = std::min(target * (drawn >= 1000000 ? 0.5f : std::clamp(float(limit) * 0.97f / float(std::max<size_t>(drawn, 1)), 0.3f, 2.0f)), float(faces.size()));
+        }
+        return result;
+    }
+
     // The slow part. It only changes with the parts that the user chooses.
     void take_body() {
         g.body.clear();
-        for (const Face& face : g.model.faces) if (g.role[face.part] == BODY) g.body.push_back(face);
+        g.gun.clear();
+        g.shot.clear();
+        for (const Face& face : g.model.faces) {
+            const int role = g.role[face.part];
+            if (role == BODY) g.body.push_back(face);
+            if (role == GUN) g.gun.push_back(face);
+            if (role == BULLET) g.shot.push_back(face);
+        }
         if (g.body.empty()) return;
-        make_pictures(g.body);
+        std::vector<Face> all = g.body;
+        for (const auto* more : { &g.gun, &g.shot }) all.insert(all.end(), more->begin(), more->end());
+        make_pictures(all);
+        const size_t both = g.sides == 2 ? 2 : 1;
+        for (auto* more : { &g.gun, &g.shot }) {
+            for (Face& face : *more) if (g.skins[face.material].image.empty()) for (Corner& c : face.c) c.u = c.v = 0.0f;
+            *more = fewer(*more, (more == &g.gun ? kGunFaces : kShotFaces) / both);
+        }
         // A plain color doesn't need its places in an image, and without them there are no edges to keep.
         for (Face& face : g.body) if (g.skins[face.material].image.empty()) for (Corner& c : face.c) c.u = c.v = 0.0f;
         if (g.body.size() <= kFewest || count_drawn(g.body) <= size_t(kFewest)) return;
@@ -360,31 +395,17 @@ namespace {
     }
 
     void make_body() {
-        const size_t limit = size_t(g.wanted) / (g.sides == 2 ? 2 : 1);
-        g.reduced = g.body;
-        if (g.body.empty()) return;
-        // What counts are the triangles once they are cut by the edges of the textures, so it takes some attempts.
-        if (g.body.size() <= limit && count_drawn(g.body) <= limit) return;
-        float target = float(limit) * 0.9f;
-        size_t best = 0;
-        unsigned int way = kAnyWay;
-        for (int turn = 0; turn < 6; turn++) {
-            std::vector<Face> fewer = reduce(g.body, std::max<size_t>(size_t(target), 50), way);
-            const size_t drawn = count_drawn(fewer);
-            if (best == 0 || (drawn <= limit ? drawn > best || best > limit : drawn < best)) { best = drawn; g.reduced = std::move(fewer); }
-            if (drawn <= limit && drawn * 100 >= limit * 92) break;
-            target = std::min(target * (drawn >= 1000000 ? 0.5f : std::clamp(float(limit) * 0.97f / float(std::max<size_t>(drawn, 1)), 0.3f, 2.0f)), float(g.body.size()));
-        }
+        // The most is for the whole car, but the weapon can't leave it without a body.
+        const size_t most = size_t(g.wanted) / (g.sides == 2 ? 2 : 1), others = count_drawn(g.gun) + count_drawn(g.shot);
+        g.reduced = fewer(g.body, std::max(most > others ? most - others : 0, most / 2));
     }
 
     // ---------- The files of the car ----------
 
     void make_files() {
         g.made = g.extra;
-        std::string obj = "# Vigilante 8 Recomp\nmtllib model.mtl\no body\n", mtl;
+        std::string obj = "# Vigilante 8 Recomp\nmtllib model.mtl\n", mtl;
         char line[160];
-        std::vector<std::vector<const Face*>> by_material(g.skins.size());
-        for (const Face& face : g.reduced) by_material[face.material].push_back(&face);
         // Numbers with a normal size, whatever the units of the file are
         Vec low{ 1e30f, 1e30f, 1e30f }, high = low * -1.0f;
         for (const Face& face : g.reduced) for (const Corner& c : face.c) { const Vec p = turned(c.p); low = lowest(low, p); high = highest(high, p); }
@@ -398,13 +419,20 @@ namespace {
             return it->second;
         };
         std::string faces;
+        std::vector<bool> written(g.skins.size());
+        const std::pair<const char*, const std::vector<Face>*> objects[] = { { "body", &g.reduced }, { "special", &g.gun }, { "shot", &g.shot } };
+        for (const auto& [object, list] : objects) {
+        if (list->empty()) continue;
+        faces += std::string("o ") + object + "\n";
+        std::vector<std::vector<const Face*>> by_material(g.skins.size());
+        for (const Face& face : *list) by_material[face.material].push_back(&face);
         for (size_t m = 0; m < by_material.size(); m++) {
             if (by_material[m].empty()) continue;
             const Material& skin = g.skins[m];
             const std::string name = "m" + std::to_string(m);
             std::snprintf(line, sizeof(line), "newmtl %s\nKd %.4f %.4f %.4f\n", name.c_str(), skin.color[0], skin.color[1], skin.color[2]);
-            mtl += line;
-            if (!skin.image.empty()) mtl += "map_Kd " + skin.image + "\n";
+            if (!written[m]) mtl += line + (skin.image.empty() ? std::string() : "map_Kd " + skin.image + "\n");
+            written[m] = true;
             faces += "usemtl " + name + "\n";
             for (const Face* face : by_material[m]) for (int side = 0; side < 2; side++) {
                 if (g.sides != 2 && side != g.sides) continue; // The ones of the file, the opposite ones or both
@@ -422,6 +450,7 @@ namespace {
                 std::snprintf(line, sizeof(line), "f %d/%d/%d %d/%d/%d %d/%d/%d\n", index[0][0], index[0][1], index[0][2], index[1][0], index[1][1], index[1][2], index[2][0], index[2][1], index[2][2]);
                 faces += line;
             }
+        }
         }
         // The wheels are only a mark in the place of each one.
         Axles axles = g.axles;
@@ -478,7 +507,7 @@ namespace {
         std::vector<int> triangles(g.model.parts.size());
         for (const Face& face : g.model.faces) triangles[face.part]++;
         g.role.clear();
-        for (const Part& part : g.model.parts) g.role.push_back(is_wheel(part.object) || is_wheel(part.material) ? WHEEL : BODY);
+        for (const Part& part : g.model.parts) { constexpr Role roles[] = { BODY, WHEEL, GUN, BULLET }; g.role.push_back(roles[use_of(part)]); }
         if (std::find(g.role.begin(), g.role.end(), int(BODY)) == g.role.end()) std::fill(g.role.begin(), g.role.end(), int(BODY));
         g.listed.resize(g.model.parts.size());
         std::iota(g.listed.begin(), g.listed.end(), 0);
@@ -512,7 +541,8 @@ namespace {
     // car.json and the files that it names, from a folder or a .zip
     void take_options(const Reader& find) {
         std::string text;
-        if (find("car.json", text)) g.car = json::parse(text, nullptr, false, true);
+        const bool known = find("car.json", text);
+        if (known) g.car = json::parse(text, nullptr, false, true);
         if (!g.car.is_object()) g.car = json::object();
         const auto take = [&](const char* key, std::initializer_list<const char*> usual, const char* name) {
             std::string data, wanted = text_of(key);
@@ -532,6 +562,8 @@ namespace {
         take("engine", { "engine.wav" }, "engine.wav");
         take("voice", { "voice.wav" }, "voice.wav");
         take("shot", { "shot.wav" }, "shot.wav");
+        if (find("special.lua", text) && v8::script::check(text).empty()) g.extra["special.lua"] = text;
+        if (!known) return;
         // The axes that the file said, as a turn
         const auto axis = [&](const char* key, Vec other) {
             const std::string name = lower(text_of(key));
@@ -568,7 +600,7 @@ namespace {
         if (const auto t = numbers("turn", 9); !t.empty()) for (int i = 0; i < 3; i++) g.turn[i] = unit({ t[i * 3], t[i * 3 + 1], t[i * 3 + 2] });
         g.wanted = whole("triangles", kAdvised, kFewest, kMost);
         g.sides = whole("sides", 0, 0, 2);
-        if (const auto r = numbers("parts", g.role.size()); !r.empty()) for (size_t i = 0; i < r.size(); i++) g.role[i] = std::clamp(int(r[i]), int(BODY), int(HIDDEN));
+        if (const auto r = numbers("parts", g.role.size()); !r.empty()) for (size_t i = 0; i < r.size(); i++) g.role[i] = std::clamp(int(r[i]), int(BODY), int(BULLET));
         if (const auto a = numbers("axles", 6); !a.empty()) { g.own_axles = true; g.axles = { a[0], a[1], a[2], a[3], a[4], a[5] }; }
     }
 
@@ -713,11 +745,11 @@ namespace {
             const int c = shape.tiles[t].colors[i];
             colors[t * 16 + i] = Vec{ float(c >> 11), float(c >> 6 & 31), float(c >> 1 & 31) } * (255.0f / 31.0f);
         }
-        for (const Drawn& face : shape.faces) {
+        const auto draw_faces = [&](const std::vector<Drawn>& faces, Vec at) { for (const Drawn& face : faces) {
             Vec p[3];
             float shade[3];
             for (int k = 0; k < 3; k++) {
-                p[k] = face.c[k].p * placed.scale + placed.body;
+                p[k] = face.c[k].p * placed.scale + at;
                 shade[k] = 0.5f + 0.6f * std::max(0.0f, dot(unit(face.c[k].n), light));
             }
             const Tile& tile = shape.tiles[face.tile];
@@ -735,7 +767,11 @@ namespace {
                 const Vec color = (texel(x, y) * (1 - s) + texel(x + 1, y) * s) * (1 - t) + (texel(x, y + 1) * (1 - s) + texel(x + 1, y + 1) * s) * t;
                 return Canvas::paint(color * (shade[0] * a + shade[1] * b + shade[2] * c));
             });
-        }
+        } };
+        draw_faces(shape.faces, placed.body);
+        draw_faces(shape.gun, placed.mount[MOUNTS - 1] - shape.gun_at * placed.scale);
+        // The shot, in front of the weapon that makes it
+        if (section == WEAPONS) draw_faces(shape.shot, placed.mount[MOUNTS - 1] + Vec{ 0, 0, (base.high.z - base.low.z) * 0.6f } - shape.shot_at * placed.scale);
 
         // The wheels of the base, with their real size
         for (int k = 0; k < 4; k++) {
@@ -754,6 +790,7 @@ namespace {
         }
         // Where the weapons go. Their shape depends on what the player picks up.
         if (section == WEAPONS) for (int k = 0; k < MOUNTS; k++) {
+            if (k == 6 && !shape.gun.empty()) continue;
             const Vec half = k == 6 ? Vec{ 11, 9, 24 } : Vec{ 6, 5, 16 };
             draw_box(canvas, placed.mount[k] - Vec{ 0, half.y, 0 }, half, k == 6 ? Vec{ 235, 70, 50 } : Vec{ 255, 181, 71 }, light);
         }
@@ -892,7 +929,7 @@ namespace v8::editor {
             if (problem.empty()) problem = load_model(first, files.empty() ? data : files[first], other);
             if (problem.empty()) {
                 bool ours = false;
-                if (!files.empty() && files.count("car.json") != 0) { take_options(other); ours = true; }
+                if (!files.empty()) { take_options(other); ours = files.count("car.json") != 0; }
                 // A car is longer than it's wide.
                 Vec low, high;
                 if (!ours && measure(BODY, low, high) && high.x - low.x > (high.z - low.z) * 1.05f) rotate(1, 90);
@@ -1018,14 +1055,18 @@ namespace v8::editor {
                 add(HEIGHT, STEP, label("Altura de la carrocería", "Height of the body"), percent(place_of("move", 1)));
                 break;
             }
-            case WEAPONS:
-                add(SPECIAL, STEP, label("Arma especial", "Special weapon"), lent("special"));
+            case WEAPONS: {
+                const bool own = g.extra.count("special.lua") != 0, has_gun = std::find(g.role.begin(), g.role.end(), int(GUN)) != g.role.end();
+                add(SPECIAL, own && has_gun ? 0 : STEP, label("Arma especial", "Special weapon"), !own ? lent("special") : has_gun ? label("Es la del modelo", "The one of the model") : label("Con la forma de: ", "With the shape of: ") + proper(driver_of("special", base())));
+                add(SCRIPT, OPEN | (g.extra.count("special.lua") != 0 ? PRESS : 0), label("Programa propio (Lua)", "Its own program (Lua)"),
+                    g.extra.count("special.lua") != 0 ? label("Puesto. Toca para quitarlo", "Added. Press to remove it") : label("Ninguno. Abre un special.lua", "None. Open a special.lua"));
                 add(GUNS_HEIGHT, STEP, label("Armas · Altura", "Weapons · Height"), percent(place_of("weapons", 1)));
                 add(GUNS_FORWARD, STEP, label("Armas · Adelante", "Weapons · Forward"), percent(place_of("weapons", 2)));
                 add(SPECIAL_HEIGHT, STEP, label("Especial · Altura", "Special · Height"), percent(place_of("special_move", 1)));
                 add(SPECIAL_FORWARD, STEP, label("Especial · Adelante", "Special · Forward"), percent(place_of("special_move", 2)));
                 add(SPECIAL_SIDE, STEP, label("Especial · A un lado", "Special · Sideways"), percent(place_of("special_move", 0)));
                 break;
+            }
             case POLYGONS: {
                 add(TRIANGLES, SLIDE | STEP, label("Máximo", "At most"), thousands(g.wanted) + label(" triángulos", " triangles"), float(g.wanted - kFewest) / float(kMost - kFewest));
                 const char* const es[] = { "Las del archivo", "Al revés", "Por los dos lados" };
@@ -1038,9 +1079,10 @@ namespace v8::editor {
                     const Part& part = g.model.parts[i];
                     std::string name = part.object.empty() ? part.material : part.material.empty() || part.material == part.object ? part.object : part.object + " · " + part.material;
                     for (char& c : name) if (uint8_t(c) < 0x20) c = ' ';
-                    const char* const es[] = { "Carrocería", "Rueda", "Quitada" };
-                    const char* const en[] = { "Body", "Wheel", "Removed" };
-                    add(FIRST_PART + i, PRESS, name.empty() ? label("Parte ", "Part ") + std::to_string(i + 1) : name, label(es[g.role[i]], en[g.role[i]]));
+                    const int shown = g.role[i] >= GUN && g.extra.count("special.lua") == 0 ? BULLET + 1 : g.role[i];
+                    const char* const es[] = { "Carrocería", "Rueda", "Quitada", "Arma especial", "Disparo", "Carrocería. Para ser un arma le falta el programa" };
+                    const char* const en[] = { "Body", "Wheel", "Removed", "Special weapon", "Shot", "Body. To be a weapon it needs the program" };
+                    add(FIRST_PART + i, PRESS, name.empty() ? label("Parte ", "Part ") + std::to_string(i + 1) : name, label(es[shown], en[shown]));
                 }
                 break;
             case DATA:
@@ -1070,7 +1112,8 @@ namespace v8::editor {
         if (row >= FIRST_PART && row - FIRST_PART < int(g.role.size())) {
             int& role = g.role[row - FIRST_PART];
             const int before = role;
-            role = (role + 1) % 3;
+            const int most = g.extra.count("special.lua") != 0 ? BULLET : HIDDEN;
+            role = role < most ? role + 1 : BODY;
             if (std::find(g.role.begin(), g.role.end(), int(BODY)) == g.role.end()) {
                 role = before;
                 return label("El coche necesita al menos una parte de carrocería.", "The car needs at least one part of the body.");
@@ -1099,6 +1142,7 @@ namespace v8::editor {
                 break;
             }
             case SHOT_SOUND: g.extra.erase("shot.wav"); break;
+            case SCRIPT: g.extra.erase("special.lua"); break;
             default: return {};
         }
         return touch(PLACES);
@@ -1166,6 +1210,13 @@ namespace v8::editor {
             const float part = std::max(1.0f, float(std::max(image.width, image.height)) / 256.0f);
             const int width = std::max(1, int(image.width / part)), height = std::max(1, int(image.height / part));
             g.extra["photo.png"] = png(smaller(image, width, height), width, height);
+            return touch(PLACES);
+        }
+        if (row == SCRIPT) {
+            // The explanation of the script says the line, so it stays as it is.
+            if (data.find('\0') != std::string::npos) return label("No es un archivo de texto.", "It isn't a text file.");
+            if (const std::string problem = script::check(data); !problem.empty()) return problem;
+            g.extra["special.lua"] = data;
             return touch(PLACES);
         }
         const int kind = row == ENGINE_SOUND ? mods::ENGINE : row == VOICE_SOUND ? mods::VOICE : row == SHOT_SOUND ? mods::SHOT : -1;

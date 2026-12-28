@@ -17,7 +17,9 @@ end
 
 Con eso el coche ya dispara un misil recto. `fire()` es lo único obligatorio: el juego la llama cuando el jugador dispara el arma especial.
 
-Para probarla, guarda el archivo, abre el juego y elige el coche. Si algo está mal escrito, el coche no sale en el selector y el registro del juego dice en qué línea está el error. Si falla a media partida, sale `SPECIAL.LUA ERROR` en pantalla, el arma deja de funcionar y la partida sigue.
+Para ponerla en un coche, abre **Mods** en el launcher, elige el coche y en **Armas** toca **Archivo** en la fila **Programa propio (Lua)**. Si algo está mal escrito, el editor dice en qué línea. También puedes copiar el archivo a mano en la carpeta del coche: si tiene un error, el coche no sale en el selector y la línea queda en el registro del juego.
+
+Después, abre el juego y elige el coche. Si falla a media partida, sale `SPECIAL.LUA ERROR` en pantalla, el arma deja de funcionar y la partida sigue.
 
 Hay tres ejemplos completos para copiar y cambiar:
 
@@ -26,6 +28,24 @@ Hay tres ejemplos completos para copiar y cambiar:
 | [enjambre.lua](especiales/enjambre.lua) | Cinco misiles que salen en abanico y persiguen a los rivales |
 | [meteoros.lua](especiales/meteoros.lua) | Bolas de fuego que caen sobre el rival al que apuntas |
 | [onda.lua](especiales/onda.lua) | Aparta a los que están cerca y repara tu coche |
+
+## Con su propia forma
+
+El arma y sus disparos pueden ser piezas de tu modelo. El juego las reconoce por el nombre del objeto, o el del material:
+
+| Pieza | El nombre empieza por |
+| --- | --- |
+| El arma que lleva el coche | `special`, `especial`, `weapon` o `arma` |
+| El disparo | `shot`, `disparo` o `bullet` |
+
+Si no se llaman así, en el editor puedes marcarlas en **Partes**, tocándolas hasta que ponga **Arma especial** o **Disparo**.
+
+- **El arma** sale donde esté puesta en el modelo. Se quita del coche al gastar la munición y vuelve al recoger otra.
+- **El disparo** puede estar en cualquier sitio del archivo, porque solo cuenta su forma. Tiene que mirar hacia el mismo lado que el coche. Es el que usa `shoot` si no se pone `model`.
+- El arma puede tener hasta 1500 triángulos y el disparo, hasta 400. El editor los reduce si hace falta.
+- La forma no cambia el tamaño con el que choca un disparo. Eso lo dice `size`.
+- Lo que no pongas sale con la forma del juego: el arma, con la del piloto de `special`; el disparo, con la de un misil.
+- Sin un `special.lua`, esas piezas son parte de la carrocería.
 
 ## Medidas
 
@@ -92,7 +112,7 @@ Es una foto del momento: cambiar esos números no mueve el coche. Para tener los
 | `size` | Radio con el que choca | 0.5 |
 | `through` | `true`: atraviesa los coches. A cada uno le da una vez | `false` |
 | `explosion` | `false`: termina sin explosión | `true` |
-| `model` | Forma: `"missile"`, `"plasma"`, `"fireball"` o `"mine"` | `"missile"` |
+| `model` | Forma: `"missile"`, `"plasma"`, `"fireball"`, `"mine"` o `"shot"`, que es [la de tu modelo](#con-su-propia-forma) | `"shot"` si el modelo la trae; si no, `"missile"` |
 | `step` | Función que se llama 60 veces por segundo con el disparo | |
 | `hit` | Función que se llama al chocar | |
 
@@ -154,6 +174,7 @@ Para quien quiera tocar el juego y no solo hacer armas:
 - [v8_special.cpp](../src/v8_special.cpp) lo une al juego. El script nunca toca su memoria.
 - Cada disparo es un objeto del juego de clase 7, como los de las armas originales. Su función está en una dirección que el juego no usa (`0x80FD0010`), registrada con `add_loaded_function`. La del arma está en `0x80FD0000`.
 - `v8_hook_special_function` pone la función del arma al crear el coche (`func_80146ACC`) y al recuperarla de una caja (`func_80155428`). `v8_hook_special_step` llama a `update()` antes de que se mueva nada (`func_8013B458`). `v8_hook_special_forget` borra todo al crear un mundo nuevo (`func_8013CAB8`).
+- **Forma propia.** `build` en [v8_mods.cpp](../src/v8_mods.cpp) añade dos piezas al final del modelo del coche. La del arma se cuelga de la marca `0x801F`, en el lugar de la original. La del disparo no cuelga de nada: se crea con `func_80137028`, como cualquier otra. La tabla de animaciones va por número de pieza, así que se copia con dos huecos más.
 - **Choques.** El juego llama a la función de los dos objetos, y primero a la del más antiguo de la lista. Por eso el disparo lleva daño 0 hasta que el script ha visto el choque; entonces se avisa al otro objeto con el daño de verdad. Así cada coche lo recibe una sola vez, en cualquier orden.
 - **`hurt` espera al paso siguiente.** Destruir un coche cambia las listas que el juego puede estar recorriendo en ese momento.
 - La comprobación de las partidas en red incluye el estado de los scripts.

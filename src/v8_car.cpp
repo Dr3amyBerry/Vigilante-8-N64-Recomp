@@ -272,6 +272,15 @@ namespace v8::car {
         return false;
     }
 
+    Use use_of(const Part& part) {
+        if (is_wheel(part.object) || is_wheel(part.material)) return WHEEL_USE;
+        const auto starts = [&](std::initializer_list<const char*> words) {
+            for (const std::string* name : { &part.object, &part.material }) for (const char* word : words) if (lower(*name).compare(0, std::strlen(word), word) == 0) return true;
+            return false;
+        };
+        return starts({ "special", "especial", "weapon", "arma" }) ? GUN_USE : starts({ "shot", "disparo", "bullet" }) ? SHOT_USE : BODY_USE;
+    }
+
     constexpr int kLongest[3] = { 10, 6, 6 }; // Seconds
     // The game raises the tone of the engine up to two octaves, and its library mutes what goes over 44100 Hz.
     constexpr int kFastest[3] = { 11025, 22050, 22050 }, kSlowest = 8000;
@@ -588,16 +597,23 @@ namespace v8::car {
         if (const std::string problem = read_obj(read, word("model", "model.obj"), kMaxPoints, kMaxPoints, model); !problem.empty()) return problem;
         std::vector<Vec> wheel_points;
         std::vector<Face> faces;
+        std::vector<Use> uses;
+        for (const Part& part : model.parts) {
+            const Use use = use_of(part);
+            uses.push_back(use == WHEEL_USE || car.info.script ? use : BODY_USE); // The weapon of a driver of the game needs its own pieces
+        }
+        bool body = false;
         for (Face& face : model.faces) {
             for (Corner& c : face.c) c.p = turned(c.p);
-            if (is_wheel(model.parts[face.part].object) || is_wheel(model.parts[face.part].material)) {
+            body |= uses[face.part] == BODY_USE;
+            if (uses[face.part] == WHEEL_USE) {
                 for (const Corner& c : face.c) wheel_points.push_back(c.p);
                 continue;
             }
             for (Corner& c : face.c) c.n = unit(turned(c.n));
             faces.push_back(face);
         }
-        if (faces.empty()) return "the model has no faces";
+        if (!body) return "the model has no faces";
         if (faces.size() > kMaxFaces) return "it has more than " + std::to_string(kMaxFaces) + " triangles";
         model.faces.swap(faces);
         add_normals(model);
@@ -633,8 +649,18 @@ namespace v8::car {
                 for (Face& face : faces) if (face.material == plain[k]) for (Corner& c : face.c) { c.u = u; c.v = v; }
             }
         }
-        shape.low = shape.high = faces[0].c[0].p;
+        shape.low = Vec{ 1e30f, 1e30f, 1e30f };
+        shape.high = shape.low * -1.0f;
+        struct { std::vector<Drawn>* faces; Vec* center; size_t most; Vec low, high; } others[] = { { &shape.gun, &shape.gun_at, kMaxGun }, { &shape.shot, &shape.shot_at, kMaxShot } };
+        for (auto& other : others) { other.low = shape.low; other.high = shape.high; }
         for (const Face& face : faces) {
+            if (uses[face.part] != BODY_USE) {
+                auto& other = others[uses[face.part] == GUN_USE ? 0 : 1];
+                for (const Corner& c : face.c) { other.low = lowest(other.low, c.p); other.high = highest(other.high, c.p); }
+                if (!add_face(face, pictures[face.material], *other.faces) || other.faces->size() > other.most) return "the special weapon or its shot has too many triangles (the limits are " + std::to_string(kMaxGun) + " and " + std::to_string(kMaxShot) + ")";
+                *other.center = (other.low + other.high) * 0.5f;
+                continue;
+            }
             for (const Corner& c : face.c) {
                 shape.low = { std::min(shape.low.x, c.p.x), std::min(shape.low.y, c.p.y), std::min(shape.low.z, c.p.z) };
                 shape.high = { std::max(shape.high.x, c.p.x), std::max(shape.high.y, c.p.y), std::max(shape.high.z, c.p.z) };
@@ -642,7 +668,9 @@ namespace v8::car {
             if (!add_face(face, pictures[face.material], shape.faces)) return "too many triangles once the textures are cut (the limit is " + std::to_string(kMaxDrawn) + ")";
         }
         if (shape.high.z - shape.low.z < 1e-6f || shape.high.x - shape.low.x < 1e-6f) return "the model is flat";
-        std::stable_sort(shape.faces.begin(), shape.faces.end(), [](const Drawn& a, const Drawn& b) { return a.tile < b.tile; });
+        for (auto* list : { &shape.faces, &shape.gun, &shape.shot }) std::stable_sort(list->begin(), list->end(), [](const Drawn& a, const Drawn& b) { return a.tile < b.tile; });
+        car.info.gun = !shape.gun.empty();
+        car.info.shot = !shape.shot.empty();
         shape.scale = float(std::clamp(number("scale", 1.0), 0.25, 3.0));
         // Written as people think of them: to the right, up and forward
         const auto three = [&](const char* key) {
@@ -682,7 +710,7 @@ namespace v8::car {
         const int best = std::max_element(area.begin(), area.end(), [](const auto& a, const auto& b) { return a.second < b.second; })->first;
         const auto part = [&](int shift) { return uint32_t((best >> shift & 7) * 255 / 7); };
         car.info.color = part(6) << 16 | part(3) << 8 | part(0);
-        car.info.triangles = int(shape.faces.size());
+        car.info.triangles = int(shape.faces.size() + shape.gun.size() + shape.shot.size());
         std::string photo = word("photo", "");
         if (photo.empty()) for (const char* name : { "photo.png", "photo.jpg" }) if (car.photo.pixels.empty()) read_photo(source, name, car.photo);
         if (!photo.empty()) read_photo(source, photo, car.photo);
@@ -752,6 +780,7 @@ namespace v8::car {
             Vec& at = result.mount[k];
             at = { base.mount[k].x * wide, base.mount[k].y, base.mount[k].z * shape.scale };
             if (k < 5 || (k == 6 && at.y < low.y + (high.y - low.y) * 0.15f)) at.y = surface(shape, result, at);
+            if (k == 6 && !shape.gun.empty()) at = shape.gun_at * scale + result.body; // Where it is in the file
             at = at + (k == 6 ? shape.special : shape.weapons) * length;
         }
         return result;

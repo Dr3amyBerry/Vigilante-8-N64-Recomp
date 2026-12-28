@@ -17,6 +17,7 @@ namespace v8::mods {
         int engine = 0, voice = 0;
         bool sounds[3] = {};          // Its own ones, by Sound
         bool script = false;          // A special weapon with its own special.lua
+        bool gun = false, shot = false; // With their own shape
         int triangles = 0;            // Of the drawing, once it's cut in pieces of texture
         uint32_t color = 0;           // The most common one, as 0xRRGGBB
     };
@@ -45,6 +46,9 @@ namespace v8::mods {
     // Makes the model of a car in the memory of the game, from the one of its base. 0 if it can't.
     // place: which of the four places for cars above the memory of the game.
     uint32_t build_car(uint8_t* rdram, int car, int place, uint64_t model);
+
+    // Piece of the model of build_car with the own shape of its shots, or -1
+    int shot_piece(int place);
 
     enum Sound { ENGINE, VOICE, SHOT };
     // Writes the own sounds of a car in the memory of the game, as one more bank. place: which of the four.

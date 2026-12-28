@@ -21,9 +21,9 @@ El coche se ve en 3D con sus ruedas y el sitio de las armas, tal y como saldrá 
 | --- | --- |
 | Colocar | Girar, inclinar, cambiar el tamaño y mover la carrocería |
 | Ruedas | Dónde va cada eje y lo ancho que es
-| Armas | Quién presta el arma especial y dónde van las armas. Se apoyan solas en la carrocería |
+| Armas | Quién presta el arma especial y dónde van las armas. Se apoyan solas en la carrocería. Aquí se pone también un arma nueva, con su `special.lua` |
 | Polígonos | Una barra para reducirlos conservando las imágenes. Empieza en 4.000 triángulos y llega a 8.000. Si se ve el coche por dentro, **Caras** le da la vuelta
-| Partes | Quitar una pieza del modelo o decir que es una rueda |
+| Partes | Quitar una pieza del modelo o decir que es una rueda. Con un `special.lua`, también cuál es el arma especial y cuál su disparo |
 | Datos | Nombre, piloto, foto y coche base. Tocar **Foto** usa lo que se ve en ese momento |
 | Sonidos | Motor, voz y disparo, de otro piloto o de un WAV, con un botón para escucharlos |
 
@@ -56,7 +56,7 @@ La carpeta va en `v8_userdata/cars/NOMBRE/` en Windows y en `Android/data/com.v8
 - **`driver`** es el nombre del piloto y **`photo`**, su foto. Si hay un `photo.png` o `photo.jpg` se usa sin indicarlo. Lo que falte es de la base. Los nombres solo pueden llevar letras sin tildes ni eñes, que son las que tiene el juego.
 
 - **`base`** es el coche del juego que pone lo que falte: arma especial, motor, voces, física y resistencia. Si no se indica, es Chassey. Valen `chassey`, `clyde`, `sheila`, `torque`, `dave`, `convoy`, `loki`, `houston`, `boogie`, `beezwax`, `molo` y `sid`.
-- **`special`** es el piloto que presta su arma especial: `"special": "torque"`. Sale con su forma, sus disparos y su munición. Vale cualquiera de los de `base`. Si el coche trae un `special.lua`, de ese piloto solo queda la forma del arma: lo que hace al disparar lo decide el script.
+- **`special`** es el piloto que presta su arma especial: `"special": "torque"`. Sale con su forma, sus disparos y su munición. Vale cualquiera de los de `base`. Si el coche trae un `special.lua`, de ese piloto solo queda la forma del arma, y ni eso si el modelo [trae la suya](ESPECIALES_LUA.md#con-su-propia-forma): lo que hace al disparar lo decide el script.
 - **`engine`** y **`voice`** son el motor y la voz. Pueden ser los de otro piloto (`"engine": "convoy"`) o un archivo (`"engine": "v8.wav"`). **`shot`** es el archivo que suena al disparar el arma especial. Ver [Sonidos](#sonidos).
 - **`front`** y **`up`** son los ejes del archivo. Los que hay por defecto son los de Blender al exportar.
 - **`scale`** cambia el tamaño. Con 1, el coche mide de largo lo mismo que su base.
@@ -219,7 +219,6 @@ Se probaron unos 580 coches estropeados a propósito, y un jugador falso que ofr
 
 ## Falta
 
-- Que el arma especial y sus disparos tengan una forma propia. Hoy se usan las del juego.
 - Que un coche traiga su física y su resistencia. Hoy son las de la base.
 - `V8_CAR` no vale para la campaña: los rivales dependen del piloto que se elige en el menú, y cambiarlo al salir cierra el juego. Eligiendo el coche en el selector sí funciona.
 - Escuchar en el launcher los sonidos del juego.

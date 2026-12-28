@@ -180,6 +180,8 @@ namespace {
         return made;
     }
 
+    int g_shot_piece[4] = { -1, -1, -1, -1 };
+
     gpr place(uint32_t address) { return (gpr)(int32_t)address; }
 
     // The car of the base with another body. Everything that isn't the body stays: the wheels, the places of the weapons and the special one.
@@ -258,6 +260,17 @@ namespace {
         Builder out(room + 16);
         for (int i = 0; i < 0x1C + pieces * kSize; i += 4) out.word(uint32_t(MEM_W(i, file)));
         const uint32_t start = room + 16;
+        // Two more pieces: the special weapon with its own shape, that takes the place of the one of the base, and its shot
+        const bool more = !menu && (car.info.gun || car.info.shot);
+        const int kGun = pieces, kShot = pieces + 1, kGunShape = kEmpty + 1, kShotShape = kEmpty + 2;
+        if (more) {
+            for (int i = 0; i < 2; i++) {
+                out.word(uint32_t(kGunShape + i) << 16 | 0xFFFF); // Nothing collides with it
+                for (int k = 0; k < 5; k++) out.word(0);
+                out.word(0xFFFFFFFF); // No next one and no children
+            }
+            out.set(start + 0x18, uint32_t(pieces + 2));
+        }
         for (int i = 0; i < pieces; i++) {
             if (other[i] < 0) continue;
             const uint32_t at = start + 0x1C + i * kSize;
@@ -277,11 +290,19 @@ namespace {
         };
         for (int k = 0; k < 4; k++) if (anchors[k] >= 0) put(anchors[k], placed.wheel[k]);
         limit = pieces;
-        for (int i = child(0); i >= 0 && limit-- > 0; i = next(i)) if (mount(i) >= 0) put(i, placed.mount[mount(i)]);
+        for (int i = child(0); i >= 0 && limit-- > 0; i = next(i)) if (mount(i) >= 0) {
+            put(i, placed.mount[mount(i)]);
+            if (mount(i) != 6 || !more || !car.info.gun) continue;
+            const uint32_t at = start + 0x1C + i * kSize;
+            out.set(at + 16, 0); // Straight
+            out.set(at + 20, uint32_t(MEM_HU(0x16, piece(i))));
+            out.set(at + 24, uint32_t(MEM_HU(0x18, piece(i))) << 16 | uint32_t(kGun));
+        }
         const uint32_t table = out.here();
         for (int i = 0; i < models; i++) out.word(uint32_t(MEM_W(i * 4, MEM_W(4, file))));
-        for (int i = models; i <= kEmpty; i++) out.word(0);
-        out.set(start, uint32_t(kEmpty + 1));
+        const int shapes = more ? kShotShape + 1 : kEmpty + 1;
+        for (int i = models; i < shapes; i++) out.word(0);
+        out.set(start, uint32_t(shapes));
         out.set(start + 4, table);
         std::vector<uint32_t> pixels;
         std::vector<std::vector<uint32_t>> colors(3); // As new, damaged and burnt
@@ -303,12 +324,29 @@ namespace {
         const auto bodies = build_model(out, shape.faces, pixels, colors, placed.scale, menu ? placed.body : placed.body - where(front_piece));
         for (int i = 0; i < 3; i++) out.set(table + (models + i) * 4, bodies[i]);
         out.set(table + kEmpty * 4, build_model(out, {}, {}, { {} }, 1.0f, {})[0]);
+        // The animations are found by the number of the piece, so the new ones need a place in that table too.
+        uint32_t animations = uint32_t(MEM_W(4, model));
+        if (more) {
+            const std::vector<std::vector<uint32_t>> as_new = { colors[0] };
+            out.set(table + kGunShape * 4, build_model(out, shape.gun, pixels, as_new, placed.scale, shape.gun_at * -placed.scale)[0]);
+            out.set(table + kShotShape * 4, build_model(out, shape.shot, pixels, as_new, placed.scale, shape.shot_at * -placed.scale)[0]);
+            if (animations != 0) {
+                const gpr old = MEM_W(4, model);
+                const uint32_t made = out.here();
+                out.word(uint32_t(MEM_W(0, old)));
+                for (int i = 0; i < pieces; i++) { const uint32_t entry = uint32_t(MEM_W(4 + i * 4, old)); out.word(entry != 0 ? animations + entry - made : 0); }
+                out.word(0);
+                out.word(0);
+                animations = made;
+            }
+        }
         if (out.bytes.size() + 16 > kRoomSize) return false;
 
         for (size_t i = 0; i < out.bytes.size(); i++) MEM_B(i, place(start)) = int8_t(out.bytes[i]);
         // The animations and the sound of the base
         MEM_W(0, place(room)) = int32_t(start);
-        MEM_W(4, place(room)) = MEM_W(4, model);
+        MEM_W(4, place(room)) = int32_t(animations);
+        g_shot_piece[(room - kRoom) / kRoomSize] = more && car.info.shot ? kShot : -1;
         MEM_W(8, place(room)) = MEM_W(8, model);
         return true;
     }
@@ -537,6 +575,8 @@ namespace v8::mods {
         const uint32_t room = kRoom + uint32_t(place) * kRoomSize;
         return build(rdram, *g_loaded[car], room, model) ? room : 0;
     }
+
+    int shot_piece(int place) { return place >= 0 && place < 4 ? g_shot_piece[place] : -1; }
 
     uint32_t sound_bank(int place) { return kSounds + uint32_t(place) * kSoundsSize; }
 

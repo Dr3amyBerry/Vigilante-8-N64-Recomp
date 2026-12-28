@@ -18,6 +18,7 @@ namespace v8::car {
     // A file that comes from another person can't make the game use too much memory or time.
     constexpr size_t kMaxFile = 16 * 1024 * 1024;
     constexpr size_t kMaxDrawn = 8000, kMaxTiles = 96;
+    constexpr size_t kMaxGun = 1500, kMaxShot = 400; // There can be 48 shots of each player
     // Measured in a TECNO phone, in the slowest arena: 16000 triangles in sight don't change its 60 FPS, and 32000 take 3 of them.
     constexpr int kTile = 64;         // Pixels of each side. With 16 colors, it fills the texture memory of the console.
     constexpr size_t kMaxFiles = 64, kMaxName = 64;
@@ -52,6 +53,8 @@ namespace v8::car {
     struct Picture { int first = -1, across = 1, down = 1; }; // Its tiles
     struct Shape {
         std::vector<Drawn> faces;
+        std::vector<Drawn> gun, shot; // Of a special weapon with a script: what the car carries and what it shoots
+        Vec gun_at, shot_at;          // Their centers
         std::vector<Tile> tiles;
         Vec low, high;                // Of the body, with the axes of the game and the size of the file
         bool wheels = false;
@@ -72,6 +75,8 @@ namespace v8::car {
     bool plain_name(const std::string& name); // Without anything that means something else for a system of files
     bool file_name(const std::string& name);  // One of the files that a car can have
     bool is_wheel(const std::string& name);
+    enum Use { BODY_USE, WHEEL_USE, GUN_USE, SHOT_USE };
+    Use use_of(const Part& part);             // By the names that it has in the file
     uint64_t fingerprint(const std::string& data);
     bool read_whole(const std::filesystem::path& path, size_t limit, std::string& data);
 

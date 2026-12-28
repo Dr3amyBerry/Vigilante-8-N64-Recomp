@@ -14,7 +14,7 @@ namespace v8::script {
     constexpr int kSteps = 60;        // Per second
 
     // Shapes of the game that a shot can have, and what an explosion can look like
-    constexpr const char* kShapes[] = { "missile", "plasma", "fireball", "mine" };
+    constexpr const char* kShapes[] = { "missile", "plasma", "fireball", "mine", "shot" }; // The last one is the one of the car
     constexpr const char* kLooks[] = { "hit", "fire", "blast", "smoke", "dust", "ice" };
     enum Look { LOOK_HIT, LOOK_FIRE, LOOK_BLAST };
 

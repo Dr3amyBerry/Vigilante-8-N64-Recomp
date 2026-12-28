@@ -53,7 +53,7 @@ namespace {
 
     // Where kShapes and kLooks are in the models of the game
     constexpr uint32_t kWeapons = 0x801A049C;
-    constexpr int kPieces[] = { 4, 0xF, 5, 0xE }, kBursts[] = { 0xC, 0x10, 0, 0x11, 0x12, 0x16 };
+    constexpr int kPieces[] = { 4, 0xF, 5, 0xE, 4 }, kBursts[] = { 0xC, 0x10, 0, 0x11, 0x12, 0x16 };
     static_assert(std::size(kPieces) == std::size(kShapes) && std::size(kBursts) == std::size(kLooks));
 
     int32_t units(double metres) { return static_cast<int32_t>(std::floor(std::clamp(metres, -100000.0, 100000.0) * kMetre + 0.5)); }
@@ -155,12 +155,14 @@ namespace {
         void shoot(int id, const Shot& shot) override {
             uint8_t* rdram = g_rdram;
             int piece = kPieces[0];
+            gpr file = MEM_W(0, at(kWeapons));
             for (size_t i = 0; i < std::size(kShapes); i++) if (shot.model == kShapes[i]) piece = kPieces[i];
             int32_t height = 0;
             const gpr car = own_car();
+            if (const int own = v8::mods::shot_piece(player); car != 0 && own >= 0 && (shot.model.empty() || shot.model == "shot")) { piece = own; file = MEM_W(0x58, car); }
             if (car == 0 || !ground_at(units(shot.at.x), units(shot.at.z), height)) { lost.push_back(id); return; }
             Call call;
-            const gpr object = call(0x80137028, MEM_W(0, at(kWeapons)), piece, SHOT_SIZE, 8);
+            const gpr object = call(0x80137028, file, piece, SHOT_SIZE, 8);
             if (!valid(object)) { lost.push_back(id); return; }
             MEM_W(0, object) = 0x80 | 0x200;  // It moves, and the shots don't hit each other
             MEM_B(4, object) = SHOT;

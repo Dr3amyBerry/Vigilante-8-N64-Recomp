@@ -338,7 +338,8 @@ public final class CarActivity extends Activity {
         picking = row;
         Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
         intent.addCategory(Intent.CATEGORY_OPENABLE);
-        intent.setType(shape.startsWith("5 ") ? "image/*" : "audio/*");
+        // A script has no type of its own.
+        intent.setType(shape.startsWith("5 ") ? "image/*" : shape.startsWith("2 ") ? "*/*" : "audio/*");
         startActivityForResult(intent, PICK_FILE);
     }
 

@@ -289,7 +289,7 @@ namespace {
 
     void pick_for(int row) {
         const bool photo = row == g.row && g.tab == editor::DATA;
-        const std::filesystem::path path = pick_file(photo ? L"PNG, JPG, TGA, BMP\0*.png;*.jpg;*.jpeg;*.tga;*.bmp\0" : L"WAV\0*.wav\0");
+        const std::filesystem::path path = pick_file(g.tab == editor::WEAPONS ? L"Lua\0*.lua;*.txt\0" : photo ? L"PNG, JPG, TGA, BMP\0*.png;*.jpg;*.jpeg;*.tga;*.bmp\0" : L"WAV\0*.wav\0");
         std::string data;
         if (path.empty()) return;
         if (!read_file(path, data)) g.notice = label(L"No se puede leer el archivo.", L"The file can't be read.");

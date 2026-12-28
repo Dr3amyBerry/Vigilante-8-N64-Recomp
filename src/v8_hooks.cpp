@@ -1435,7 +1435,7 @@ extern "C" gpr v8_hook_cars_loaded(gpr drivers) {
 static bool borrowed_special(uint8_t* rdram, gpr car, int& driver, uint32_t& model, uint16_t& part) {
     const int player = ~static_cast<int32_t>(MEM_H(0x6, car));
     const int own = player >= 0 && player < 4 ? v8::mods::chosen(player) : -1;
-    if (own < 0 || v8::mods::cars()[own].special == v8::mods::cars()[own].base) return false;
+    if (own < 0 || v8::mods::cars()[own].gun || v8::mods::cars()[own].special == v8::mods::cars()[own].base) return false;
     driver = v8::mods::cars()[own].special;
     model = static_cast<uint32_t>(MEM_W(driver * 4, static_cast<gpr>(static_cast<int32_t>(0x801A0460))));
     if (model == 0) return false;
