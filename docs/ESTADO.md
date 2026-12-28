@@ -292,7 +292,7 @@ Había varios frenos encadenados. Al quitar uno aparecía el siguiente:
 
 **La memoria crecía sin parar.** Las texturas de esas direcciones no se borraban nunca: la memoria gráfica pasaba de 277 a 440 MB en 44 segundos. Ahora se borran las que llevan 120 listas sin usarse (`destroyUnusedPictures`) y se queda entre 235 y 255 MB.
 
-Comprobado: imagen igual que en el modo normal en Windows, salida del selector grabada en el TECNO, partida a 60,0 FPS y 5.400 pasos iguales en red entre el TECNO y el PC. Para volver al modo anterior, `adb shell setprop debug.v8.menus 1` y abrir de nuevo el juego. En Windows está apagado, porque ya va a 60; se enciende con `V8_MENUS=1`.
+Comprobado: imagen igual que en el modo normal en Windows, salida del selector grabada en el TECNO, partida a 60,0 FPS y 5.400 pasos iguales en red entre el TECNO y el PC. Para volver al modo anterior, `adb shell setprop debug.v8.menus 1` y abrir de nuevo el juego. En Windows también está encendido y se quita con `V8_MENUS=1`: la media ya daba 60, pero medido paso a paso 1 de cada 7 pasos de la caída salía lento (hasta 101 ms), y ahora 2 de 840.
 
 Para medirlo, `debug.v8.autoplay 3` conecta un segundo mando. Una vez en el selector, al cambiarlo a `4` cae un coche cada 1,5 segundos sin tocar el teléfono. No sirve hacerlo con toques de `adb`: cada uno arranca un proceso que frena al propio juego.
 

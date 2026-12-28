@@ -233,11 +233,8 @@ namespace v8 {
             g_depth_probe = &app->state->depthProbe;
             app->setFullScreen(cur_cfg.wm_option == ultramodern::renderer::WindowMode::Fullscreen);
             app->enhancementConfig.presentation.mode = RT64::EnhancementConfiguration::Presentation::Mode::Console;
-#ifdef __ANDROID__
+            // The switch goes back to the slower way for comparisons.
             const bool fastMenus = (RT64::developerSwitch("debug.v8.menus", "V8_MENUS") == 0);
-#else
-            const bool fastMenus = (RT64::developerSwitch("debug.v8.menus", "V8_MENUS") != 0);
-#endif
             // The menus draw the cars on their own and use them as textures. Copying them on the GPU is only right for what was drawn by
             // the same display list: the game reuses that memory, and the title loses its logo if older contents are taken from there.
             app->emulatorConfig.framebuffer.copyWithGPU = fastMenus;
