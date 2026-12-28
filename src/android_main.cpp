@@ -166,12 +166,19 @@ namespace {
     }
 
     void audio_close() {
-        std::lock_guard<std::mutex> lock(g_audio_mutex);
-        if (g_audio_stream) {
-            AAudioStream_requestStop(g_audio_stream);
-            AAudioStream_close(g_audio_stream);
-            g_audio_stream = nullptr;
+        AAudioStream* stream = nullptr;
+        {
+            std::lock_guard<std::mutex> lock(g_audio_mutex);
+            std::swap(stream, g_audio_stream);
         }
+
+        // Closing waits for the callback to finish, and the callback needs the mutex.
+        if (stream) {
+            AAudioStream_requestStop(stream);
+            AAudioStream_close(stream);
+        }
+
+        std::lock_guard<std::mutex> lock(g_audio_mutex);
         g_ring_read = g_ring_write = g_ring_count = 0;
         g_resample_pos = 0.0;
         g_audio_primed = false;

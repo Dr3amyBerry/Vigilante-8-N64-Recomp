@@ -113,5 +113,5 @@ Lo que conviene comprobar pronto, por orden:
 6. **RT64 adivina a cuántos FPS va el juego.** Si se equivoca tras unos cuadros lentos, crea cuadros intermedios y no se recupera. Hay que decirle el ritmo cuando se está en partida.
 7. **Las huellas de memoria cuestan más de lo que parece.** Eran un tercio del hilo gráfico.
 8. **Buscar esperas en el hilo equivocado.** Quien espera debe ser el que necesita el resultado, y si puede ser la GPU con un semáforo, mejor que la CPU.
-9. **Las imágenes que el juego dibuja para el HUD**, como el icono del coche, vacían la GPU cada vez que cambian. Es lo último que queda por resolver en el primero.
+9. **Imágenes viejas en memoria reutilizada.** RT64 sigue vigilando las imágenes de los menús aunque el juego use ya esa memoria para otra cosa, y sube cada cambio. Causaba tirones de varios segundos. Antes de culpar a algo que se ve en pantalla, apuntar la dirección y el tamaño de lo que se sube.
 10. **Una o dos partidas a 60 no demuestran nada.** Los bajones intermitentes salían en la mitad de las partidas. Hacen falta al menos cuatro o cinco antes de decir que un cambio mejora o empeora.

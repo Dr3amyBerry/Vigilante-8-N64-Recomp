@@ -183,7 +183,16 @@ Qué se cambió:
 
 En una partida seguida de unos 5 minutos en Ski Resort la media fue de 59,0 (antes 54,7): 87 de 118 lecturas en 59 o más, y una sola por debajo de 50 (49,0). Sin cierres, con la memoria estable en unos 425 MB y la batería a 38-39 °C.
 
-**Lo que queda.** El bajón de Ski Resort dura de 2 a 4 segundos y sale en cerca de la mitad de las partidas. Coincide con los cambios del icono del coche: el juego lo dibuja en cada cuadro, hay que copiarlo y la GPU se vacía cada vez. Se probó a dejar que las escenas 3D siguieran solapándose durante ese tiempo; la media no cambió (58,7 frente a 58,9) y se retiró.
+**El tirón de 2 a 4 segundos, resuelto.** Se atribuyó al icono del coche y no era eso. RT64 recuerda las imágenes que el juego dibujó en los menús y en la pantalla de carga. En la partida, el juego reutiliza esa memoria para sus variables, y cada cambio, a veces de 6 píxeles, se subía a la GPU. Eso obligaba a dibujar el HUD dos veces y apagaba el solape. Ahora, en partida, si cambia la memoria de una imagen que ya nadie dibuja, RT64 la olvida (`storeAndCheckRAM`). Se excluyen las que van a la pantalla, porque su copia en RAM no está al día (`RAMOutdated`). En siete partidas de 34 a 40 segundos no hubo ni un segundo con dibujos sin solapar.
+
+| Arena, con el arreglo | Media | Mínimo |
+| --- | --- | --- |
+| Secret Base | 60,0 | 60,0 |
+| Ski Resort (4 partidas) | 59,5-60,0 | 54,0 |
+| Casino City | 59,5 | 56,7 |
+| Super Dreamland | 58,8 | 54,0 |
+
+**Lo que queda.** Bajones cortos hasta 54-57 en Super Dreamland, Casino City y Ski Resort, con el solape funcionando. La GPU tiene trabajo pendiente del 65 al 80 % del tiempo, y es lo más ajustado. El procesador usa unos 2 núcleos de 8.
 
 Quitar la copia obligó a resolver tres cosas:
 
@@ -253,6 +262,7 @@ En Windows, una prueba con la ventana oculta dio entre 59 y 60,5 presentaciones 
 | Escenas sin HUD o repetidas en Android | La cola de tareas gráficas no garantizaba el orden entre hilos, y un cambio de pantalla podía adelantarse a la lista de dibujo | Cola estricta por orden de llegada (`ActionQueue`) | `N64ModernRuntime.patch` |
 | Objetos o luces de otra escena en un cuadro suelto | El cálculo de vértices de la GPU a veces dejaba datos de la escena anterior | Hacerlo en la CPU en Android | `rt64.patch` |
 | Escritura fuera de la memoria de texturas (sin efecto visible conocido) | Al saltar filas en una carga, RT64 sumaba la dirección en lugar de asignarla y podía escribir hasta 4 KB fuera | Asignarla, y saltar filas solo cuando van seguidas | `rt64.patch` |
+| «La aplicación no responde» al salir con Atrás o MENU | Se cerraba el sonido con su candado cogido, y el sonido necesitaba ese candado para terminar | Cerrar el sonido sin el candado. Seis salidas seguidas sin fallo | `src/android_main.cpp` |
 | Cierre al salir del juego a la pantalla de inicio | Android retira la superficie, no se puede recrear la cadena de imágenes y se seguía dibujando en ella | No presentar mientras no sea válida | `rt64.patch` |
 | Pantalla negra al volver al juego en Android | Al volver, Android entrega una superficie distinta y el motor seguía con la antigua | Pausar juego y sonido al salir, cambiar la superficie al volver y enviar otra vez la imagen, aunque el juego no la redibuje | `android_main.cpp`, `rt64.patch`, `plume.patch` |
 | Recuadro negro con el texto legal en el menú principal | El menú guarda trozos de su fondo desde la memoria del juego, que en Android ya no se actualizaba | Saltarse la copia solo tras 4 escenas 3D seguidas, reconocibles porque borran la profundidad de toda la pantalla | `rt64.patch` |
