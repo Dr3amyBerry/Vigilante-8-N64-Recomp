@@ -1115,7 +1115,6 @@ namespace {
             std::snprintf(text, sizeof(text), "%d m", int(g.size * 2 * kCell));
             add(SIZE, SLIDE, label("Tamaño del pincel", "Size of the brush") + "  ·  " + text, {}, (g.size - 1.5f) / 38.5f);
         };
-        const auto undo = [&] { add(UNDO, PRESS, label("Deshacer", "Undo"), g.before.empty() ? label("No hay nada que deshacer", "There's nothing to undo") : std::string()); };
         switch (section) {
             case HILLS: {
                 const std::string names[TOOLS] = { label("Subir", "Raise"), label("Bajar", "Lower"), label("Alisar", "Smooth"), label("Aplanar", "Level") };
@@ -1123,7 +1122,6 @@ namespace {
                 for (int i = 0; i < TOOLS; i++) add(TOOL + i, PRESS, (g.tool == i ? "● " : "") + names[i], about[i]);
                 brush();
                 add(FORCE, SLIDE, label("Fuerza", "Strength") + "  ·  " + std::to_string(int(std::lround(g.force * 100))) + " %", {}, g.force);
-                undo();
                 break;
             }
             case GROUNDS: {
@@ -1137,7 +1135,6 @@ namespace {
                 if (s.kinds.size() > 1) add(REMOVE, PRESS, label("Quitar este tipo de suelo", "Remove this kind of ground"));
                 add(FILL, PRESS, label("Llenar toda la pista con este", "Fill the whole track with this one"));
                 add(STEEP, PRESS, label("Ponerlo en las cuestas", "Put it on the slopes"));
-                undo();
                 break;
             }
             case THINGS: {
@@ -1151,7 +1148,6 @@ namespace {
                     add(DELETE_ONE, PRESS, label("Quitar: ", "Remove: ") + kind_name(thing.kind));
                 }
                 add(DELETE_ALL, PRESS, label("Quitar todo", "Remove everything"), std::to_string(count[0]) + label(" salidas · ", " starts · ") + std::to_string(count[1]) + label(" rivales · ", " enemies · ") + std::to_string(count[2]) + label(" cosas", " things"));
-                undo();
                 break;
             }
             case BUILDINGS: {
@@ -1177,7 +1173,6 @@ namespace {
                     const auto copies = std::count_if(s.objects.begin(), s.objects.end(), [&](const Object& o) { return o.model == which; });
                     add(OBJECT_CLEAR, PRESS, label("Quitar todos: ", "Remove all of them: ") + name_of(building), std::to_string(copies) + label(" en la pista", " in the track"));
                 }
-                undo();
                 break;
             }
             case SHAPE: {
@@ -1189,7 +1184,6 @@ namespace {
                 add(ROTATE, PRESS, label("Girar 90°", "Turn 90°"));
                 add(RANDOM, PRESS, label("Colinas al azar", "Random hills"));
                 add(FLAT, PRESS, label("Dejarlo todo plano", "Make it all flat"));
-                undo();
                 break;
             }
             default: {
