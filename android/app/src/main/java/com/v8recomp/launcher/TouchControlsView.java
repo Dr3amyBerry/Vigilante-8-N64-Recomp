@@ -655,6 +655,9 @@ public final class TouchControlsView extends View {
         int actionIndex = event.getActionIndex();
         int count = event.getPointerCount();
 
+        // Otherwise the system holds the movements of the fingers until the next refresh of the display.
+        if (action == MotionEvent.ACTION_DOWN) requestUnbufferedDispatch(event);
+
         switch (action) {
             case MotionEvent.ACTION_DOWN:
             case MotionEvent.ACTION_POINTER_DOWN: {

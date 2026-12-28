@@ -303,6 +303,7 @@ namespace v8 {
             app->state->extended.refreshRate = (match || selection) ? 60 : UINT16_MAX;
             // Menus draw over the memory of other pictures, so they keep the original timing.
             ultramodern::set_show_on_swap(match);
+            app->presentQueue->followDisplay = match;
             app->processDisplayLists(app->core.RDRAM, task->t.data_ptr & 0x3FFFFFF, 0, true);
             dl_frames++;
         }
@@ -321,6 +322,7 @@ namespace v8 {
                 g_view_scale.store(1.0f, std::memory_order_relaxed);
             }
             app->updateScreen();
+            ultramodern::set_refresh_delay(std::chrono::microseconds{ app->presentQueue->refreshDelay.load(std::memory_order_relaxed) });
             vi_frames++;
             auto now = std::chrono::steady_clock::now();
             if (last_fps_log.time_since_epoch().count() == 0) {

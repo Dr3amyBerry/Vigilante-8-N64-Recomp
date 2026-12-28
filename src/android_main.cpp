@@ -296,8 +296,10 @@ namespace {
             static const auto start = std::chrono::steady_clock::now();
             const std::chrono::duration<double> elapsed = std::chrono::steady_clock::now() - start;
             const int tick = static_cast<int>(elapsed.count() * 60.0);
-            if (autoplay == '1' || tick < 950) v8::autopilot(tick, *buttons, *x);
-            *y = 0.0f;
+            if (autoplay == '1' || tick < 950) {
+                v8::autopilot(tick, *buttons, *x);
+                *y = 0.0f;
+            }
         }
         if (v8::net::active()) v8::net::capture(*buttons, *x, *y);
         return true;

@@ -911,10 +911,56 @@ extern "C" void v8_hook_view_end(uint8_t* rdram, recomp_context* ctx) {
     }
 }
 
+// The game draws each scene in a new picture and its HUD over the previous one, which is shown right after that. The console needed
+// that time to finish the scene. Here it only delays every picture by one frame, so the HUD goes over the scene that was just drawn.
+// It also makes the marks over the cars match the picture, as the game places them with the new camera.
+namespace {
+    int g_submit = 0; // Display lists of this frame that are still to be sent, when their order has changed
+    int g_hud_list = 0;
+}
+
+static bool late_hud() {
+    static const bool late = test_number("V8_LATE_HUD", "debug.v8.late_hud") != 0; // As in the console, to compare
+    return late;
+}
+
+extern "C" gpr v8_hook_hud_target(uint8_t* rdram, gpr previous) {
+    if (late_hud()) return previous;
+    g_submit = 2;
+    return MEM_W(0, (gpr)(int32_t)0x801901C4);
+}
+
+extern "C" gpr v8_hook_flare_list(gpr list) {
+    // Each scene notes its lens flares in one of two lists, and the HUD draws the ones from the other list: the previous scene.
+    return (g_submit == 2) ? 1 - list : list;
+}
+
+extern "C" gpr v8_hook_pause_picture(uint8_t* rdram, gpr picture) {
+    // The pause menu is drawn over the picture on screen. The game takes the one before the last scene, out of three.
+    const bool single_view = MEM_W(0, (gpr)(int32_t)0x80181530) == 0;
+    return (single_view && !late_hud()) ? (picture + 1) % 3 : picture;
+}
+
+extern "C" void v8_hook_submit(uint8_t* rdram, recomp_context* ctx) {
+    // The game sends the list of the HUD with the order to show the picture (r6), and then the scene.
+    if (g_submit == 0) return;
+    if (g_submit-- == 2) {
+        g_hud_list = static_cast<int>(ctx->r4);
+        ctx->r4 = 1 - g_hud_list;
+        ctx->r6 = 0;
+    } else {
+        ctx->r4 = g_hud_list;
+        ctx->r6 = 1;
+        MEM_W(0, (gpr)(int32_t)0x80181524) = g_hud_list; // The next scene uses the memory of this one, which is free sooner
+    }
+    ctx->r5 = MEM_W(0, (gpr)(int32_t)0x801901C4);
+}
+
 extern "C" gpr v8_hook_wait_tick(uint8_t* rdram, gpr elapsed) {
     // The simulation advances once per screen refresh. If none has passed, the game draws the
     // same instant again, which wastes half of the work and overwrites the buffer on screen.
-    // Demos have their own wait. The limit avoids hanging if the refresh counter stops.
+    // Demos have their own wait. The limit avoids hanging if the refresh counter stops. It has
+    // to be longer than a refresh that is delayed to follow the display.
     if (MEM_W(0, (gpr)(int32_t)0x80191178) != 0) return elapsed;
     g_match_time.store(now_ms(), std::memory_order_relaxed);
     if (in_steps()) {
@@ -924,7 +970,7 @@ extern "C" gpr v8_hook_wait_tick(uint8_t* rdram, gpr elapsed) {
         g_step_match = true;
         return 1;
     }
-    for (int i = 0; elapsed == 0 && i < 20; i++) {
+    for (int i = 0; elapsed == 0 && i < 60; i++) {
         yield_self_1ms(rdram);
         elapsed = SUB32(MEM_W(0, (gpr)(int32_t)0x80181740), MEM_W(0, (gpr)(int32_t)0x8018152C));
     }

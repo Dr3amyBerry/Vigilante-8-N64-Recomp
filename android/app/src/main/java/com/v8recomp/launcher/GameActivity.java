@@ -152,6 +152,8 @@ public final class GameActivity extends Activity
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
         setContentView(root);
+        // The movements of the sticks reach the game right away, and not on the next refresh of the display.
+        if (Build.VERSION.SDK_INT >= 30) root.requestUnbufferedDispatch(InputDevice.SOURCE_CLASS_JOYSTICK);
     }
 
     private void showTouchControls(boolean visible) {

@@ -157,7 +157,7 @@ index d60c4ecb5e7de08020ec8f58c78656aab11ccd21..65ff73b1a4663c7e1912432389a2d73e
  #elif defined(__APPLE__)
          struct WindowHandle {
 diff --git a/ultramodern/include/ultramodern/ultramodern.hpp b/ultramodern/include/ultramodern/ultramodern.hpp
-index 46aea61ba8dafc79bb2253e63b9a2e62ede9ff33..040bfa631a999352ca79aa86db97f1fc3d67ff49 100644
+index 46aea61ba8dafc79bb2253e63b9a2e62ede9ff33..9cf089cdb16d670925b3eeb39d7468ada2881bd2 100644
 --- a/ultramodern/include/ultramodern/ultramodern.hpp
 +++ b/ultramodern/include/ultramodern/ultramodern.hpp
 @@ -79,6 +79,8 @@ void wait_for_external_message_timed(RDRAM_ARG1, u32 millis);
@@ -169,17 +169,20 @@ index 46aea61ba8dafc79bb2253e63b9a2e62ede9ff33..040bfa631a999352ca79aa86db97f1fc
  void run_next_thread_and_wait(RDRAM_ARG1);
  void resume_thread_and_wait(RDRAM_ARG OSThread* t);
  void schedule_running_thread(RDRAM_ARG PTR(OSThread) t);
-@@ -102,6 +104,8 @@ bool is_game_thread();
+@@ -102,6 +104,11 @@ bool is_game_thread();
  void submit_rsp_task(RDRAM_ARG PTR(OSTask) task);
  void send_si_message();
  uint32_t get_speed_multiplier();
 +// Screen refreshes as fast as possible, for a game that has to catch up with others.
 +void set_fast_refresh(bool enabled);
++// Time to add to the clock of the screen refreshes, to keep them in step with the display.
++void set_refresh_delay(std::chrono::microseconds delay);
++constexpr std::chrono::microseconds refresh_delay_step{ 400 }; // The most it can be reduced on each refresh
  
  // Time
  std::chrono::high_resolution_clock::time_point get_start();
 diff --git a/ultramodern/src/events.cpp b/ultramodern/src/events.cpp
-index 17d7a47cb7b7d93682095db0ff7f0ad554ecc253..edb1c9f3e075a79681c0dc320ddd914ccfa28002 100644
+index 17d7a47cb7b7d93682095db0ff7f0ad554ecc253..328a06ec79edb96ac6d9ee50bb79be4658869132 100644
 --- a/ultramodern/src/events.cpp
 +++ b/ultramodern/src/events.cpp
 @@ -5,6 +5,9 @@
@@ -249,7 +252,7 @@ index 17d7a47cb7b7d93682095db0ff7f0ad554ecc253..edb1c9f3e075a79681c0dc320ddd914c
      moodycamel::BlockingConcurrentQueue<OSTask*> sp_task_queue{};
      moodycamel::ConcurrentQueue<OSThread*> deleted_threads{};
  } events_context{};
-@@ -184,6 +217,18 @@ extern moodycamel::LightweightSemaphore graphics_shutdown_ready;
+@@ -184,6 +217,24 @@ extern moodycamel::LightweightSemaphore graphics_shutdown_ready;
  
  void set_dummy_vi(bool odd);
  
@@ -265,10 +268,32 @@ index 17d7a47cb7b7d93682095db0ff7f0ad554ecc253..edb1c9f3e075a79681c0dc320ddd914c
 +    fast_refresh.store(enabled, std::memory_order_relaxed);
 +}
 +
++static std::atomic<int64_t> refresh_delay_us = 0;
++
++void ultramodern::set_refresh_delay(std::chrono::microseconds delay) {
++    refresh_delay_us.store(delay.count(), std::memory_order_relaxed);
++}
++
  void vi_thread_func() {
      ultramodern::set_native_thread_name("VI Thread");
      // This thread should be prioritized over every other thread in the application, as it's what allows
-@@ -209,6 +254,10 @@ void vi_thread_func() {
+@@ -192,10 +243,14 @@ void vi_thread_func() {
+     using namespace std::chrono_literals;
+ 
+     int remaining_retraces = 1;
++    std::chrono::microseconds refresh_delay{ 0 };
+ 
+     while (!exited) {
++        // A longer refresh isn't noticed, as there's a picture waiting to be shown whenever the delay grows. Many shorter ones in a row would be.
++        refresh_delay = std::max(std::chrono::microseconds{ refresh_delay_us.load(std::memory_order_relaxed) }, refresh_delay - ultramodern::refresh_delay_step);
++
+         // Determine the next VI time (more accurate than adding 16ms each VI interrupt)
+-        auto next = ultramodern::get_start() + (total_vis * 1000000us) / (60 * ultramodern::get_speed_multiplier());
++        auto next = ultramodern::get_start() + (total_vis * 1000000us) / (60 * ultramodern::get_speed_multiplier()) + refresh_delay;
+         //if (next > std::chrono::high_resolution_clock::now()) {
+         //    printf("Sleeping for %" PRIu64 " us to get from %" PRIu64 " us to %" PRIu64 " us \n",
+         //        (next - std::chrono::high_resolution_clock::now()) / 1us,
+@@ -209,8 +264,12 @@ void vi_thread_func() {
              // printf("Skipping the next VI wait\n");
              next = std::chrono::high_resolution_clock::now();
          }
@@ -277,9 +302,12 @@ index 17d7a47cb7b7d93682095db0ff7f0ad554ecc253..edb1c9f3e075a79681c0dc320ddd914c
 +            if (next > soon) next = soon;
 +        }
          ultramodern::sleep_until(next);
-         auto time_now = ultramodern::time_since_start();
+-        auto time_now = ultramodern::time_since_start();
++        auto time_now = ultramodern::time_since_start() - refresh_delay;
          // Calculate how many VIs have passed
-@@ -229,10 +278,21 @@ void vi_thread_func() {
+         uint64_t new_total_vis = (time_now * (60 * ultramodern::get_speed_multiplier()) / 1000ms) + 1;
+         if (new_total_vis > total_vis + 1) {
+@@ -229,10 +288,21 @@ void vi_thread_func() {
  
          // Queue a screen update for the graphics thread with the current VI register state.
          // Doing this before the VI update is equivalent to updating the screen after the previous frame's scanout finished.
@@ -304,7 +332,7 @@ index 17d7a47cb7b7d93682095db0ff7f0ad554ecc253..edb1c9f3e075a79681c0dc320ddd914c
  
          // If the game has started, handle sending VI and AI events.
          if (ultramodern::is_game_started()) {
-@@ -272,6 +332,29 @@ void dp_complete() {
+@@ -272,6 +342,29 @@ void dp_complete() {
      ultramodern::enqueue_external_message_src(events_context.dp.mq, events_context.dp.msg, false, ultramodern::EventMessageSource::Dp);
  }
  
@@ -334,7 +362,7 @@ index 17d7a47cb7b7d93682095db0ff7f0ad554ecc253..edb1c9f3e075a79681c0dc320ddd914c
  void task_thread_func(uint8_t* rdram, moodycamel::LightweightSemaphore* thread_ready) {
      ultramodern::set_native_thread_name("SP Task Thread");
      ultramodern::set_native_thread_priority(ultramodern::ThreadPriority::Normal);
-@@ -295,6 +378,7 @@ void task_thread_func(uint8_t* rdram, moodycamel::LightweightSemaphore* thread_r
+@@ -295,6 +388,7 @@ void task_thread_func(uint8_t* rdram, moodycamel::LightweightSemaphore* thread_r
  
          // Tell the game that the RSP has completed
          sp_complete();
@@ -342,7 +370,7 @@ index 17d7a47cb7b7d93682095db0ff7f0ad554ecc253..edb1c9f3e075a79681c0dc320ddd914c
      }
  }
  
-@@ -368,6 +452,7 @@ void gfx_thread_func(uint8_t* rdram, moodycamel::LightweightSemaphore* thread_re
+@@ -368,6 +462,7 @@ void gfx_thread_func(uint8_t* rdram, moodycamel::LightweightSemaphore* thread_re
                  // start another graphics task until the RDP is also complete. Games usually preserve the RSP inputs until the RDP
                  // is finished as well, so sending this early shouldn't be an issue in most cases.
                  // If this causes issues then the logic can be replaced with responding to yield requests.
@@ -350,7 +378,7 @@ index 17d7a47cb7b7d93682095db0ff7f0ad554ecc253..edb1c9f3e075a79681c0dc320ddd914c
                  sp_complete();
                  ultramodern::measure_input_latency();
  
-@@ -461,7 +546,19 @@ void set_dummy_vi(bool odd) {
+@@ -461,7 +556,19 @@ void set_dummy_vi(bool odd) {
  
  extern "C" void osViSwapBuffer(RDRAM_ARG PTR(void) frameBufPtr) {
      std::lock_guard lock{ events_context.message_mutex };
@@ -371,7 +399,7 @@ index 17d7a47cb7b7d93682095db0ff7f0ad554ecc253..edb1c9f3e075a79681c0dc320ddd914c
  }
  
  extern "C" void osViSetMode(RDRAM_ARG PTR(OSViMode) mode_) {
-@@ -469,6 +566,7 @@ extern "C" void osViSetMode(RDRAM_ARG PTR(OSViMode) mode_) {
+@@ -469,6 +576,7 @@ extern "C" void osViSetMode(RDRAM_ARG PTR(OSViMode) mode_) {
      OSViMode* mode = TO_PTR(OSViMode, mode_);
      ViState* next_state = events_context.vi.get_next_state();
      next_state->mode = mode;
@@ -379,7 +407,7 @@ index 17d7a47cb7b7d93682095db0ff7f0ad554ecc253..edb1c9f3e075a79681c0dc320ddd914c
      next_state->control = next_state->mode->comRegs.ctrl;
  }
  
-@@ -567,10 +665,11 @@ void ultramodern::submit_rsp_task(RDRAM_ARG PTR(OSTask) task_) {
+@@ -567,10 +675,11 @@ void ultramodern::submit_rsp_task(RDRAM_ARG PTR(OSTask) task_) {
  
      // Send gfx tasks to the graphics action queue
      if (task->t.type == M_GFXTASK) {

@@ -266,10 +266,23 @@ index 2cdcf18f3b2e1729c2ff63684329c9c26770748c..6a074206d7df15fd8e61885a5feb471d
  
          HRESULT res = CreateDXGIFactory2(dxgiFactoryFlags, IID_PPV_ARGS(&dxgiFactory));
 diff --git a/plume_render_interface.h b/plume_render_interface.h
-index 20485570540adaf0d97c50a67c8acfb13cfc8645..f9196794f401534d4a9de70c46305c06841d184a 100644
+index 20485570540adaf0d97c50a67c8acfb13cfc8645..47d4bfca9d0fd5b95881c2d8af33973cc4b73921 100644
 --- a/plume_render_interface.h
 +++ b/plume_render_interface.h
-@@ -91,6 +91,9 @@ namespace plume {
+@@ -85,12 +85,22 @@ namespace plume {
+         virtual void setAccelerationStructure(uint32_t descriptorIndex, const RenderAccelerationStructure *accelerationStructure) = 0;
+     };
+ 
++    // In nanoseconds.
++    struct RenderPresentTiming {
++        uint32_t presentsAgo = 0; // How many have been presented after this one.
++        int64_t shownTime = 0;
++        int64_t margin = 0; // Between the picture being drawn and the system taking it for the display.
++    };
++
+     struct RenderSwapChain {
+         virtual ~RenderSwapChain() { }
+         virtual bool present(uint32_t textureIndex, RenderCommandSemaphore **waitSemaphores, uint32_t waitSemaphoreCount) = 0;
          virtual void wait() = 0;
          virtual bool resize() = 0;
          virtual bool needsResize() const = 0;
@@ -279,7 +292,18 @@ index 20485570540adaf0d97c50a67c8acfb13cfc8645..f9196794f401534d4a9de70c46305c06
          virtual void setVsyncEnabled(bool vsyncEnabled) = 0;
          virtual bool isVsyncEnabled() const = 0;
          virtual uint32_t getWidth() const = 0;
-@@ -136,6 +139,10 @@ namespace plume {
+@@ -103,6 +113,10 @@ namespace plume {
+ 
+         // Only valid if displayTiming is enabled in capabilities.
+         virtual uint32_t getRefreshRate() const = 0;
++
++        // Moves out what is known about the last pictures that were shown. Always empty if displayTiming is not enabled. Must be called from
++        // the same thread as present.
++        virtual void getPresentTimings(std::vector<RenderPresentTiming> &timings) { timings.clear(); }
+     };
+ 
+     struct RenderFramebuffer {
+@@ -136,6 +150,10 @@ namespace plume {
          virtual void setViewports(const RenderViewport *viewports, uint32_t count) = 0;
          virtual void setScissors(const RenderRect *scissorRects, uint32_t count) = 0;
          virtual void setFramebuffer(const RenderFramebuffer *framebuffer) = 0;
@@ -291,7 +315,7 @@ index 20485570540adaf0d97c50a67c8acfb13cfc8645..f9196794f401534d4a9de70c46305c06
          virtual void clearColor(uint32_t attachmentIndex = 0, RenderColor colorValue = RenderColor(), const RenderRect *clearRects = nullptr, uint32_t clearRectsCount = 0) = 0;
          virtual void clearDepthStencil(bool clearDepth = true, bool clearStencil = true, float depthValue = 1.0f, uint32_t stencilValue = 0, const RenderRect *clearRects = nullptr, uint32_t clearRectsCount = 0) = 0;
 diff --git a/plume_vulkan.cpp b/plume_vulkan.cpp
-index f1dd5032706fe9396c42b1a25075b11ffb308a3d..d23234ef9d56267d56001d92033ba03e3a767aea 100644
+index f1dd5032706fe9396c42b1a25075b11ffb308a3d..2a4c7469c2f7946afd459a4386496fa5e275b227 100644
 --- a/plume_vulkan.cpp
 +++ b/plume_vulkan.cpp
 @@ -1195,7 +1195,7 @@ namespace plume {
@@ -431,7 +455,39 @@ index f1dd5032706fe9396c42b1a25075b11ffb308a3d..d23234ef9d56267d56001d92033ba03e
          if (compatibleSurfaceFormats.empty()) {
              fprintf(stderr, "No compatible surface formats were found.\n");
              return;
-@@ -2286,6 +2332,11 @@ namespace plume {
+@@ -2279,6 +2325,31 @@ namespace plume {
+             presentId.swapchainCount = 1;
+             presentInfo.pNext = &presentId;
+         }
++
++        VkPresentTimeGOOGLE presentTime = {};
++        VkPresentTimesInfoGOOGLE presentTimesInfo = {};
++        if (commandQueue->device->capabilities.displayTiming) {
++            presentTime.presentID = ++presentTimingId;
++            presentTimesInfo.sType = VK_STRUCTURE_TYPE_PRESENT_TIMES_INFO_GOOGLE;
++            presentTimesInfo.pNext = presentInfo.pNext;
++            presentTimesInfo.swapchainCount = 1;
++            presentTimesInfo.pTimes = &presentTime;
++            presentInfo.pNext = &presentTimesInfo;
++
++            uint32_t timingCount = 0;
++            vkGetPastPresentationTimingGOOGLE(commandQueue->device->vk, vk, &timingCount, nullptr);
++            pastTimings.resize(timingCount);
++            if (timingCount > 0) {
++                vkGetPastPresentationTimingGOOGLE(commandQueue->device->vk, vk, &timingCount, pastTimings.data());
++            }
++
++            presentTimings.clear();
++            for (uint32_t i = 0; i < timingCount; i++) {
++                const VkPastPresentationTimingGOOGLE &timing = pastTimings[i];
++                const int64_t queuedTime = int64_t(timing.actualPresentTime - timing.earliestPresentTime);
++                presentTimings.push_back({ presentTimingId - timing.presentID, int64_t(timing.actualPresentTime), queuedTime + int64_t(timing.presentMargin) });
++            }
++        }
+         
+         VkResult res;
+         {
+@@ -2286,6 +2357,11 @@ namespace plume {
              res = vkQueuePresentKHR(commandQueue->queue->vk, &presentInfo);
          }
  
@@ -443,7 +499,7 @@ index f1dd5032706fe9396c42b1a25075b11ffb308a3d..d23234ef9d56267d56001d92033ba03e
  #if defined(__APPLE__)
          // Under MoltenVK, VK_SUBOPTIMAL_KHR does not result in a valid state for rendering. We intentionally
          // only check for this error during present to avoid having to synchronize manually against the semaphore
-@@ -2338,7 +2389,14 @@ namespace plume {
+@@ -2338,7 +2414,14 @@ namespace plume {
          createInfo.imageExtent.width = width;
          createInfo.imageExtent.height = height;
          createInfo.imageArrayLayers = 1;
@@ -459,7 +515,7 @@ index f1dd5032706fe9396c42b1a25075b11ffb308a3d..d23234ef9d56267d56001d92033ba03e
          createInfo.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
          createInfo.preTransform = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
          createInfo.compositeAlpha = pickedAlphaFlag;
-@@ -2349,6 +2407,7 @@ namespace plume {
+@@ -2349,6 +2432,7 @@ namespace plume {
          VkResult res = vkCreateSwapchainKHR(commandQueue->device->vk, &createInfo, nullptr, &vk);
          if (res != VK_SUCCESS) {
              fprintf(stderr, "vkCreateSwapchainKHR failed with error code 0x%X.\n", res);
@@ -467,7 +523,7 @@ index f1dd5032706fe9396c42b1a25075b11ffb308a3d..d23234ef9d56267d56001d92033ba03e
              return false;
          }
  
-@@ -2400,6 +2459,46 @@ namespace plume {
+@@ -2400,6 +2484,46 @@ namespace plume {
          return true;
      }
  
@@ -514,7 +570,19 @@ index f1dd5032706fe9396c42b1a25075b11ffb308a3d..d23234ef9d56267d56001d92033ba03e
      bool VulkanSwapChain::needsResize() const {
          uint32_t windowWidth, windowHeight;
          getWindowSize(windowWidth, windowHeight);
-@@ -2946,12 +3045,16 @@ namespace plume {
+@@ -2457,6 +2581,11 @@ namespace plume {
+         return std::lround(1000000000.0 / refreshCycle.refreshDuration);
+     }
+ 
++    void VulkanSwapChain::getPresentTimings(std::vector<RenderPresentTiming> &timings) {
++        timings.clear();
++        timings.swap(presentTimings);
++    }
++
+     void VulkanSwapChain::getWindowSize(uint32_t &dstWidth, uint32_t &dstHeight) const {
+ #   if defined(_WIN64)
+         RECT rect;
+@@ -2946,12 +3075,16 @@ namespace plume {
          switch (interfacePipeline->type) {
          case VulkanPipeline::Type::Compute: {
              const VulkanComputePipeline *computePipeline = static_cast<const VulkanComputePipeline *>(interfacePipeline);
@@ -533,7 +601,7 @@ index f1dd5032706fe9396c42b1a25075b11ffb308a3d..d23234ef9d56267d56001d92033ba03e
              break;
          }
          case VulkanPipeline::Type::Raytracing: {
-@@ -3108,6 +3211,10 @@ namespace plume {
+@@ -3108,6 +3241,10 @@ namespace plume {
          }
      }
  
@@ -544,7 +612,7 @@ index f1dd5032706fe9396c42b1a25075b11ffb308a3d..d23234ef9d56267d56001d92033ba03e
      void VulkanCommandList::setDepthBias(float depthBias, float depthBiasClamp, float slopeScaledDepthBias) {
          vkCmdSetDepthBias(vk, depthBias, depthBiasClamp, slopeScaledDepthBias);
      }
-@@ -3208,7 +3315,15 @@ namespace plume {
+@@ -3208,7 +3345,15 @@ namespace plume {
          const VulkanTexture *srcTexture = static_cast<const VulkanTexture *>(srcLocation.texture);
          const VulkanBuffer *dstBuffer = static_cast<const VulkanBuffer *>(dstLocation.buffer);
          const VulkanBuffer *srcBuffer = static_cast<const VulkanBuffer *>(srcLocation.buffer);
@@ -561,7 +629,7 @@ index f1dd5032706fe9396c42b1a25075b11ffb308a3d..d23234ef9d56267d56001d92033ba03e
              assert(dstTexture != nullptr);
              assert(srcBuffer != nullptr);
  
-@@ -3476,6 +3591,13 @@ namespace plume {
+@@ -3476,6 +3621,13 @@ namespace plume {
              beginInfo.framebuffer = targetFramebuffer->vk;
              beginInfo.renderArea.extent.width = targetFramebuffer->width;
              beginInfo.renderArea.extent.height = targetFramebuffer->height;
@@ -575,7 +643,7 @@ index f1dd5032706fe9396c42b1a25075b11ffb308a3d..d23234ef9d56267d56001d92033ba03e
              vkCmdBeginRenderPass(vk, &beginInfo, VkSubpassContents::VK_SUBPASS_CONTENTS_INLINE);
              activeRenderPass = targetFramebuffer->renderPass;
          }
-@@ -3601,11 +3723,12 @@ namespace plume {
+@@ -3601,11 +3753,12 @@ namespace plume {
          submitInfo.pCommandBuffers = commandBuffers.data();
          submitInfo.commandBufferCount = uint32_t(commandBuffers.size());
  
@@ -590,7 +658,7 @@ index f1dd5032706fe9396c42b1a25075b11ffb308a3d..d23234ef9d56267d56001d92033ba03e
          }
  
          if (!signalSemaphoreVector.empty()) {
-@@ -3627,6 +3750,11 @@ namespace plume {
+@@ -3627,6 +3780,11 @@ namespace plume {
  
          if (res != VK_SUCCESS) {
              fprintf(stderr, "vkQueueSubmit failed with error code 0x%X.\n", res);
@@ -602,7 +670,7 @@ index f1dd5032706fe9396c42b1a25075b11ffb308a3d..d23234ef9d56267d56001d92033ba03e
              return;
          }
      }
-@@ -3635,9 +3763,29 @@ namespace plume {
+@@ -3635,9 +3793,29 @@ namespace plume {
          assert(fence != nullptr);
  
          VulkanCommandFence *interfaceFence = static_cast<VulkanCommandFence *>(fence);
@@ -633,7 +701,7 @@ index f1dd5032706fe9396c42b1a25075b11ffb308a3d..d23234ef9d56267d56001d92033ba03e
              return;
          }
  
-@@ -3900,6 +4048,39 @@ namespace plume {
+@@ -3900,6 +4078,39 @@ namespace plume {
          deviceFeatures.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
          deviceFeatures.pNext = featuresChain;
          vkGetPhysicalDeviceFeatures2(physicalDevice, &deviceFeatures);
@@ -673,7 +741,7 @@ index f1dd5032706fe9396c42b1a25075b11ffb308a3d..d23234ef9d56267d56001d92033ba03e
  
          // Check for properties.
          if (rayTracingFound) {
-@@ -4154,6 +4335,38 @@ namespace plume {
+@@ -4154,6 +4365,38 @@ namespace plume {
          if (!nullDescriptorSupported) {
              nullBuffer = createBuffer(RenderBufferDesc::DefaultBuffer(16, RenderBufferFlag::VERTEX));
          }
@@ -712,7 +780,7 @@ index f1dd5032706fe9396c42b1a25075b11ffb308a3d..d23234ef9d56267d56001d92033ba03e
      }
  
      VulkanDevice::~VulkanDevice() {
-@@ -4429,7 +4642,31 @@ namespace plume {
+@@ -4429,7 +4672,31 @@ namespace plume {
          }
      }
  
@@ -745,10 +813,20 @@ index f1dd5032706fe9396c42b1a25075b11ffb308a3d..d23234ef9d56267d56001d92033ba03e
  
          if (allocator != VK_NULL_HANDLE) {
 diff --git a/plume_vulkan.h b/plume_vulkan.h
-index 0a1edbe31df57f614314d0d076c1c6051074de60..1464ef1175eb9edac94b57dd162c36c9de71d8d3 100644
+index 0a1edbe31df57f614314d0d076c1c6051074de60..41a05e266ce8e4f51c1352615ae6a4d2301a2f66 100644
 --- a/plume_vulkan.h
 +++ b/plume_vulkan.h
-@@ -248,6 +248,7 @@ namespace plume {
+@@ -239,6 +239,9 @@ namespace plume {
+         VkCompositeAlphaFlagBitsKHR pickedAlphaFlag = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
+         std::vector<VulkanTexture> textures;
+         uint64_t currentPresentId = 0;
++        uint32_t presentTimingId = 0;
++        std::vector<VkPastPresentationTimingGOOGLE> pastTimings;
++        std::vector<RenderPresentTiming> presentTimings;
+         bool immediatePresentModeSupported = false;
+         bool mailboxPresentModeSupported = false;
+ 
+@@ -248,6 +251,7 @@ namespace plume {
          void wait() override;
          bool resize() override;
          bool needsResize() const override;
@@ -756,7 +834,15 @@ index 0a1edbe31df57f614314d0d076c1c6051074de60..1464ef1175eb9edac94b57dd162c36c9
          void setVsyncEnabled(bool vsyncEnabled) override;
          bool isVsyncEnabled() const override;
          uint32_t getWidth() const override;
-@@ -298,6 +299,7 @@ namespace plume {
+@@ -258,6 +262,7 @@ namespace plume {
+         RenderWindow getWindow() const override;
+         bool isEmpty() const override;
+         uint32_t getRefreshRate() const override;
++        void getPresentTimings(std::vector<RenderPresentTiming> &timings) override;
+         void getWindowSize(uint32_t &dstWidth, uint32_t &dstHeight) const;
+         void releaseSwapChain();
+         void releaseImageViews();
+@@ -298,6 +303,7 @@ namespace plume {
          VkCommandPool commandPool = VK_NULL_HANDLE;
          VulkanCommandQueue *queue = nullptr;
          const VulkanFramebuffer *targetFramebuffer = nullptr;
@@ -764,7 +850,7 @@ index 0a1edbe31df57f614314d0d076c1c6051074de60..1464ef1175eb9edac94b57dd162c36c9
          const VulkanPipelineLayout *activeComputePipelineLayout = nullptr;
          const VulkanPipelineLayout *activeGraphicsPipelineLayout = nullptr;
          const VulkanPipelineLayout *activeRaytracingPipelineLayout = nullptr;
-@@ -328,6 +330,7 @@ namespace plume {
+@@ -328,6 +334,7 @@ namespace plume {
          void setViewports(const RenderViewport *viewports, uint32_t count) override;
          void setScissors(const RenderRect *scissorRects, uint32_t count) override;
          void setFramebuffer(const RenderFramebuffer *framebuffer) override;
@@ -772,7 +858,7 @@ index 0a1edbe31df57f614314d0d076c1c6051074de60..1464ef1175eb9edac94b57dd162c36c9
          void setDepthBias(float depthBias, float depthBiasClamp, float slopeScaledDepthBias) override;
          void clearColor(uint32_t attachmentIndex, RenderColor colorValue, const RenderRect *clearRects, uint32_t clearRectsCount) override;
          void clearDepthStencil(bool clearDepth, bool clearStencil, float depthValue, uint32_t stencilValue, const RenderRect *clearRects, uint32_t clearRectsCount) override;
-@@ -407,6 +410,7 @@ namespace plume {
+@@ -407,6 +414,7 @@ namespace plume {
          VulkanInterface *renderInterface = nullptr;
          VkPhysicalDevice physicalDevice = VK_NULL_HANDLE;
          VkPhysicalDeviceProperties physicalDeviceProperties = {};
@@ -780,7 +866,7 @@ index 0a1edbe31df57f614314d0d076c1c6051074de60..1464ef1175eb9edac94b57dd162c36c9
          VmaAllocator allocator = VK_NULL_HANDLE;
          uint32_t queueFamilyIndices[3] = {};
          std::vector<VulkanQueueFamily> queueFamilies;
-@@ -417,6 +421,13 @@ namespace plume {
+@@ -417,6 +425,13 @@ namespace plume {
          std::unique_ptr<RenderBuffer> nullBuffer;
          bool loadStoreOpNoneSupported = false;
          bool nullDescriptorSupported = false;

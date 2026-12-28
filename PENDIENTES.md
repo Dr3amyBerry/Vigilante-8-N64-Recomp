@@ -4,7 +4,7 @@ El detalle técnico de cada punto está en [docs/ESTADO.md](docs/ESTADO.md).
 
 ## Prioridad actual: 60 FPS, pantalla ancha y fidelidad visual
 
-1. **60 FPS sostenidos en Android** en una partida, también en combate, con el modo Ultra. Medidas las 11 arenas en el TECNO: cuatro van fijas a 60 y las demás entre 58 y 60 de media, con bajones cortos. En las cuatro repetidas después, que son de las más pesadas, el mínimo es ya 59,6; falta repetir las demás. El tirón de varios segundos de Ski Resort y Secret Base ya está corregido. El retraso de los controles ya está medido: 75-83 ms en el TECNO; antes eran 110-118. En Windows ya va a 60 reales en partida.
+1. **60 FPS sostenidos en Android** en una partida, también en combate, con el modo Ultra. Medidas las 11 arenas en el TECNO: cuatro van fijas a 60 y las demás entre 58 y 60 de media, con bajones cortos. En las cuatro repetidas después, que son de las más pesadas, el mínimo es ya 59,6; falta repetir las demás. El tirón de varios segundos de Ski Resort y Secret Base ya está corregido. El retraso de los controles en el TECNO es ya de 55-72 ms según la arena; al principio eran 110-118. En Windows ya va a 60 reales en partida.
 2. **Confirmar en el TECNO** la pantalla ancha, los efectos y el parpadeo, ya corregidos en Windows.
 3. **Z-fighting** y destellos en bordes finos.
 4. **Logo de «PULSA START»** al volver de la demo: confirmado en Windows, falta verlo en el TECNO.
@@ -21,6 +21,9 @@ El detalle técnico de cada punto está en [docs/ESTADO.md](docs/ESTADO.md).
 - Una partida completa con un mando real, también con los botones cambiados, las palancas y la zona muerta. Hasta ahora los botones se han probado con pulsaciones simuladas.
 - Importar la ROM desde cero en Android.
 - Una partida a pantalla dividida con el HUD nuevo: no debería cambiar nada, pero no se ha jugado.
+
+- La pausa a pantalla dividida, y el retraso de los controles en las arenas que faltan: solo se ha medido en cuatro.
+- **Sonido durante la carga:** alguna vez se corta de una a tres veces antes de empezar la partida; durante la partida, ninguna. Falta saber si ya pasaba antes.
 
 ## Para después (sin prioridad)
 

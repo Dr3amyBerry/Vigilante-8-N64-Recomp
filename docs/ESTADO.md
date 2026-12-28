@@ -277,23 +277,42 @@ En una partida seguida de unos 5 minutos en Ski Resort la media fue de 59,0 (ant
 
 **Lo que queda.** La GPU tiene trabajo pendiente del 65 al 80 % del tiempo, y es lo más ajustado. El procesador usa unos 2 núcleos de 8. Los bajones de la tabla se corrigieron después, al reducir el retraso de los controles.
 
-**Retraso de los controles.** Medido en el TECNO, en Secret Base: desde que el juego lee el mando hasta que la imagen aparece en pantalla. No incluye lo que tarda Android en entregar el toque ni la espera hasta la siguiente lectura, unos 8 ms de media.
+**Retraso de los controles.** Medido en el TECNO: desde que el juego lee el mando hasta que la imagen aparece en pantalla. No incluye lo que tarda Android en entregar el toque ni la espera hasta la siguiente lectura.
 
-| | Antes | Ahora |
-| --- | --- | --- |
-| Ski Resort | 110-118 ms | 76-83 ms |
-| Casino City | 116-118 ms | 82 ms |
-| Super Dreamland | sin medir | 83 ms |
-| Hoover Dam | sin medir | 75 ms |
+| Mediana | Al principio | Primer arreglo | Ahora |
+| --- | --- | --- | --- |
+| Ski Resort | 110-118 ms | 75-83 ms | 55-60 ms |
+| Casino City | 116-118 ms | 82 ms | 58-62 ms (un tramo, 79) |
+| Super Dreamland | sin medir | 79-84 ms | 56-62 ms |
+| Hoover Dam | sin medir | 75-81 ms | 64-72 ms |
 
-Dos cambios lo consiguieron:
+El 5 % de imágenes más lentas pasa de 61 ms en Ski Resort, de 74-79 en Super Dreamland y de 85-92 en Hoover Dam. En un tramo de Ski Resort llegó a 103. La media sigue en 60 FPS, con mínimos de 59,0 a 59,5. Los retrasos se midieron con marcas en el código; en la versión final, sin marcas, solo se repitieron los FPS.
+
+El primer arreglo fueron dos cambios:
 
 - **Mostrar cada imagen en cuanto el juego la entrega** (`set_show_on_swap`, solo en partida). Antes se esperaba a los dos refrescos siguientes con la imagen ya terminada. Mientras está activo, el aviso de cada refresco lleva la imagen nueva: si llevara la anterior, las imágenes irían y volverían.
-- **Soltar `workloadMutex` en cuanto se envía la imagen a la GPU.** El hilo que muestra lo retenía hasta que la GPU acababa, y el que prepara la escena siguiente se quedaba parado. El orden ya lo garantiza el semáforo. También quitó los bajones que quedaban: Ski Resort, Casino City, Super Dreamland y Hoover Dam van a 60 con un mínimo de 59,6.
+- **Soltar `workloadMutex` en cuanto se envía la imagen a la GPU.** El hilo que muestra lo retenía hasta que la GPU acababa, y el que prepara la escena siguiente se quedaba parado. El orden ya lo garantiza el semáforo. También quitó los bajones que quedaban en Casino City, Super Dreamland y Hoover Dam.
 
-De lo que queda, unos 40-50 ms son terminar el dibujo y que Android componga la pantalla. Unos 17 ms son del propio juego. Sin solape, el retraso subía a unos 200 ms.
+El segundo, cuatro más:
 
-**Descartado:** adelantar solo el aviso de refresco bajaba Ski Resort a 48 FPS, y el modo «mailbox» no mejoró nada.
+- **El HUD va sobre la escena recién dibujada.** El juego lo dibujaba encima de la imagen anterior y mostraba esa, así que todo salía un cuadro tarde. Ahora se envía primero la escena y luego su HUD (`v8_hook_hud_target`, `v8_hook_submit`). Solo con una vista; la pantalla dividida no cambia.
+- **El juego sigue el ritmo real de la pantalla.** La del TECNO no va a 60 exactos, sino a unos 60,25 Hz. Con un ritmo fijo, las imágenes acababan haciendo cola. `PresentQueue::updateRefreshDelay` mira cuánto le sobra a cada imagen (`VK_GOOGLE_display_timing`) y retrasa o adelanta el refresco del juego para que sobren entre 2,5 y 8 ms. Solo en partida y con pantallas de 60 Hz o múltiplos.
+- **El hilo que muestra ya no espera a la GPU.** Espera la propia GPU, con un semáforo por escena.
+- **Android entrega los toques al momento**, sin guardarlos hasta el refresco siguiente (`requestUnbufferedDispatch`).
+
+Dibujar el HUD antes tuvo tres efectos en el juego:
+
+- **Destellos del sol.** Se apuntan en dos listas que se turnan, y el HUD dibuja la de la escena anterior. Al dejar de turnarse desaparecían; lo corrige `v8_hook_flare_list`.
+- **Menú de pausa.** Se dibuja sobre la imagen que estaba en pantalla, que ya no es la misma, y no se veía. Lo corrige `v8_hook_pause_picture`. Comprobado en el TECNO (abrir, cerrar, moverse y salir) y en Windows (abrir y moverse).
+- **Animación de salida.** Usa la última imagen, que ahora incluye el HUD. En el original no salía. Es la única diferencia visual conocida.
+
+Para comparar: `V8_LATE_HUD=1` (`debug.v8.late_hud 1`) recupera el orden original del HUD, y `V8_SINFASE=1` (`debug.v8.sinfase 1`) deja de seguir a la pantalla.
+
+**Descartado:**
+
+- Adelantar solo el aviso de refresco bajaba Ski Resort a 48 FPS, y el modo «mailbox» no mejoró nada.
+- El mando no llega tarde al juego: el dato que lee tiene unos 0,4 ms.
+- Con un límite de 20 ms en `v8_hook_wait_tick`, un refresco retrasado hacía que el juego dibujara dos veces el mismo instante. Ahora son 60.
 
 Quitar la copia obligó a resolver tres cosas:
 
