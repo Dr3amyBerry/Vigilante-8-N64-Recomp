@@ -27,19 +27,19 @@ namespace v8::mods {
         int traits[TRAITS] = {};      // 0: the one of the base
     };
 
-    // Folder with NAME/model.obj inside. Reads all of them again. Returns how many are valid.
-    // cache: where the ones that other players share are kept.
-    int load(const std::filesystem::path& folder, const std::filesystem::path& cache);
+    // Folder of the user, with cars/NAME/model.obj and tracks/NAME/height.png inside. Reads all of them again.
+    // What other players share is kept in cars_cache.
+    void load(const std::filesystem::path& folder);
     const std::vector<Car>& cars();
-    // To share them in a room. Each car is a package, known by the fingerprint of its content. Any thread can call these ones.
+    // To share the cars and the tracks in a room. Each one is a package, known by the fingerprint of its content. Any thread can call these ones.
     struct Shared { uint64_t mark; uint32_t size; };
     std::vector<Shared> shared();                                 // The ones of this device
     bool has(uint64_t mark);                                      // It can be used, because it's from here or arrived before
     bool package(uint64_t mark, std::string& data);
     bool receive(uint64_t mark, const std::string& data);         // Checks it as if it came from an enemy. False: refused.
-    void use(const std::vector<uint64_t>& list);                  // The selector has these ones and no others, in this order
-    // Reads the cars and gives them to the network. Before opening a room.
-    void offer(const std::filesystem::path& folder, const std::filesystem::path& cache);
+    void use(const std::vector<uint64_t>& list);                  // The menus have these ones and no others, in this order
+    // Reads everything and gives it to the network. Before opening a room.
+    void offer(const std::filesystem::path& folder);
 
     const std::string& script(int car); // The text of its special.lua, or empty
     int find(const std::string& id);  // -1: there isn't one

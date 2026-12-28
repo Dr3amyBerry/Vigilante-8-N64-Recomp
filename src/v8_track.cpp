@@ -52,6 +52,22 @@ namespace v8::track {
         return uint32_t(std::stoul(text.substr(1), nullptr, 16));
     }
 
+    // Fills the new size: what is left over is cut.
+    static Image shrink(const Image& image, int width, int height, bool cut = false) {
+        const float across = float(image.width) / width, down = float(image.height) / height, scale = std::min(across, down);
+        const float sx = cut ? scale : across, sy = cut ? scale : down, left = (image.width - width * sx) / 2, top = (image.height - height * sy) / 2;
+        Image made;
+        made.width = width;
+        made.height = height;
+        for (int y = 0; y < height; y++) for (int x = 0; x < width; x++) {
+            const auto c = average(image.pixels.data(), image.width, image.height, int(left + x * sx), int(top + y * sy), int(left + (x + 1) * sx), int(top + (y + 1) * sy));
+            made.pixels.insert(made.pixels.end(), c.begin(), c.end());
+        }
+        return made;
+    }
+
+    static std::vector<std::array<uint8_t, 3>> view(const Track& track);
+
     std::string read_track(Source& source, Track& track) {
         std::string text;
         nlohmann::json settings = nlohmann::json::object();
@@ -108,6 +124,7 @@ namespace v8::track {
                 if (ground.color == 0xFFFFFFFF) return "a kind of ground has no color, as in \"#80A040\"";
                 const std::string name = word(entry, "texture", "");
                 if (!name.empty() && (!source.read(name, text) || !read_image(text, ground.image))) return name + " can't be read";
+                if (std::max(ground.image.width, ground.image.height) > 2 * kPixels) ground.image = shrink(ground.image, 2 * kPixels, 2 * kPixels); // It never needs more
                 ground.grip = int(std::lround(number(entry, "slippery", 0, 0, 100) * 2.55));
                 ground.drag = int(std::lround(number(entry, "slow", 0, 0, 100) * 2.55));
                 track.grounds.push_back(std::move(ground));
@@ -147,6 +164,12 @@ namespace v8::track {
                 track.things.push_back(thing);
             }
         }
+
+        if (source.read("photo.png", text) || source.read("photo.jpg", text)) {
+            if (!read_image(text, image)) return "its photo can't be read";
+            image = shrink(image, kSignWidth, kSignHeight, true);
+            for (size_t i = 0; i < image.pixels.size(); i += 3) track.sign.push_back({ image.pixels[i], image.pixels[i + 1], image.pixels[i + 2] });
+        } else track.sign = view(track);
         return {};
     }
 
@@ -540,34 +563,76 @@ namespace v8::track {
         return file;
     }
 
-    static std::vector<Track> g_tracks;
-    static int g_chosen = -1;
-
-    int load(const std::filesystem::path& folder) {
-        g_tracks.clear();
-        g_chosen = -1;
-        std::error_code error;
-        std::vector<std::pair<std::string, std::filesystem::path>> folders;
-        for (std::filesystem::directory_iterator it(folder, error), end; !error && it != end; it.increment(error)) {
-            const auto id = it->path().filename().u8string(); // char8_t in C++20
-            std::error_code other;
-            if (it->is_directory(other)) folders.push_back({ std::string(id.begin(), id.end()), it->path() });
+    // What a camera would see from the south of the map, looking north: the columns of the picture, from the nearest ground to the farthest.
+    static std::vector<std::array<uint8_t, 3>> view(const Track& track) {
+        constexpr int kFine = 4, across = kSignWidth * kFine, down = kSignHeight * kFine;
+        const Terrain terrain(track);
+        std::vector<Vec> colors;
+        for (const Ground& ground : track.grounds) {
+            const Image& image = ground.image;
+            if (image.pixels.empty()) { colors.push_back({ float(ground.color >> 16), float(ground.color >> 8 & 255), float(ground.color & 255) }); continue; }
+            const auto c = average(image.pixels.data(), image.width, image.height, 0, 0, image.width, image.height);
+            colors.push_back({ float(c[0]), float(c[1]), float(c[2]) });
         }
-        std::sort(folders.begin(), folders.end());
-        for (const auto& [id, path] : folders) {
-            Source source{ path };
-            Track track;
-            track.id = id;
-            std::string problem;
-            try {
-                problem = plain_name(id) ? read_track(source, track) : "the name of the folder isn't valid";
-            } catch (const std::exception& e) {
-                problem = e.what();
+        const float x0 = track.width * 0.5f, y0 = track.height * 0.92f;
+        float eye = 0.0f;
+        for (int y = int(track.height * 0.7f); y < track.height; y++) eye = std::max(eye, terrain.metres(int(x0), y));
+        eye += 9.0f;
+        std::vector<Vec> fine(size_t(across) * down);
+        for (int column = 0; column < across; column++) {
+            for (int row = 0; row < down; row++) {
+                const float k = float(row) / down;
+                fine[size_t(row) * across + column] = Vec{ 96, 132, 178 } * (1 - k) + Vec{ 226, 214, 190 } * k;
             }
-            if (!problem.empty()) { fprintf(stderr, "[Tracks] %s can't be used: %s\n", id.c_str(), problem.c_str()); continue; }
-            fprintf(stderr, "[Tracks] %s: \"%s\", %d x %d cells, %zu kinds of ground, base %s\n", id.c_str(), track.name.c_str(), track.width, track.height, track.grounds.size(), kBases[track.base]);
-            g_tracks.push_back(std::move(track));
+            const float side = (column + 0.5f) / across * 2.0f - 1.0f;
+            int lowest = down;
+            for (float far = 2.0f; far < 260.0f && lowest > 0; far += 0.4f + far * 0.006f) { // In cells
+                const int x = int(std::floor(x0 + side * far)), y = int(std::floor(y0 - far));
+                if (terrain.outside(x, y) > 1) break;
+                const float high = terrain.metres(x, y);
+                const int row = std::max(0, int(down * 0.42f + (eye - high) / (far * 4.0f) * across * 0.5f));
+                if (row >= lowest) continue;
+                const float slope = terrain.metres(x + 1, y) - terrain.metres(x - 1, y) + terrain.metres(x, y + 1) - terrain.metres(x, y - 1);
+                const float mist = std::min(0.55f, far / 300.0f), light = std::clamp(0.95f + slope * 0.08f, 0.45f, 1.35f) * (0.94f + float((x * 7 + y * 13) & 3) * 0.04f);
+                const Vec color = colors[size_t(terrain.material(x, y))] * (light * (1 - mist)) + Vec{ 200, 196, 184 } * mist;
+                for (int r = row; r < lowest; r++) fine[size_t(r) * across + column] = color;
+                lowest = row;
+            }
         }
+        std::vector<std::array<uint8_t, 3>> made;
+        for (int y = 0; y < kSignHeight; y++) for (int x = 0; x < kSignWidth; x++) {
+            Vec sum;
+            for (int b = 0; b < kFine; b++) for (int a = 0; a < kFine; a++) sum = sum + fine[size_t(y * kFine + b) * across + x * kFine + a];
+            sum = sum * (1.0f / (kFine * kFine));
+            const auto byte = [](float v) { return uint8_t(std::clamp(v, 0.0f, 255.0f)); };
+            made.push_back({ byte(sum.x), byte(sum.y), byte(sum.z) });
+        }
+        return made;
+    }
+
+    void sign_colors(const Track& track, std::vector<uint16_t>& palette, std::vector<uint8_t>& pixels) {
+        // The ones of the game have a dark border with round corners.
+        Picture32 sign = track.sign;
+        for (int y = 0; y < kSignHeight; y++) for (int x = 0; x < kSignWidth; x++) {
+            const float dx = std::max(0.0f, 3.0f - std::min(x, kSignWidth - 1 - x)), dy = std::max(0.0f, 3.0f - std::min(y, kSignHeight - 1 - y));
+            const float light = std::clamp((3.6f - std::hypot(dx, dy)) / 1.6f, 0.0f, 1.0f);
+            for (uint8_t& c : sign[size_t(y) * kSignWidth + x]) c = uint8_t(c * light);
+        }
+        std::vector<std::vector<uint8_t>> made;
+        make_palette({ sign }, palette, made);
+        pixels = std::move(made[0]);
+        // The memory for textures has the halves of each 8 bytes changed in the odd lines, and the game loads it already like that.
+        for (int y = 1; y < kSignHeight; y += 2) for (int x = 0; x < kSignWidth; x += 8) std::swap_ranges(&pixels[size_t(y) * kSignWidth + x], &pixels[size_t(y) * kSignWidth + x] + 4, &pixels[size_t(y) * kSignWidth + x] + 4);
+    }
+
+    static std::vector<Ready> g_tracks;
+    static int g_chosen = -1;
+    static bool g_forced = false; // By V8_TRACK
+
+    void show(std::vector<Ready> list) {
+        g_tracks = std::move(list);
+        g_forced = false;
+        choose(-1);
         // For tests: V8_TRACK=name, or debug.v8.track in Android, chooses it for every match.
         std::string wanted;
         if (const char* text = std::getenv("V8_TRACK")) wanted = text;
@@ -575,9 +640,11 @@ namespace v8::track {
         char prop[PROP_VALUE_MAX] = {};
         if (__system_property_get("debug.v8.track", prop) > 0) wanted = prop;
 #endif
-        for (size_t i = 0; i < g_tracks.size(); i++) if (g_tracks[i].id == wanted) g_chosen = int(i);
-        return int(g_tracks.size());
+        for (size_t i = 0; i < g_tracks.size(); i++) if (g_tracks[i]->id == wanted) choose(int(i));
+        g_forced = g_chosen >= 0;
     }
 
-    const Track* chosen() { return g_chosen >= 0 ? &g_tracks[g_chosen] : nullptr; }
+    const std::vector<Ready>& tracks() { return g_tracks; }
+    void choose(int track) { if (!g_forced) g_chosen = track < int(g_tracks.size()) ? track : -1; }
+    const Track* chosen() { return g_chosen >= 0 ? g_tracks[g_chosen].get() : nullptr; }
 }

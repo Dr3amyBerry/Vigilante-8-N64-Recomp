@@ -470,7 +470,7 @@ En Windows, una prueba con la ventana oculta dio entre 59 y 60,5 presentaciones 
 
 Con `V8_DEMO_CAPTURE=primero:largo:paso` la ventana queda oculta y se guardan imágenes `captura-NNNNNN-ANCHOxALTO.raw` (BGRA) en la carpeta actual. Por ejemplo, `700:60:1` guarda 60 cuadros seguidos desde el 700. Llega solo al título y a las demos o, con `--test-gameplay`, a una partida. Hay que cerrar el proceso a mano.
 
-**Pista propia.** `V8_TRACK=carpeta` en Windows o `debug.v8.track` en Android. Ver [PISTAS_PROPIAS](PISTAS_PROPIAS.md).
+**Pista propia.** Se elige en el menú de escenarios. Para que sea siempre la misma, `V8_TRACK=carpeta` en Windows o `debug.v8.track` en Android. Ver [PISTAS_PROPIAS](PISTAS_PROPIAS.md).
 
 **Elegir arena.** `V8_ARENA` en Windows, o `adb shell setprop debug.v8.arena` en Android, abre esa arena en modo Arcade en lugar de la elegida en el menú. Nombres: `AirGrave`, `CanynLnd`, `CasnoCty`, `DreamLnd`, `HoovrDam`, `OilField`, `SandFact`, `ScrtBase`, `SkiResrt`, `VallyFrm` y `WildWest`. No sirve en modo Misión, porque cada misión coloca objetivos que solo existen en su arena.
 

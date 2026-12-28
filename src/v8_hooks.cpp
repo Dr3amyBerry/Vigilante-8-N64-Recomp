@@ -1573,6 +1573,127 @@ extern "C" void v8_hook_sound_end(void) { g_sound_place = -1; }
 // The main menu: a match without the selector, as the ones of the demo, has the cars of the game.
 extern "C" void v8_hook_cars_forget(void) {
     for (int player = 0; player < 4; player++) v8::mods::choose(player, -1);
+    v8::track::choose(-1);
+}
+
+// The menu of the arenas. It has a list of numbers and a table with the sign, the names and the place in the map of each one. Both
+// are copied over the memory of the game, with the tracks of the users at the end.
+static constexpr uint32_t kArenaList = 0x80FF2000, kArenaTable = 0x80FF2100, kArenaTexts = 0x80FF2800, kArenaSigns = 0x80FC0000;
+static constexpr int kArenas = 11, kArenaRow = 20, kSignRoom = 0xC00;
+static constexpr int kMostTracks = 64;
+static constexpr int kArenaNumbers[] = { 4, 9, 8, 0, 6, 3, 2, 1, 10, 7, 5 }; // The one that the menu gives to each base, in the order of kBases
+static_assert(std::size(kArenaNumbers) == std::size(v8::track::kBases));
+static uint32_t g_signs = 0, g_signs_of_game = 0; // The file with the signs, and the one that the game has read
+static bool g_arena_table = false;
+static gpr menu_place(uint32_t address) { return static_cast<gpr>(static_cast<int32_t>(address)); }
+
+// How many the menu has now
+extern "C" gpr v8_hook_arenas_list(uint8_t* rdram, gpr list, gpr count) {
+    const int first = static_cast<int32_t>(count), own = std::min(int(v8::track::tracks().size()), kMostTracks);
+    for (int i = 0; i < first; i++) MEM_B(i, menu_place(kArenaList)) = MEM_B(i, list);
+    for (int i = 0; i < own; i++) MEM_B(first + i, menu_place(kArenaList)) = static_cast<int8_t>(kArenas + i);
+    g_arena_table = false;
+    v8::track::choose(-1);
+    return first + own;
+}
+
+// Where the list is now, instead of the one of the game
+extern "C" gpr v8_hook_arenas_place(void) { return menu_place(kArenaList); }
+
+// The same for the table. It's copied the first time that the menu uses it.
+extern "C" gpr v8_hook_arenas_table(uint8_t* rdram, gpr table) {
+    if (g_arena_table) return menu_place(kArenaTable);
+    g_arena_table = true;
+    const auto& tracks = v8::track::tracks();
+    const int own = std::min(int(tracks.size()), kMostTracks);
+    for (int i = 0; i < kArenas * kArenaRow; i++) MEM_B(i, menu_place(kArenaTable)) = MEM_B(i, table);
+    uint32_t text = kArenaTexts;
+    const auto write = [&](const std::string& t) {
+        const uint32_t start = text;
+        for (char c : t) MEM_B(0, menu_place(text++)) = c;
+        MEM_B(0, menu_place(text++)) = 0;
+        return static_cast<int32_t>(start);
+    };
+    for (int i = 0; i < own; i++) {
+        const gpr row = menu_place(kArenaTable + (kArenas + i) * kArenaRow);
+        for (int k = 0; k < kArenaRow; k++) MEM_B(k, row) = MEM_B(kArenaNumbers[tracks[i]->base] * kArenaRow + k, table);
+        if (g_signs != 0) MEM_H(2, row) = static_cast<int16_t>(MEM_W(0x18, MEM_W(0, menu_place(g_signs))) + i);
+        MEM_W(4, row) = write(tracks[i]->name);
+        MEM_W(8, row) = write(tracks[i]->place);
+    }
+    return menu_place(kArenaTable);
+}
+
+// The menu has just read the file with the signs: the ones of the tracks are copies of the one of an arena with another picture.
+extern "C" gpr v8_hook_arenas_signs(uint8_t* rdram, gpr model) {
+    const auto& tracks = v8::track::tracks();
+    const int own = std::min(int(tracks.size()), kMostTracks);
+    g_signs = 0;
+    if (own == 0 || model == 0) return model;
+    const gpr file = MEM_W(0, model), old = MEM_W(MEM_HU(0x1C, file) * 4, MEM_W(4, file)); // The sign of its first piece
+    const int models = MEM_W(0, file), pieces = MEM_W(0x18, file), points = MEM_W(0, old);
+    int commands = 0;
+    while (commands < 64 && MEM_BU(commands * 8, MEM_W(8, old)) != 0xDF) commands++;
+    if (models < 1 || models > 32 || pieces < 1 || pieces > 32 || points < 1 || points > 16 || commands == 64) return model;
+    commands++;
+    uint32_t at = kArenaSigns;
+    const auto put = [&](uint32_t value) { MEM_W(0, menu_place(at)) = static_cast<int32_t>(value); at += 4; return at - 4; };
+    std::vector<uint32_t> made;
+    for (int i = 0; i < own; i++) {
+        at = kArenaSigns + i * kSignRoom;
+        std::vector<uint16_t> palette;
+        std::vector<uint8_t> pixels;
+        v8::track::sign_colors(*tracks[i], palette, pixels);
+        const uint32_t colors = at, picture = at + 512;
+        for (size_t k = 0; k < 256; k++) MEM_H(k * 2, menu_place(colors)) = static_cast<int16_t>(palette[k]);
+        for (size_t k = 0; k < pixels.size(); k++) MEM_B(k, menu_place(picture)) = static_cast<int8_t>(pixels[k]);
+        at = (picture + uint32_t(pixels.size()) + 15) & ~15u;
+        const uint32_t corners = at;
+        for (int k = 0; k < points * 4; k++) put(static_cast<uint32_t>(MEM_W(k * 4, MEM_W(4, old))));
+        made.push_back(at);
+        const uint32_t header = at;
+        for (int k = 0; k < 6; k++) put(static_cast<uint32_t>(MEM_W(k * 4, old)));
+        MEM_W(4, menu_place(header)) = static_cast<int32_t>(corners);
+        MEM_W(8, menu_place(header)) = static_cast<int32_t>(at);
+        for (int k = 0; k < commands; k++) {
+            const uint32_t a = static_cast<uint32_t>(MEM_W(k * 8, MEM_W(8, old))), b = static_cast<uint32_t>(MEM_W(k * 8 + 4, MEM_W(8, old)));
+            put(a);
+            put(a == 0xFD100000 ? colors & 0xFFFFFF : a == 0xFD500000 ? picture & 0xFFFFFF : b); // Where the colors and the pixels are
+        }
+    }
+    // The file: a header, the pieces and the table of the models
+    at = kArenaTexts + 0x1800;
+    const uint32_t handle = at;
+    for (int k = 0; k < 4; k++) put(static_cast<uint32_t>(MEM_W(k * 4, model)));
+    const uint32_t start = at;
+    for (int k = 0; k < 7 + pieces * 7; k++) put(static_cast<uint32_t>(MEM_W(k * 4, file)));
+    for (int i = 0; i < own; i++) {
+        put(uint32_t(models + i) << 16 | uint32_t(MEM_HU(0x1C + 2, file)));
+        for (int k = 1; k < 6; k++) put(static_cast<uint32_t>(MEM_W(0x1C + k * 4, file)));
+        put(0xFFFFFFFF); // No next one and no children
+    }
+    const uint32_t table = at;
+    for (int i = 0; i < models; i++) put(static_cast<uint32_t>(MEM_W(i * 4, MEM_W(4, file))));
+    for (uint32_t sign : made) put(sign);
+    MEM_W(0, menu_place(start)) = models + own;
+    MEM_W(4, menu_place(start)) = static_cast<int32_t>(table);
+    MEM_W(0x18, menu_place(start)) = pieces; // The new ones go after these. The game doesn't check it.
+    MEM_W(0, menu_place(handle)) = static_cast<int32_t>(start);
+    g_signs = handle;
+    g_signs_of_game = static_cast<uint32_t>(model);
+    return menu_place(handle);
+}
+
+// The game frees its own file
+extern "C" gpr v8_hook_arenas_free(gpr model) { return static_cast<uint32_t>(model) == g_signs && g_signs != 0 ? menu_place(g_signs_of_game) : model; }
+
+// The one that has been chosen. For the game it's its base.
+extern "C" gpr v8_hook_arenas_chosen(uint8_t* rdram, gpr position) {
+    const int number = MEM_BU(position, menu_place(kArenaList));
+    if (number < kArenas) return number;
+    v8::track::choose(number - kArenas);
+    fprintf(stderr, "[Mods] track: %s\n", v8::track::tracks()[number - kArenas]->id.c_str());
+    return kArenaNumbers[v8::track::tracks()[number - kArenas]->base];
 }
 
 extern "C" void v8_hook_selector(int player, int moment, gpr driver) {

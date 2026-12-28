@@ -1,9 +1,10 @@
-// The cars made by the users: which ones there are, how they travel to other players and how they become models of the game.
-// Their files are read in v8_car.cpp. The format is explained in docs/COCHES_PROPIOS.md.
+// What the users make: which cars and tracks there are, how they travel to other players and how the cars become models of the game.
+// Their files are read in v8_car.cpp and v8_track.cpp. The formats are explained in docs/COCHES_PROPIOS.md and docs/PISTAS_PROPIAS.md.
 
 #include "v8_car.h"
 #include "v8_hooks.h"
 #include "v8_net.h"
+#include "v8_track.h"
 
 #ifdef __ANDROID__
 #include <sys/system_properties.h>
@@ -22,9 +23,9 @@ namespace {
     using v8::mods::Car;
     using Ready = std::shared_ptr<const Loaded>;
 
-    // Every car that can be used now, by the fingerprint of its package: the ones of this device and the ones that other players
+    // Every car and track that can be used now, by the fingerprint of its package: the ones of this device and the ones that other players
     // have shared. The network has its own thread.
-    struct Known { Ready car; std::filesystem::path folder; std::vector<std::string> files; uint32_t size = 0; };
+    struct Known { Ready car; v8::track::Ready track; std::filesystem::path folder; std::vector<std::string> files; uint32_t size = 0; };
     std::mutex g_mutex;
     std::map<uint64_t, Known> g_known;
     std::vector<uint64_t> g_own;      // In the order of the selector
@@ -35,13 +36,14 @@ namespace {
     int g_chosen[4] = { -1, -1, -1, -1 };
     bool g_forced = false; // By V8_CAR
 
-    // A car is its files, and only the ones that this reader asks for. That is what travels to the other devices, in a package:
-    // V8CAR and the version, name of the car, number of files and, for each one in order, its name and its content.
-    constexpr char kPackage[] = "V8CAR\1";
+    // A car or a track is its files, and only the ones that its reader asks for. That is what travels to the other devices, in a
+    // package: V8CAR or V8TRK and the version, its name, number of files and, for each one in order, its name and its content.
+    constexpr char kPackage[] = "V8CAR\1", kTrackPackage[] = "V8TRK\1";
+    constexpr size_t kMost = 32, kTracks = 12; // How many can be shared, and how many of them are always for the tracks
     constexpr size_t kMaxCache = 256 * 1024 * 1024;
 
-    std::string pack(const std::string& id, const Files& files) {
-        std::string data(kPackage, sizeof(kPackage) - 1);
+    std::string pack(const std::string& id, const Files& files, bool track) {
+        std::string data(track ? kTrackPackage : kPackage, sizeof(kPackage) - 1);
         const auto text = [&](const std::string& t) { data += char(t.size()); data += t; };
         text(id);
         data += char(files.size());
@@ -56,7 +58,7 @@ namespace {
     // Everything is checked, as it may come from another person.
     bool unpack(const std::string& data, std::string& id, Files& files) {
         size_t at = sizeof(kPackage) - 1;
-        if (data.size() > kMaxPackage || data.compare(0, at, kPackage, at) != 0) return false;
+        if (data.size() > kMaxPackage || (data.compare(0, at, kPackage, at) != 0 && data.compare(0, at, kTrackPackage, at) != 0)) return false;
         const auto take = [&](size_t size, std::string& out) {
             if (size > data.size() - at) return false;
             out.assign(data, at, size);
@@ -369,21 +371,24 @@ namespace v8::mods {
         g_forced = !wanted.empty();
     }
 
-    // Reads and checks a car. Returns an explanation if it can't be used.
-    static std::string prepare(Source& source, const std::string& id, Known& known, uint64_t& mark, std::string& data) {
-        auto car = std::make_shared<Loaded>();
-        car->info.id = id;
+    // Reads and checks a car or a track. Returns an explanation if it can't be used.
+    static std::string prepare(Source& source, const std::string& id, bool is_track, Known& known, uint64_t& mark, std::string& data) {
+        auto car = is_track ? nullptr : std::make_shared<Loaded>();
+        auto track = is_track ? std::make_shared<track::Track>() : nullptr;
+        (is_track ? track->id : car->info.id) = id;
         try {
             if (!plain_name(id)) return "the name of the folder isn't valid";
-            if (const std::string problem = read_car(source, *car); !problem.empty()) return problem;
+            if (const std::string problem = is_track ? track::read_track(source, *track) : read_car(source, *car); !problem.empty()) return problem;
         } catch (const std::exception& e) {
             return e.what();
         }
-        data = pack(id, source.used);
+        data = pack(id, source.used, is_track);
+        if (data.size() > kMaxPackage) return "its files take more than " + std::to_string(kMaxPackage >> 20) + " MB";
         for (const auto& [name, content] : source.used) known.files.push_back(name);
         mark = fingerprint(data);
         known.size = uint32_t(data.size());
         known.car = std::move(car);
+        known.track = std::move(track);
         return {};
     }
 
@@ -391,72 +396,82 @@ namespace v8::mods {
         g_loaded.clear();
         g_cars.clear();
         std::fill(std::begin(g_chosen), std::end(g_chosen), -1);
+        std::vector<track::Ready> tracks;
         for (const uint64_t mark : list) {
             const auto it = g_known.find(mark);
             if (it == g_known.end()) continue;
+            if (it->second.track != nullptr) { tracks.push_back(it->second.track); continue; }
             g_loaded.push_back(it->second.car);
             g_cars.push_back(it->second.car->info);
         }
+        track::show(std::move(tracks));
         force_cars();
         fflush(stderr);
     }
 
-    int load(const std::filesystem::path& folder, const std::filesystem::path& cache) {
+    void load(const std::filesystem::path& folder) {
         std::lock_guard<std::mutex> lock(g_mutex);
         g_known.clear();
         g_own.clear();
-        g_cache = cache;
+        g_cache = folder / "cars_cache";
         const auto start = std::chrono::steady_clock::now();
-        std::error_code error;
-        std::vector<std::pair<std::string, std::filesystem::path>> folders;
-        for (std::filesystem::directory_iterator it(folder, error), end; !error && it != end; it.increment(error)) {
-            const auto id = it->path().filename().u8string(); // char8_t in C++20
-            std::error_code other; // One folder that can't be read doesn't hide the next ones
-            if (it->is_directory(other)) folders.push_back({ std::string(id.begin(), id.end()), it->path() });
-            else if (other) fprintf(stderr, "[Mods] %s can't be read: %s\n", std::string(id.begin(), id.end()).c_str(), other.message().c_str());
-        }
-        std::sort(folders.begin(), folders.end());
-        for (const auto& [id, path] : folders) {
-            Source source{ path };
-            Known known;
-            known.folder = path;
-            uint64_t mark = 0;
-            std::string data;
-            if (const std::string problem = prepare(source, id, known, mark, data); !problem.empty()) {
-                fprintf(stderr, "[Mods] %s: %s\n", id.c_str(), problem.c_str());
-                continue;
+        for (const bool is_track : { false, true }) {
+            std::error_code error;
+            std::vector<std::pair<std::string, std::filesystem::path>> folders;
+            for (std::filesystem::directory_iterator it(folder / (is_track ? "tracks" : "cars"), error), end; !error && it != end; it.increment(error)) {
+                const auto id = it->path().filename().u8string(); // char8_t in C++20
+                std::error_code other; // One folder that can't be read doesn't hide the next ones
+                if (it->is_directory(other)) folders.push_back({ std::string(id.begin(), id.end()), it->path() });
+                else if (other) fprintf(stderr, "[Mods] %s can't be read: %s\n", std::string(id.begin(), id.end()).c_str(), other.message().c_str());
             }
-            const Loaded& car = *known.car;
-            fprintf(stderr, "[Mods] %s: \"%s\", base %s, %d triangles, %zu textures, color %06X%s%s\n", id.c_str(), car.info.name.c_str(), kBases[car.info.base],
-                    car.info.triangles, car.shape.tiles.size(), car.info.color, car.shape.wheels ? ", with places for the wheels" : "", car.info.script ? ", with its own special weapon" : "");
-            if (g_known.emplace(mark, std::move(known)).second) g_own.push_back(mark);
+            std::sort(folders.begin(), folders.end());
+            for (const auto& [id, path] : folders) {
+                Source source{ path };
+                Known known;
+                known.folder = path;
+                uint64_t mark = 0;
+                std::string data;
+                if (const std::string problem = prepare(source, id, is_track, known, mark, data); !problem.empty()) {
+                    fprintf(stderr, "[Mods] %s: %s\n", id.c_str(), problem.c_str());
+                    continue;
+                }
+                if (is_track) {
+                    const track::Track& track = *known.track;
+                    fprintf(stderr, "[Mods] track %s: \"%s\", %d x %d cells, %zu kinds of ground, base %s\n", id.c_str(), track.name.c_str(), track.width, track.height, track.grounds.size(), track::kBases[track.base]);
+                } else {
+                    const Loaded& car = *known.car;
+                    fprintf(stderr, "[Mods] %s: \"%s\", base %s, %d triangles, %zu textures, color %06X%s%s\n", id.c_str(), car.info.name.c_str(), kBases[car.info.base],
+                            car.info.triangles, car.shape.tiles.size(), car.info.color, car.shape.wheels ? ", with places for the wheels" : "", car.info.script ? ", with its own special weapon" : "");
+                }
+                if (g_known.emplace(mark, std::move(known)).second) g_own.push_back(mark);
+            }
         }
-        if (!folders.empty()) {
+        if (!g_own.empty()) {
             const auto time = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start);
-            fprintf(stderr, "[Mods] %zu cars read in %d ms\n", g_own.size(), int(time.count()));
+            fprintf(stderr, "[Mods] %zu cars and tracks read in %d ms\n", g_own.size(), int(time.count()));
         }
         show(g_own);
-        return int(g_cars.size());
     }
 
     void use(const std::vector<uint64_t>& list) {
         std::lock_guard<std::mutex> lock(g_mutex);
         show(list);
-        fprintf(stderr, "[Mods] %zu cars in this match\n", g_cars.size());
+        fprintf(stderr, "[Mods] %zu cars and %zu tracks in this match\n", g_cars.size(), track::tracks().size());
     }
 
     // Package that another player has shared. It only becomes a car if it is what it says and has nothing else inside.
     static std::string accept(uint64_t mark, const std::string& data) {
         std::string id, again;
         Files files;
+        const bool is_track = data.compare(0, sizeof(kTrackPackage) - 1, kTrackPackage, sizeof(kTrackPackage) - 1) == 0;
         if (fingerprint(data) != mark || !unpack(data, id, files)) return "the package isn't valid";
         Source source;
         source.files = &files;
         Known known;
         uint64_t same = 0;
-        if (std::string problem = prepare(source, id, known, same, again); !problem.empty()) return problem;
-        if (same != mark) return "it has files that aren't of the car";
-        fprintf(stderr, "[Mods] shared car: %s, %d triangles, %u KB\n", id.c_str(), known.car->info.triangles, known.size / 1024);
+        if (std::string problem = prepare(source, id, is_track, known, same, again); !problem.empty()) return problem;
+        if (same != mark) return "it has files that it doesn't use";
+        fprintf(stderr, "[Mods] shared %s: %s, %u KB\n", is_track ? "track" : "car", id.c_str(), known.size / 1024);
         std::lock_guard<std::mutex> lock(g_mutex);
         g_known.emplace(mark, std::move(known));
         return {};
@@ -490,7 +505,17 @@ namespace v8::mods {
     std::vector<Shared> shared() {
         std::lock_guard<std::mutex> lock(g_mutex);
         std::vector<Shared> list;
-        for (const uint64_t mark : g_own) list.push_back({ mark, g_known[mark].size });
+        size_t tracks = 0, all = 0;
+        for (const uint64_t mark : g_own) tracks += g_known[mark].track != nullptr;
+        const size_t cars = g_own.size() - tracks, room = std::max(kTracks, kMost - std::min(kMost, cars)); // For the tracks
+        const size_t most[2] = { kMost - std::min(room, tracks), room };
+        size_t count[2] = {};
+        for (const uint64_t mark : g_own) {
+            const Known& known = g_known[mark];
+            if (size_t& own = count[known.track != nullptr]; own < most[known.track != nullptr]) { own++; list.push_back({ mark, known.size }); }
+            else all++;
+        }
+        if (all > 0) fprintf(stderr, "[Mods] %zu aren't shared: a player can bring %zu\n", all, kMost);
         return list;
     }
 
@@ -510,20 +535,22 @@ namespace v8::mods {
         std::string id;
         std::vector<std::string> files;
         std::filesystem::path folder;
+        bool is_track = false;
         {
             std::lock_guard<std::mutex> lock(g_mutex);
             const auto it = g_known.find(mark);
             if (it == g_known.end()) return false;
             folder = it->second.folder;
             files = it->second.files;
-            id = it->second.car->info.id;
+            id = it->second.track != nullptr ? it->second.track->id : it->second.car->info.id;
+            is_track = it->second.track != nullptr;
         }
         if (folder.empty()) {
             if (!read_whole(cached(mark), kMaxPackage, data)) return false;
         } else {
             Source source{ folder };
             for (const std::string& name : files) if (std::string content; !source.read(name, content)) return false;
-            data = pack(id, source.used);
+            data = pack(id, source.used, is_track);
         }
         return fingerprint(data) == mark; // Somebody may have changed its files
     }
@@ -531,7 +558,7 @@ namespace v8::mods {
     bool receive(uint64_t mark, const std::string& data) {
         const std::string problem = accept(mark, data);
         if (!problem.empty()) {
-            fprintf(stderr, "[Mods] a shared car was refused: %s\n", problem.c_str());
+            fprintf(stderr, "[Mods] something shared was refused: %s\n", problem.c_str());
             return false;
         }
         std::error_code error;
@@ -546,10 +573,10 @@ namespace v8::mods {
         return true;
     }
 
-    void offer(const std::filesystem::path& folder, const std::filesystem::path& cache) {
-        load(folder, cache);
+    void offer(const std::filesystem::path& folder) {
+        load(folder);
         net::Library library;
-        for (const Shared& car : shared()) library.own.push_back({ car.mark, car.size });
+        for (const Shared& item : shared()) library.own.push_back({ item.mark, item.size });
         library.has = has;
         library.read = package;
         library.add = receive;

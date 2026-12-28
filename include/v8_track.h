@@ -4,8 +4,11 @@
 
 #include "v8_car.h"
 
+#include <memory>
+
 namespace v8::track {
     constexpr int kSmallest = 32, kLargest = 384; // Cells of each side. A cell is 4 metres.
+    constexpr int kSignWidth = 88, kSignHeight = 23; // Pixels of the photos in the menu of the game
     constexpr size_t kMaxMaterials = 8, kMaxThings = 200;
 
     // Names of the arenas of the game, as they are in its files
@@ -28,15 +31,21 @@ namespace v8::track {
         std::vector<uint8_t> ground;  // Material of each corner
         std::vector<Ground> grounds;
         std::vector<Thing> things;
+        std::vector<std::array<uint8_t, 3>> sign; // Its photo in the menu: photo.png, or a view of the ground
     };
 
     // Returns an explanation if it can't be used.
     std::string read_track(car::Source& source, Track& track);
     // The file of the arena for the game, from the one of its base. Empty if it can't be done.
     std::string build(const Track& track, const std::string& base);
-    // Reads the ones of a folder, each one in its own. Returns how many are valid.
-    int load(const std::filesystem::path& folder);
-    const Track* chosen();            // The one of the next match, or null for one of the game
+    // The sign with 256 colors, in the format of the console
+    void sign_colors(const Track& track, std::vector<uint16_t>& palette, std::vector<uint8_t>& pixels);
+
+    using Ready = std::shared_ptr<const Track>;
+    void show(std::vector<Ready> list); // The menu of the game has these ones, in this order. v8_mods.cpp reads and shares them.
+    const std::vector<Ready>& tracks();
+    void choose(int track);             // For the next match. -1: one of the game. With V8_TRACK this never changes.
+    const Track* chosen();              // Null for one of the game
 
     std::string unpack_file(const std::string& data); // As the game does with the ones that are compressed
 }

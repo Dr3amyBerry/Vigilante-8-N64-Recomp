@@ -307,7 +307,7 @@ public final class LobbyActivity extends Activity {
             params.topMargin = style.dp(8);
             list.addView(view, params);
         }
-        String about = cars == 0 ? "" : label("Coches propios en esta sala · ", "Custom cars in this room · ") + cars;
+        String about = cars == 0 ? "" : label("Coches y pistas propios en esta sala · ", "Custom cars and tracks in this room · ") + cars;
         if (refused > 0) {
             about += (about.isEmpty() ? "" : "\n") + refused + label(" no se pueden usar: no son válidos o pesan demasiado.",
                     " can't be used: they aren't valid or are too big.");
@@ -319,7 +319,7 @@ public final class LobbyActivity extends Activity {
             list.addView(view);
         }
         boolean busy = percent < 100 && rows.size() > 1;
-        String sharing = label("Compartiendo los coches… ", "Sharing the cars… ") + percent + " %";
+        String sharing = label("Compartiendo coches y pistas… ", "Sharing cars and tracks… ") + percent + " %";
         if (host) {
             boolean enough = rows.size() > 1 && !busy;
             if (enough && !start.isEnabled()) {

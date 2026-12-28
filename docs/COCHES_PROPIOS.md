@@ -210,8 +210,9 @@ Los materiales sin imagen comparten un trozo cada 16 colores.
 
 No hay que copiar nada. Al entrar en una sala, cada uno recibe los coches de los demás a través del servidor, y todos salen en el selector de todos. La sala muestra el progreso y no deja empezar hasta que todos los tienen. Quien vuelve a una partida empezada los recibe igual.
 
+- Las [pistas propias](PISTAS_PROPIAS.md) viajan igual, en paquetes `V8TRK`.
 - Un coche viaja como un **paquete** (`V8CAR`): su nombre y solo los archivos que el lector ha usado. Se conoce por la huella de su contenido, así que un coche que ya tienen varios no se repite.
-- Hasta 32 coches por jugador, 64 por partida, 16 MB por coche y 128 MB en total. Lo que no cabe o no es válido se queda fuera, y la sala dice cuántos.
+- Hasta 32 por jugador entre coches y pistas (si hay más, 12 sitios son para las pistas), 64 por partida, 16 MB cada uno y 128 MB en total. Lo que no cabe o no es válido se queda fuera, y la sala dice cuántos.
 - Los recibidos se guardan en `cars_cache`, junto a `cars`, para no pedirlos otra vez. Ocupa 256 MB como mucho y borra lo que lleva más tiempo sin usarse. Solo salen en partidas donde alguien los trae.
 - Todos los juegos usan la misma lista en el mismo orden. Si no, el selector se movería distinto en cada uno y separaría las partidas.
 

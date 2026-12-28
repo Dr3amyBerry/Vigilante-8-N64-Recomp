@@ -39,6 +39,13 @@ void v8_hook_selector(int player, int moment, gpr driver);
 void v8_hook_selector_photo(uint8_t* rdram, gpr image);
 gpr v8_hook_selector_text(uint8_t* rdram, int player, int line, gpr text);
 int v8_hook_selector_differ(int player, int other);
+// The menu of the arenas, with the tracks of the users
+gpr v8_hook_arenas_signs(uint8_t* rdram, gpr model);
+gpr v8_hook_arenas_list(uint8_t* rdram, gpr list, gpr count);
+gpr v8_hook_arenas_place(void);
+gpr v8_hook_arenas_table(uint8_t* rdram, gpr table);
+gpr v8_hook_arenas_free(gpr model);
+gpr v8_hook_arenas_chosen(uint8_t* rdram, gpr position);
 gpr v8_hook_selector_move(int player, gpr buttons, gpr locked, gpr next);
 void v8_hook_views(uint8_t* rdram);
 void v8_hook_view_cameras(uint8_t* rdram, recomp_context* ctx);

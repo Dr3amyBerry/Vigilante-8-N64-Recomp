@@ -174,7 +174,7 @@ namespace {
         config.players = net::kMaxPlayers;
         g.host = config.host;
         g.notice.clear();
-        mods::offer(g.folder / "cars", g.folder / "cars_cache");
+        mods::offer(g.folder);
         if (net::start(config)) {
             go(Screen::Room, LEAVE);
             return;
@@ -510,7 +510,7 @@ namespace {
     void build_room() {
         const std::vector<net::Player> players = net::roster();
         const net::Sharing cars = net::sharing();
-        const std::wstring busy = cars.percent < 100 && players.size() > 1 ? label(L"Compartiendo los coches… ", L"Sharing the cars… ") + std::to_wstring(cars.percent) + L" %" : L"";
+        const std::wstring busy = cars.percent < 100 && players.size() > 1 ? label(L"Compartiendo coches y pistas… ", L"Sharing cars and tracks… ") + std::to_wstring(cars.percent) + L" %" : L"";
         Column left{ kLeft, 430.0f };
         left.text(g.host ? label(L"TU SALA", L"YOUR ROOM") : label(L"SALA", L"ROOM"), 34.0f, kWhite, 44.0f, 0.0f, true);
         if (g.host) {
@@ -538,7 +538,7 @@ namespace {
             item.color = player.local ? kAmber : kWhite;
             item.box = true;
         }
-        if (cars.items > 0) right.text(label(L"Coches propios en esta sala · ", L"Custom cars in this room · ") + std::to_wstring(cars.items), 14.0f, kGray, 22.0f, 10.0f);
+        if (cars.items > 0) right.text(label(L"Coches y pistas propios en esta sala · ", L"Custom cars and tracks in this room · ") + std::to_wstring(cars.items), 14.0f, kGray, 22.0f, 10.0f);
         if (cars.refused > 0) right.text(std::to_wstring(cars.refused) + label(L" no se pueden usar: no son válidos o pesan demasiado.", L" can't be used: they aren't valid or are too big."), 13.0f, kGray, 22.0f);
         right.center();
     }

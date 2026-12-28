@@ -2,7 +2,7 @@
 
 Una pista propia es una carpeta con un dibujo de las alturas y otro del suelo. El juego la usa en el lugar de una de sus arenas (la **base**), que pone el cielo, la luz, la niebla y la música.
 
-**Estado (28 de diciembre de 2026):** la pista se lee, se convierte y se juega, con rivales y armas, sobre cualquiera de las 11 arenas. **Todavía no se puede elegir desde el launcher ni desde el menú**: solo con un interruptor de pruebas. Ver [Falta](#falta).
+**Estado (28 de diciembre de 2026):** la pista se elige en el menú de escenarios del juego, detrás de las 11 arenas, y se juega con rivales y armas. En red, la sala la comparte. Ver [Falta](#falta).
 
 ## Hacer una
 
@@ -14,6 +14,7 @@ En la carpeta de datos del juego, `tracks/MiPista/`:
 | `ground.png` | El suelo, visto desde arriba. Cada color es un tipo de suelo de `track.json`; se usa el más parecido |
 | `track.json` | El nombre, la base, los tipos de suelo y lo que hay en la pista |
 | Las texturas | Un `.png` o `.jpg` por cada tipo de suelo |
+| `photo.png` o `photo.jpg` | La foto del menú. Es una tira de 88 × 23 píxeles; otra más grande se reduce y se recorta. Sin ella, el juego dibuja una vista del terreno |
 
 La parte de arriba de los dibujos es el norte.
 
@@ -65,14 +66,26 @@ Lo que puede ser `what`:
 - Con 4 tipos de suelo o menos, una textura de 64 píxeles o más ocupa 2 × 2 celdas y se repite menos.
 - Los rivales no pasan por cuestas de más de 2 metros por celda (unos 27°).
 
+## Jugarla
+
+En el menú de escenarios, las pistas propias salen después de la última arena: desde Oil Fields, hacia arriba. No dependen de las arenas desbloqueadas, aunque su base lo esté. En el mapa se marca el sitio de la base.
+
+En una sala no hay que copiar nada: cada uno recibe las pistas de los demás, igual que los coches y con las mismas comprobaciones (ver [Compartirlos en una sala](COCHES_PROPIOS.md#compartirlos-en-una-sala)). Todos ven la misma lista, y en ese menú manda cualquiera: vale la primera que se acepte.
+
 ## Falta
 
-- Elegirla en el launcher o en el menú de arenas.
-- Que la sala la comparta y compruebe que todos tienen la misma, como los coches. El juego en red ya funciona si todos la tienen igual.
+- Verlas y editarlas en el launcher.
 - Edificios y objetos propios, o los de la base. Ahora solo hay terreno.
 - Una imagen propia para la pantalla de carga: sale la de la base.
 - Un editor para no tener que escribir `track.json`.
 - Las misiones: una pista propia se juega siempre en Arcade o en los modos de varios jugadores.
+
+## El menú
+
+La pantalla de escenarios (`dll_shell_0415C`) tiene una lista de números y una tabla de 20 bytes por arena: modelo de la foto, nombre, lugar, punto del mapa y archivo. Las dos se copian por encima de la memoria del juego, con las pistas propias al final (`v8_hook_arenas_*`).
+
+- Las fotos son piezas de `LOCATNS.N64`: un rectángulo con una imagen de 88 × 23 y 256 colores. Las propias son copias con otra imagen. Las filas impares van con las mitades de cada 8 bytes cambiadas.
+- Al elegir una, el juego recibe el número de su base y sigue como siempre. `v8::track::choose` guarda cuál es, y el menú principal lo olvida.
 
 ## Por dentro
 
