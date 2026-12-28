@@ -434,66 +434,296 @@ namespace {
             if (static_cast<uint32_t>(car) - 0x80000000u >= 0x7FFF00u) continue;
             for (int k = 0; k < 0x100; k += 4) {
                 // Addresses aren't part of the match: what each device draws also takes memory, so they can be different.
-                const uint32_t word = static_cast<uint32_t>(MEM_W(k, car));
+                uint32_t word = static_cast<uint32_t>(MEM_W(k, car));
+                // Neither are the sound channels of the engine (byte 5) and of the ground (byte 0xD3): each device has its own free ones.
+                if (k == 0x04) word &= 0xFF00FFFFu;
+                if (k == 0xD0) word &= 0xFFFFFF00u;
                 add(word - 0x80000000u < 0x800000u ? 0 : word);
             }
         }
         return value;
     }
 
-    // The test driver goes after the nearest rival, shoots when it's in front and backs up when it's stuck.
+    // The test driver only reads the memory of the game and picks buttons, as a person would, so it can't change a match.
+    // It fights the nearest rival. When it takes a lot of damage in a short time it escapes, gets a weapon and comes back, and
+    // with little health left it goes for a repair. In the quests, coyotes destroy the targets and vigilantes defend them.
     std::atomic<uint32_t> g_chase{ 0 }; // Buttons in the low half, stick from -100 to 100 above, and bit 31 when it's valid
+    std::atomic<int> g_chase_wanted{ 0 }; // Steps left without anyone asking: a normal match doesn't pay for this
 
-    void chase(uint8_t* rdram, bool match) {
-        static float last_x = 0.0f, last_z = 0.0f, side = 1.0f;
-        static int steps = 0, backing = 0;
-        g_chase = 0;
-        const int player = v8::net::active() ? v8::net::local_player() : 0;
-        const gpr car = MEM_W(player * 4, kCars);
-        const auto valid = [](gpr address) { return static_cast<uint32_t>(address) - 0x80000000u < 0x7FFE00u && (address & 3) == 0; };
-        if (!match || MEM_W(0, (gpr)(int32_t)0x80191178) != 0 || !valid(car)) return;
+    enum class Goal { None, Fight, Weapon, Escape, Heal, Target };
+    constexpr const char* kGoalNames[] = { "nothing", "fight", "weapon", "escape", "heal", "target" };
+    constexpr float kUnit = 65536.0f;
 
-        // Same list and same conditions as the automatic aim of the game (func_801487D0).
+    struct Place { gpr object = 0; float x = 0.0f, z = 0.0f, distance = 0.0f; };
+
+    bool valid_object(gpr address) {
+        return static_cast<uint32_t>(address) - 0x80000000u < 0x7FFE00u && (address & 3) == 0;
+    }
+
+    struct Driver {
+        Goal goal = Goal::None;
+        Place place;
+        int steps = 0, goal_steps = 0, backing = 0, detour = 0, passing = 0, stuck = 0, health[4] = {};
+        float last_x = 0.0f, last_z = 0.0f, side = 1.0f;
+        float nearest = 0.0f; // Shortest distance to the place, and when
+        int nearest_step = 0, shield_step = -10000;
+        struct { int id = 0, until = 0; } avoided[16]; // What it couldn't reach
+        int next_avoided = 0;
+
+        bool avoids(int id) const {
+            return std::any_of(std::begin(avoided), std::end(avoided), [&](const auto& entry) { return entry.id == id && entry.until > steps; });
+        }
+
+        void avoid(int id) {
+            avoided[next_avoided++ % 16] = { id, steps + 3600 };
+        }
+    };
+    Driver g_driver;
+
+    // The three pieces of the body. Each one starts with the number in the car.
+    int car_health(uint8_t* rdram, gpr car) {
+        int total = 0;
+        for (int i = 0; i < 3; i++) {
+            const gpr piece = MEM_W(0xEC + i * 4, car);
+            if (valid_object(piece)) total += MEM_HU(0xC, piece);
+        }
+        return total * 100 / (3 * std::max<int>(MEM_HU(0xC, car), 1));
+    }
+
+    Place place_of(uint8_t* rdram, gpr object, int offset, float x, float z, float y) {
+        Place place{ object, float(MEM_W(offset, object)), float(MEM_W(offset + 8, object)) };
+        const float height = std::fabs(float(MEM_W(offset + 4, object)) - y);
+        place.distance = std::hypot(place.x - x, place.z - z) + height * 2.0f; // What is above or below takes longer
+        return place;
+    }
+
+    // Same list and same conditions as the automatic aim of the game (func_801487D0).
+    Place nearest_rival(uint8_t* rdram, gpr car, int player, int& count, int& health) {
         const gpr teams = (gpr)(int32_t)0x801A0570;
-        const float x = float(MEM_W(0x24, car)), z = float(MEM_W(0x2C, car));
-        float best = 0.0f, dx = 0.0f, dz = 0.0f;
+        const float x = float(MEM_W(0x24, car)), y = float(MEM_W(0x28, car)), z = float(MEM_W(0x2C, car));
+        Place best;
+        count = health = 0;
         gpr node = MEM_W(0, (gpr)(int32_t)0x801A03B0);
-        for (int i = 0; i < 32 && valid(node) && MEM_W(0, node) != 0; i++, node = MEM_W(0, node)) {
+        for (int i = 0; i < 512 && valid_object(node) && MEM_W(0, node) != 0; i++, node = MEM_W(0, node)) {
             const gpr other = MEM_W(8, node);
-            if (!valid(other) || other == car || MEM_BU(4, other) == 3 || (MEM_W(0, other) & 0x4000) == 0) continue;
+            if (!valid_object(other) || other == car || MEM_BU(4, other) != 2 || (MEM_W(0, other) & 0x4000) == 0 || MEM_HU(0xC, other) == 0) continue;
             const int id = MEM_H(6, other);
             if (id < 0 && id >= -4 && MEM_B(-1 - id, teams) == MEM_B(player, teams)) continue;
-            const float ox = float(MEM_W(0x24, other)) - x, oz = float(MEM_W(0x2C, other)) - z;
-            const float distance = std::sqrt(ox * ox + oz * oz);
-            if (best == 0.0f || distance < best) { best = distance; dx = ox; dz = oz; }
+            count++;
+            health += car_health(rdram, other);
+            const Place place = place_of(rdram, other, 0x24, x, z, y);
+            if (best.object == 0 || place.distance < best.distance) best = place;
         }
-        if (best <= 0.0f) return;
+        return best;
+    }
+
+    // Same search as the rivals of the game (func_8013D608). With a rival behind, what is on the way to it counts as farther.
+    Place nearest_pickup(uint8_t* rdram, gpr car, uint32_t kinds, const Place& danger) {
+        const float x = float(MEM_W(0x24, car)), y = float(MEM_W(0x28, car)), z = float(MEM_W(0x2C, car));
+        Place best;
+        gpr node = MEM_W(0, (gpr)(int32_t)0x801A03B0);
+        for (int i = 0; i < 512 && valid_object(node) && MEM_W(0, node) != 0; i++, node = MEM_W(0, node)) {
+            const gpr object = MEM_W(8, node);
+            if (!valid_object(object) || MEM_H(6, object) < 0x20 || (MEM_W(0, object) & 0x4000) == 0 || (uint32_t(MEM_W(0, object)) & kinds) == 0) continue;
+            if (g_driver.avoids(MEM_H(6, object))) continue;
+            Place place = place_of(rdram, object, 0x48, x, z, y);
+            if (danger.object != 0 && std::hypot(place.x - danger.x, place.z - danger.z) < std::hypot(place.x - x, place.z - z)) place.distance *= 2.5f;
+            if (best.object == 0 || place.distance < best.distance) best = place;
+        }
+        return best;
+    }
+
+    // Targets of the quest: objects with a number between two limits, in the tree with the scenery of the arena.
+    Place nearest_target(uint8_t* rdram, gpr car, int& left) {
+        const int first = MEM_H(0, (gpr)(int32_t)0x801A038C), last = MEM_H(0, (gpr)(int32_t)0x801A056C);
+        const float x = float(MEM_W(0x24, car)), y = float(MEM_W(0x28, car)), z = float(MEM_W(0x2C, car));
+        Place best;
+        left = 0;
+        gpr pending[64] = { static_cast<gpr>(MEM_W(0, (gpr)(int32_t)0x801A0398)) };
+        for (int count = 1, visited = 0; count > 0 && visited < 4096; visited++) {
+            const gpr tree = pending[--count];
+            if (!valid_object(tree)) continue;
+            const int kind = MEM_W(0, tree);
+            if (kind == 1 || kind == 2) {
+                if (count + 2 <= 64) {
+                    pending[count++] = MEM_W(8, tree);
+                    pending[count++] = MEM_W(0xC, tree);
+                }
+                continue;
+            }
+            if (kind != 0) continue;
+            gpr node = MEM_W(4, tree);
+            for (int i = 0; i < 256 && valid_object(node) && MEM_W(0, node) != 0; i++, node = MEM_W(0, node)) {
+                const gpr object = MEM_W(8, node);
+                if (!valid_object(object) || MEM_BU(4, object) != 0 || MEM_H(6, object) < first || MEM_H(6, object) > last || MEM_HU(0xC, object) == 0) continue;
+                left++;
+                if (g_driver.avoids(MEM_H(6, object))) continue;
+                const Place place = place_of(rdram, object, 0x48, x, z, y);
+                if (best.object == 0 || place.distance < best.distance) best = place;
+            }
+        }
+        return best;
+    }
+
+    // As in func_8013C3EC: the last driver takes one side or the other.
+    bool destroys_targets(uint8_t* rdram, int player) {
+        const int mode = MEM_B(0, (gpr)(int32_t)0x80181561), driver = MEM_B(player & 1, (gpr)(int32_t)0x80186AE0);
+        if ((mode != 0 && mode != 6) || MEM_H(0, (gpr)(int32_t)0x801A044C) != 0) return false;
+        return driver == 12 ? (MEM_BU(0, (gpr)(int32_t)0x80190248) & 1) != 0 : driver >= 6;
+    }
+
+    void chase(uint8_t* rdram, bool match) {
+        constexpr uint32_t kGas = 0x8000, kReverse = 0x0400, kHandBrake = 0x4000, kGun = 0x2000, kWeapon = 0x0010, kNextWeapon = 0x0001;
+        constexpr uint32_t kRepair = 0x00100000, kShield = 0x00400000, kWeapons = 0x7F000000;
+        g_chase = 0;
+        if (g_chase_wanted.load(std::memory_order_relaxed) <= 0) return;
+        g_chase_wanted--;
+        const int player = v8::net::active() ? v8::net::local_player() : 0;
+        const gpr car = MEM_W(player * 4, kCars);
+        Driver& driver = g_driver;
+        if (!match || MEM_W(0, (gpr)(int32_t)0x80191178) != 0 || !valid_object(car)) {
+            if (!match) driver = {};
+            return;
+        }
+
+        int rivals = 0, rivals_health = 0, targets = 0;
+        const Place rival = nearest_rival(rdram, car, player, rivals, rivals_health);
+        const float x = float(MEM_W(0x24, car)), z = float(MEM_W(0x2C, car));
+        const int health = car_health(rdram, car);
+        gpr weapons[3], armed = 0;
+        for (int i = 0; i < 3; i++) {
+            weapons[i] = MEM_W(0x110 + i * 4, car);
+            if (valid_object(weapons[i]) && MEM_HU(0xC, weapons[i]) > 0) armed++;
+        }
+        if (driver.steps == 0) std::fill(std::begin(driver.health), std::end(driver.health), health);
+        if (driver.steps % 60 == 0) {
+            std::copy(driver.health, driver.health + 3, driver.health + 1);
+            driver.health[0] = health;
+        }
+        const int damage = driver.health[3] - health; // In the last three or four seconds
+
+        // Decide four times per second. An escape or a repair goes on until it's finished.
+        if (driver.steps % 15 == 0) {
+            const Goal before = driver.goal;
+            Goal goal = driver.goal;
+            Place place;
+            const bool healing = goal == Goal::Heal && health < 70, escaping = goal == Goal::Escape && driver.goal_steps < 600 && !(armed > 0 && driver.goal_steps > 120);
+            if (health < 40 || healing) {
+                place = nearest_pickup(rdram, car, kRepair, rival);
+                // Without repairs left, a shield helps, but it isn't worth spending the match on them.
+                if (driver.steps - driver.shield_step > 3600) driver.shield_step = driver.steps;
+                if (place.object == 0 && driver.steps - driver.shield_step < 900) place = nearest_pickup(rdram, car, kShield, rival);
+                goal = Goal::Heal;
+            }
+            if (place.object == 0 && (damage >= 10 || escaping)) {
+                place = nearest_pickup(rdram, car, kWeapons, rival);
+                goal = Goal::Escape;
+            }
+            if (place.object == 0 && armed == 0) {
+                place = nearest_pickup(rdram, car, kWeapons, {});
+                goal = Goal::Weapon;
+            }
+            if (place.object == 0 && destroys_targets(rdram, player)) {
+                place = nearest_target(rdram, car, targets);
+                goal = Goal::Target;
+            }
+            if (place.object == 0) {
+                place = rival;
+                goal = rival.object != 0 ? Goal::Fight : Goal::None;
+            }
+            if (goal != before || place.object != driver.place.object) {
+                driver.goal_steps = 0;
+                driver.stuck = 0;
+                driver.nearest = place.distance;
+                driver.nearest_step = driver.steps;
+                if (goal != before) fprintf(stderr, "[Drive] %s, health %d%%, weapons %d, rivals %d, distance %.0f\n", kGoalNames[int(goal)], health, int(armed), rivals, place.distance / kUnit);
+            }
+            driver.goal = goal;
+            driver.place = place;
+        }
+        if (driver.steps % 600 == 0) {
+            nearest_target(rdram, car, targets);
+            fprintf(stderr, "[Drive] step %d: %s, health %d%%, weapons %d, rivals %d (%d%%), targets %d, at %.0f %.0f, going to %d at %.0f %.0f, height %.0f, stuck %d\n", driver.steps, kGoalNames[int(driver.goal)], health, int(armed), rivals, rivals_health, targets, x / kUnit, z / kUnit,
+                    valid_object(driver.place.object) ? MEM_H(6, driver.place.object) : 0, driver.place.x / kUnit, driver.place.z / kUnit,
+                    valid_object(driver.place.object) ? (float(MEM_W(0x28, car)) - float(MEM_W(0x4C, driver.place.object))) / kUnit : 0.0f, driver.stuck);
+        }
+        driver.steps++;
+        driver.goal_steps++;
+        if (driver.goal == Goal::None) return;
+        if (driver.goal == Goal::Fight) driver.place = rival;
 
         // The third column of the matrix of the car points forward.
         const float fx = float(MEM_H(0x14, car)), fz = float(MEM_H(0x20, car));
-        const float angle = std::atan2(fz * dx - fx * dz, fx * dx + fz * dz); // Positive: to the right
+        const auto angle_to = [&](const Place& place) { // Positive: to the right
+            const float dx = place.x - x, dz = place.z - z;
+            return std::atan2(fz * dx - fx * dz, fx * dx + fz * dz);
+        };
+        float angle = angle_to(driver.place);
+        const float distance = std::hypot(driver.place.x - x, driver.place.z - z);
         uint32_t buttons = 0;
-        float stick = std::clamp(angle * 1.6f, -1.0f, 1.0f);
-        if (++steps % 60 == 0) {
-            const float moved = std::sqrt((x - last_x) * (x - last_x) + (z - last_z) * (z - last_z));
-            if (backing == 0 && moved < 60000.0f) {
-                backing = 70;
-                side = -side;
+
+        // Every second it checks that it has moved. If not, backs up turning, and then goes around for a while.
+        if (driver.steps % 60 == 0) {
+            const float moved = std::hypot(x - driver.last_x, z - driver.last_z);
+            if (driver.backing == 0 && moved < 1.0f * kUnit) {
+                driver.backing = 55;
+                driver.side = -driver.side;
+                driver.stuck++;
+                const bool thing = driver.goal != Goal::Fight && driver.goal != Goal::None;
+                if (thing && driver.stuck >= 5 && driver.place.object != 0) driver.avoid(MEM_H(6, driver.place.object));
             }
-            last_x = x;
-            last_z = z;
+            driver.last_x = x;
+            driver.last_z = z;
         }
-        if (backing > 0) {
-            backing--;
-            buttons |= 0x4000;
-            stick = side;
-        } else if (std::fabs(angle) > 1.0f && steps % 30 < 10) {
-            buttons |= 0x4000; // Turns faster
-        } else if (steps % 60 < 56) { // Some loads end on a "press a button" screen
-            buttons |= 0x8000;
+        // It moves but doesn't get closer: there is a wall or a cliff in between.
+        if (distance < driver.nearest - 2.0f * kUnit) {
+            driver.nearest = distance;
+            driver.nearest_step = driver.steps;
         }
-        if (std::fabs(angle) < 0.35f && steps % 60 < 45) buttons |= 0x2000;
+        if (driver.goal != Goal::Fight && driver.steps - driver.nearest_step > 420) {
+            driver.nearest_step = driver.steps;
+            driver.avoid(MEM_H(6, driver.place.object));
+            driver.goal_steps = 0;
+        }
+        float stick = std::clamp(angle * 1.6f, -1.0f, 1.0f);
+        if (driver.backing > 0) {
+            if (--driver.backing == 0) driver.detour = 60 + 30 * std::min(driver.stuck, 4);
+            buttons |= kReverse;
+            stick = driver.side;
+        } else {
+            if (driver.detour > 0) {
+                driver.detour--;
+                stick = std::clamp((angle - driver.side * 0.9f) * 1.6f, -1.0f, 1.0f);
+            } else if (driver.passing > 0) {
+                driver.passing--;
+                stick = 0.0f;
+            } else if ((driver.goal == Goal::Fight || driver.goal == Goal::Target) && distance < 7.0f * kUnit && std::fabs(angle) > 0.9f) {
+                driver.passing = 50; // Too close to turn: gets away and comes back facing it, instead of going around it forever
+            } else if (std::fabs(angle) > 1.2f && driver.steps % 40 < 14) {
+                buttons |= kHandBrake; // Turns faster
+            }
+            // Going around something close in circles: let go of the gas. Some loads end on a "press a button" screen.
+            const bool circling = driver.goal != Goal::Fight && distance < 8.0f * kUnit && std::fabs(angle) > 0.7f;
+            if (driver.steps % 60 < (circling ? 20 : 56)) buttons |= kGas;
+        }
+
+        // Shoot at what is ahead: the rival, whatever it's doing, or the target of the quest.
+        const bool at_target = driver.goal == Goal::Target;
+        const float aim = at_target ? angle : rival.object != 0 ? angle_to(rival) : 3.0f;
+        const float range = (at_target ? distance : rival.distance) / kUnit;
+        if (std::fabs(aim) < 0.35f && range < 40.0f && driver.steps % 60 < 45) buttons |= kGun;
+        const gpr selected = weapons[std::min<int>(MEM_BU(0xB3, car), 2)];
+        const bool loaded = valid_object(selected) && MEM_HU(0xC, selected) > 0;
+        if (loaded && std::fabs(aim) < 0.2f && range < 30.0f && driver.steps % 45 < 6) buttons |= kWeapon;
+        if (!loaded && armed > 0 && driver.steps % 30 < 5) buttons |= kNextWeapon;
         g_chase = 0x80000000u | uint32_t(int(stick * 100.0f) + 100) << 16 | buttons;
+    }
+
+    void set_catching_up(uint32_t step, bool behind) {
+        if (behind == g_catching_up.exchange(behind)) return;
+        ultramodern::set_fast_refresh(behind);
+        fprintf(stderr, "[Net] step %u: %s\n", step, behind ? "catching up" : "up to date");
+        fflush(stderr);
     }
 
     void next_step(uint8_t* rdram) {
@@ -522,27 +752,29 @@ namespace {
             fflush(stderr);
         }
 
+        // Test switch: from this step on, without drawing or sound, as fast as it can.
+        static const uint32_t fast_from = static_cast<uint32_t>(test_number("V8_FAST", "debug.v8.fast"));
+        const bool fast = fast_from != 0 && step >= fast_from;
         if (sync_test()) {
+            set_catching_up(step, fast);
             uint16_t buttons = 0;
             float x = 0.0f;
             v8::autopilot(static_cast<int>(step), buttons, x);
             g_step_pads[0] = { buttons, static_cast<int8_t>(x * 80.0f), 0 };
         } else {
             // Test switch: this player drives alone during the match, and the menus are left to the real controls.
-            static const bool drive = test_number("V8_DRIVE", "debug.v8.drive") != 0;
+            // With 2 it also goes through the screens between matches.
+            static const int drive = test_number("V8_DRIVE", "debug.v8.drive");
             if (drive && v8_match_running()) {
                 uint16_t buttons = 0;
                 float x = 0.0f;
                 v8::autopilot(950 + static_cast<int>(step), buttons, x);
                 v8::net::capture(buttons, x, 0.0f);
+            } else if (drive == 2 && step > 1700) {
+                v8::net::capture(step % 60 < 6 ? 0x8000 : 0, 0.0f, 0.0f);
             }
             v8::net::push_local(step);
-            const bool behind = v8::net::pending(step) > 0;
-            if (behind != g_catching_up.exchange(behind)) {
-                ultramodern::set_fast_refresh(behind);
-                fprintf(stderr, "[Net] step %u: %s\n", step, behind ? "catching up" : "up to date");
-                fflush(stderr);
-            }
+            set_catching_up(step, v8::net::pending(step) > 0 || fast);
             while (!v8::net::read(step, g_step_pads)) yield_self_1ms(rdram);
         }
 
@@ -720,6 +952,7 @@ extern "C" void v8_hook_poll_yield(uint8_t* rdram) {
 }
 
 bool v8::chase_input(uint16_t& buttons, float& stick_x) {
+    g_chase_wanted = 30;
     const uint32_t value = g_chase;
     if ((value & 0x80000000u) == 0) return false;
     buttons = uint16_t(value);

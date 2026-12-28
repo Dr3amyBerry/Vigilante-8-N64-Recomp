@@ -36,7 +36,7 @@ void convert_to_n64_range(float x, float y, int8_t& stick_x, int8_t& stick_y);
 namespace v8::net {
 namespace {
     // Raise it when the packets or the game hooks change: two different versions wouldn't compute the same match.
-    constexpr uint32_t kVersion = 3;
+    constexpr uint32_t kVersion = 4;
     constexpr uint32_t kMagic = 0x5638'4E50; // "V8NP"
     constexpr uint32_t kHistory = 512;       // Own steps that the host may not have yet, a power of two
     constexpr uint32_t kMaxSteps = 48;       // Steps of one player in a packet
@@ -717,8 +717,9 @@ bool parse(const std::string& text, Config& config) {
     if (const char* name = std::getenv("V8_NAME")) config.name = name;
     if (text.rfind("host", 0) == 0) {
         config.host = true;
-        int players = 2, delay = config.delay;
-        std::sscanf(text.c_str(), "host:%d:%d", &players, &delay);
+        int players = 2, delay = config.delay, port = config.port;
+        std::sscanf(text.c_str(), "host:%d:%d:%d", &players, &delay, &port);
+        if (port > 0 && port < 65536) config.port = uint16_t(port);
         config.players = std::clamp(players, 2, kMaxPlayers);
         config.delay = std::clamp(delay, 0, 30);
         return true;

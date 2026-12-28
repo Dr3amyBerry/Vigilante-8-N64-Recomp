@@ -31,6 +31,6 @@ El detalle técnico de cada punto está en [docs/ESTADO.md](docs/ESTADO.md).
   - ~~Nombre de cada jugador encima de su coche~~: hecho.
   - ~~Sala para crear o unirse~~: hecha, en el launcher.
 - ~~**Apartado de configuración en el launcher**~~: hecho. Tres partes plegadas: Gráficos, Controles y General.
-- **Piloto automático de pruebas**: que cumpla los objetivos de la misión, y que con mucho daño escape, recoja un arma y vuelva, o vaya a curarse.
+- ~~**Piloto automático de pruebas**~~: hecho. Pelea, busca armas, escapa, se cura y destruye objetivos con los coyotes. Falta que sepa rodear obstáculos: en Hoover Dam no llega a los objetivos. Con él falta probar en red los combos, la pausa, el modo cooperativo y las demás arenas.
 - **Pistas y coches personalizados**, con las mismas versiones en todos los aparatos de la partida. Solo se sabe qué archivos habría que sustituir; no hay nada hecho.
 - Mejorar la IA de los enemigos.

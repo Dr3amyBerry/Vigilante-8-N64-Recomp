@@ -4,12 +4,12 @@
 #include <cstdint>
 
 namespace v8 {
-    // What to press to go after the nearest rival. Returns false if there isn't one. In v8_hooks.cpp.
+    // What to press to play the match: fight, get weapons, repair and do the quest. Returns false if there is nothing to do. In v8_hooks.cpp.
     bool chase_input(uint16_t& buttons, float& stick_x);
 
     // tick: 1/60 s steps since the game started.
     inline void autopilot(int tick, uint16_t& buttons, float& stick_x) {
-        constexpr uint16_t kA = 0x8000, kB = 0x4000, kZ = 0x2000, kStart = 0x1000;
+        constexpr uint16_t kA = 0x8000, kReverse = 0x0400, kZ = 0x2000, kStart = 0x1000;
         buttons = 0;
         stick_x = 0.0f;
         if (tick < 950) {
@@ -25,7 +25,7 @@ namespace v8 {
         const int phase = t % 720;
         const bool backing = (phase >= 300 && phase < 360) || phase >= 660;
         // Release A now and then: a slow load ends on a "press a button" screen.
-        if (backing) buttons |= kB;
+        if (backing) buttons |= kReverse;
         else if ((t % 60) < 54) buttons |= kA;
         stick_x = ((phase < 360) != backing) ? 0.85f : -0.85f;
         if ((t % 60) < 40) buttons |= kZ;

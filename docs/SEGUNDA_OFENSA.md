@@ -128,6 +128,10 @@ Lo que conviene comprobar pronto, por orden:
 19. **La sala y los launchers no dependen del juego.** `v8_net` y las pantallas sirven tal cual: solo hay que cambiar la huella de la ROM, el título y `kVersion`.
 20. **Una sola máquina decide los botones de cada paso.** Si cada aparato usa los suyos sin esperar confirmación, una pérdida de señal separa las partidas. Con el servidor decidiendo y guardándolo todo, volver a la partida es solo recalcular lo que falta.
 21. **Para colocar algo sobre un coche, copiar cómo el juego coloca la mira.** Da la matriz, la posición buena y los límites de la pantalla.
+22. **Hacer pronto un piloto automático y un modo rápido.** Una hora de partidas en red cabe en unos minutos, y salen fallos que a mano no se ven. Encontró un cierre y un aviso falso en su primer día.
+23. **Datos que necesita el piloto.** La lista de coches y objetos sueltos (`0x801A03B0`; coche si el byte 4 es 2, objeto que recoger si el número en `+6` es `0x20` o más), el árbol del escenario (`0x801A0398`), los números del primer y último objetivo (`0x801A038C` y `0x801A056C`) y el personaje (`0x80186AE0`: menos de 6 son vigilantes). La marcha atrás es la cruceta hacia abajo; B es el freno de mano.
+24. **Los avisos del RSP deben llegar en orden.** El arreglo está en `ultramodern` y sirve para los dos juegos. Los fallos de este tipo solo salen con el equipo cargado: hay que probar con otros programas ocupando la CPU.
+25. **En la huella de la partida no pueden entrar direcciones ni canales de sonido.** Son distintos en cada aparato y no cambian nada.
 22. **Hace falta un modo rápido sin dibujar ni sonar.** `v8_catching_up` y `set_fast_refresh` sirven para reconectar, y también para llegar pronto a un punto de la partida en las pruebas.
 
 **Menús con coches.** Lo aprendido en la selección de piloto:

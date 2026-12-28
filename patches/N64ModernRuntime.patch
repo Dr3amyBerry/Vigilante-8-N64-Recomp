@@ -179,19 +179,29 @@ index 46aea61ba8dafc79bb2253e63b9a2e62ede9ff33..040bfa631a999352ca79aa86db97f1fc
  // Time
  std::chrono::high_resolution_clock::time_point get_start();
 diff --git a/ultramodern/src/events.cpp b/ultramodern/src/events.cpp
-index 17d7a47cb7b7d93682095db0ff7f0ad554ecc253..c6ee2e1109975d9a84a50c3c81e2be2da2691ae3 100644
+index 17d7a47cb7b7d93682095db0ff7f0ad554ecc253..edb1c9f3e075a79681c0dc320ddd914ccfa28002 100644
 --- a/ultramodern/src/events.cpp
 +++ b/ultramodern/src/events.cpp
-@@ -5,6 +5,8 @@
+@@ -5,6 +5,9 @@
  #include <variant>
  #include <unordered_map>
  #include <utility>
 +#include <condition_variable>
 +#include <deque>
++#include <condition_variable>
  #include <mutex>
  #include <queue>
  #include <cstring>
-@@ -41,9 +43,37 @@ struct DummyWorkloadAction {
+@@ -26,6 +29,8 @@ void ultramodern::events::set_callbacks(const ultramodern::events::callbacks_t&
+ 
+ struct SpTaskAction {
+     OSTask task;
++    // Other RSP tasks submitted before this one.
++    uint32_t earlier_tasks;
+ };
+ 
+ struct ScreenUpdateAction {
+@@ -41,9 +46,37 @@ struct DummyWorkloadAction {
  
  using Action = std::variant<SpTaskAction, ScreenUpdateAction, UpdateConfigAction, DummyWorkloadAction>;
  
@@ -230,7 +240,7 @@ index 17d7a47cb7b7d93682095db0ff7f0ad554ecc253..c6ee2e1109975d9a84a50c3c81e2be2d
      PTR(OSMesg) mq;
      OSMesg msg;
      uint32_t state;
-@@ -137,7 +167,7 @@ static struct {
+@@ -137,7 +170,7 @@ static struct {
      // The same message queue may be used for multiple events, so share a mutex for all of them
      std::mutex message_mutex;
      uint8_t* rdram;
@@ -239,7 +249,7 @@ index 17d7a47cb7b7d93682095db0ff7f0ad554ecc253..c6ee2e1109975d9a84a50c3c81e2be2d
      moodycamel::BlockingConcurrentQueue<OSTask*> sp_task_queue{};
      moodycamel::ConcurrentQueue<OSThread*> deleted_threads{};
  } events_context{};
-@@ -184,6 +214,18 @@ extern moodycamel::LightweightSemaphore graphics_shutdown_ready;
+@@ -184,6 +217,18 @@ extern moodycamel::LightweightSemaphore graphics_shutdown_ready;
  
  void set_dummy_vi(bool odd);
  
@@ -258,7 +268,7 @@ index 17d7a47cb7b7d93682095db0ff7f0ad554ecc253..c6ee2e1109975d9a84a50c3c81e2be2d
  void vi_thread_func() {
      ultramodern::set_native_thread_name("VI Thread");
      // This thread should be prioritized over every other thread in the application, as it's what allows
-@@ -209,6 +251,10 @@ void vi_thread_func() {
+@@ -209,6 +254,10 @@ void vi_thread_func() {
              // printf("Skipping the next VI wait\n");
              next = std::chrono::high_resolution_clock::now();
          }
@@ -269,7 +279,7 @@ index 17d7a47cb7b7d93682095db0ff7f0ad554ecc253..c6ee2e1109975d9a84a50c3c81e2be2d
          ultramodern::sleep_until(next);
          auto time_now = ultramodern::time_since_start();
          // Calculate how many VIs have passed
-@@ -229,10 +275,21 @@ void vi_thread_func() {
+@@ -229,10 +278,21 @@ void vi_thread_func() {
  
          // Queue a screen update for the graphics thread with the current VI register state.
          // Doing this before the VI update is equivalent to updating the screen after the previous frame's scanout finished.
@@ -294,7 +304,53 @@ index 17d7a47cb7b7d93682095db0ff7f0ad554ecc253..c6ee2e1109975d9a84a50c3c81e2be2d
  
          // If the game has started, handle sending VI and AI events.
          if (ultramodern::is_game_started()) {
-@@ -461,7 +518,19 @@ void set_dummy_vi(bool odd) {
+@@ -272,6 +332,29 @@ void dp_complete() {
+     ultramodern::enqueue_external_message_src(events_context.dp.mq, events_context.dp.msg, false, ultramodern::EventMessageSource::Dp);
+ }
+ 
++// The RSP runs one task at a time. Graphics tasks are reported as completed instantly, so without this a graphics task that is
++// submitted while an audio task runs would send the message that the game takes for the end of the audio task. The game would
++// then rebuild the audio command list while it's still being read.
++static uint32_t rsp_tasks_submitted = 0; // Only written by game threads, which run one at a time.
++static std::mutex rsp_tasks_mutex;
++static std::condition_variable rsp_tasks_changed;
++static uint32_t rsp_tasks_completed = 0;
++
++static void complete_rsp_task() {
++    {
++        std::lock_guard lock{ rsp_tasks_mutex };
++        rsp_tasks_completed++;
++    }
++    rsp_tasks_changed.notify_all();
++}
++
++static void wait_rsp_tasks(uint32_t count) {
++    std::unique_lock lock{ rsp_tasks_mutex };
++    while (!exited && int32_t(rsp_tasks_completed - count) < 0) {
++        rsp_tasks_changed.wait_for(lock, std::chrono::milliseconds{ 5 });
++    }
++}
++
+ void task_thread_func(uint8_t* rdram, moodycamel::LightweightSemaphore* thread_ready) {
+     ultramodern::set_native_thread_name("SP Task Thread");
+     ultramodern::set_native_thread_priority(ultramodern::ThreadPriority::Normal);
+@@ -295,6 +378,7 @@ void task_thread_func(uint8_t* rdram, moodycamel::LightweightSemaphore* thread_r
+ 
+         // Tell the game that the RSP has completed
+         sp_complete();
++        complete_rsp_task();
+     }
+ }
+ 
+@@ -368,6 +452,7 @@ void gfx_thread_func(uint8_t* rdram, moodycamel::LightweightSemaphore* thread_re
+                 // start another graphics task until the RDP is also complete. Games usually preserve the RSP inputs until the RDP
+                 // is finished as well, so sending this early shouldn't be an issue in most cases.
+                 // If this causes issues then the logic can be replaced with responding to yield requests.
++                wait_rsp_tasks(task_action->earlier_tasks);
+                 sp_complete();
+                 ultramodern::measure_input_latency();
+ 
+@@ -461,7 +546,19 @@ void set_dummy_vi(bool odd) {
  
  extern "C" void osViSwapBuffer(RDRAM_ARG PTR(void) frameBufPtr) {
      std::lock_guard lock{ events_context.message_mutex };
@@ -315,7 +371,7 @@ index 17d7a47cb7b7d93682095db0ff7f0ad554ecc253..c6ee2e1109975d9a84a50c3c81e2be2d
  }
  
  extern "C" void osViSetMode(RDRAM_ARG PTR(OSViMode) mode_) {
-@@ -469,6 +538,7 @@ extern "C" void osViSetMode(RDRAM_ARG PTR(OSViMode) mode_) {
+@@ -469,6 +566,7 @@ extern "C" void osViSetMode(RDRAM_ARG PTR(OSViMode) mode_) {
      OSViMode* mode = TO_PTR(OSViMode, mode_);
      ViState* next_state = events_context.vi.get_next_state();
      next_state->mode = mode;
@@ -323,6 +379,19 @@ index 17d7a47cb7b7d93682095db0ff7f0ad554ecc253..c6ee2e1109975d9a84a50c3c81e2be2d
      next_state->control = next_state->mode->comRegs.ctrl;
  }
  
+@@ -567,10 +665,11 @@ void ultramodern::submit_rsp_task(RDRAM_ARG PTR(OSTask) task_) {
+ 
+     // Send gfx tasks to the graphics action queue
+     if (task->t.type == M_GFXTASK) {
+-        events_context.action_queue.enqueue(SpTaskAction{ *task });
++        events_context.action_queue.enqueue(SpTaskAction{ *task, rsp_tasks_submitted });
+     }
+     // Set all other tasks as the RSP task
+     else {
++        rsp_tasks_submitted++;
+         events_context.sp_task_queue.enqueue(task);
+     }
+ }
 diff --git a/ultramodern/src/threads.cpp b/ultramodern/src/threads.cpp
 index 6e3ed18cf7f28f3c6a798d93ebd5c90cbf45606c..e5e034cceb85ba84da301efe053917ae44719eee 100644
 --- a/ultramodern/src/threads.cpp

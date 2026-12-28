@@ -33,7 +33,7 @@ Los escenarios y menús de Vigilante 8 son 13 módulos DLL comprimidos que el ju
 | Pantalla ancha en Android | Corregida y comprobada en Windows en las 11 arenas. En el TECNO se ha visto en cinco: Ski Resort, Casino City, Secret Base, Hoover Dam y Wild West |
 | Parpadeo de texturas y z-fighting | Una causa probable, ya corregida: el juego dibujaba sobre la imagen que se estaba mostrando. En 60 cuadros seguidos de Oil Field no hay parpadeo; en Ski Resort solo queda el de los bordes finos de árboles y huellas. Falta confirmarlo en el TECNO |
 | Logo al volver de la demo | Confirmado en Windows con una captura del título. Falta verlo en el TECNO |
-| Datos de música corruptos | Una vez el juego se cerró al leer un comando de música imposible. `v8_hook_music_invalid` detiene esa pista en lugar de cerrar el juego, pero no se sabe qué estropea los datos ni se ha visto actuar a la protección |
+| Datos de música corruptos | Una vez el juego se cerró al leer un comando de música imposible. Hay una causa probable ya corregida: la lista de audio se reescribía mientras se leía (ver [Errores resueltos](#errores-resueltos)). `v8_hook_music_invalid` sigue deteniendo la pista en lugar de cerrar el juego. Falta ver si vuelve a pasar |
 | El coche atraviesa a otro coche | Visto por el usuario en el TECNO, sin reproducir. En las partidas medidas los choques se detectan en ambos equipos, y la simulación avanza siempre a 1/60 s, sin depender de los FPS |
 | Idioma | Cambiarlo con el juego abierto no restaura los textos ya traducidos en memoria |
 | Fidelidad 1:1 | Sin comparar con una consola real |
@@ -155,13 +155,14 @@ Orden acordado: partida de dos, launcher para conectarse (Android y Windows), ha
 - **Cierre en Windows** a los 98 segundos. `recvfrom` con tiempo límite puede terminar después de rendirse y escribir en la pila del hilo. Ahora se espera con `WSAPoll`.
 
 - **Campaña de dos que se separaba siempre.** El apuntado automático (`func_801487D0`) mira desde la cámara de cada jugador (`0x80198258`, 32 bytes por jugador), y el juego solo la calcula al dibujar esa vista. Ahora cada aparato coloca las cámaras de todos y dibuja solo la suya.
+- **Aviso falso de partidas distintas.** La huella incluía los canales de sonido del motor (byte 5 del coche) y del terreno (byte `0xD3`), que cada aparato reparte a su manera. Ya no cuentan. Se vio en Hoover Dam.
 - **Dibujar no debe cambiar la partida.** Cada aparato dibuja otra cosa, así que el azar se guarda antes de dibujar y se restaura después, y la marca de coche oculto (bit 2) se limpia en todos los coches.
 
 Cuando dos partidas se separan, el registro guarda en líneas `[D]` los coches de esa comprobación. Comparando las de los dos aparatos se ve qué dato cambió.
 
 ### Para probarlo
 
-`V8_NET=host:2` en el servidor y `V8_NET=join:IP` en el otro (`debug.v8.net` en Android). `V8_DRIVE=1` conduce solo, y `V8_TRACE=1` escribe el estado de cada paso para comparar dos registros. `V8_NAME` pone el nombre, `V8_NET_CUT=paso:ms` simula una pérdida de señal y `V8_NOTICES_SHOT=prefijo` guarda en imágenes los avisos de Windows.
+`V8_NET=host:2` en el servidor y `V8_NET=join:IP` en el otro (`debug.v8.net` en Android). `V8_DRIVE=1` conduce solo, y `V8_TRACE=1` escribe el estado de cada paso para comparar dos registros. `V8_DRIVE=2` pasa además las pantallas entre partidas, para encadenar misiones. `V8_FAST=paso` (`debug.v8.fast`) avanza desde ese paso sin dibujar ni sonar, tan rápido como pueda: unos 7 minutos de juego por minuto en el PC. `host:2:2:PUERTO` y `join:IP:PUERTO` permiten varias parejas a la vez. `V8_NAME` pone el nombre, `V8_NET_CUT=paso:ms` simula una pérdida de señal y `V8_NOTICES_SHOT=prefijo` guarda en imágenes los avisos de Windows.
 
 ### Lo comprobado antes de empezar
 
@@ -365,6 +366,7 @@ En Windows, una prueba con la ventana oculta dio entre 59 y 60,5 presentaciones 
 
 | Síntoma | Causa | Solución | Dónde |
 | --- | --- | --- | --- |
+| Cierres sueltos en el hilo de sonido, sobre todo con el equipo cargado | El RSP de la consola hace una tarea cada vez. `ultramodern` daba por terminadas al instante las de gráficos, y el juego tomaba ese aviso por el del sonido. Como solo tiene una lista de audio, la reescribía mientras se leía | El aviso de una tarea de gráficos espera a las tareas anteriores. Con el PC cargado pasaba en 9 de 12 copias, y con el arreglo en ninguna de 12. El cierre en sí no se pudo repetir a voluntad | `N64ModernRuntime.patch` |
 | Letras repetidas, 3D negro y `VK_ERROR_DEVICE_LOST` en la Mali-G52 | RT64 elige texturas dentro de una tabla de 8192 y esta GPU no admite ese acceso | Enlazar las texturas de cada dibujo por separado en Android | `rt64.patch` |
 | Durante un cuadro desaparece el terreno y los objetos salen en el sitio de otros: rueda gigante, árbol negro, coche enterrado, vista cambiada | Con el ritmo irregular, RT64 deja cuadros sin emparejar con el anterior, pero subía igualmente las posiciones mezcladas, que eran restos de un cuadro viejo. A 60 FPS fijos no ocurre, y por eso no se veía en Windows | Subir las posiciones mezcladas solo si el cuadro se emparejó | `rt64.patch` |
 | Restos del logo o de la nieve de colores parpadeando en los menús | Los menús solo redibujan lo que cambia, y los cuadros intermedios se pintaban sobre una imagen vieja | Guardar la imagen de partida y empezar cada cuadro intermedio desde ella | `rt64.patch` |
@@ -461,7 +463,7 @@ python tools/cuadros_rotos.py carpeta
 
 Lista los cuadros sueltos que no encajan con sus vecinos, cada uno con su línea del registro. Hay que grabar desde antes de abrir el juego. En 80 segundos de Ski Resort en el TECNO, la versión sin arreglar marcó 25 cuadros, y la actual ninguno en 60 segundos, incluidos los menús. El registro también indica qué memoria se dibuja (`draw`), cuál se muestra (`show`) y qué imágenes se retienen (`hold`).
 
-Para que el teléfono juegue solo, ejecuta `adb shell setprop debug.v8.autoplay 1` y vuelve a abrir el juego. Con `0` se desactiva. Con `2` solo recorre los menús y luego deja el control a la pantalla táctil, para probar los botones. Es el mismo piloto que `--test-gameplay`, en `include/v8_autopilot.h`. Desde el 28 de diciembre de 2026 persigue al rival más cercano, dispara cuando lo tiene delante y retrocede si se atasca (`chase`, en `src/v8_hooks.cpp`). Antes giraba cerca de la salida, y al principio solo subía la montaña del borde: las cifras de rendimiento de cada piloto no se pueden comparar entre sí.
+Para que el teléfono juegue solo, ejecuta `adb shell setprop debug.v8.autoplay 1` y vuelve a abrir el juego. Con `0` se desactiva. Con `2` solo recorre los menús y luego deja el control a la pantalla táctil, para probar los botones. Es el mismo piloto que `--test-gameplay`, en `include/v8_autopilot.h`. Desde el 28 de diciembre de 2026 decide cuatro veces por segundo qué hacer (`chase`, en `src/v8_hooks.cpp`): se cura con menos del 40 % de vida, escapa a por un arma si pierde un 10 % en unos segundos, busca armas si no tiene, destruye los objetivos de la misión si lleva a un coyote y, si no, pelea con el rival más cercano. Retrocede si se atasca y deja lo que no consigue acercar en 7 segundos. No sabe rodear montañas ni barrancos: en Hoover Dam no llega a los objetivos. El registro lo cuenta en las líneas `[Drive]`. Antes giraba cerca de la salida, y al principio solo subía la montaña del borde: las cifras de rendimiento de cada piloto no se pueden comparar entre sí.
 
 Para ver los registros, usa `adb logcat -s V8Recomp V8Stdio`.
 
