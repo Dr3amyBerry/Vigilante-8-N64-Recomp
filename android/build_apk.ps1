@@ -44,6 +44,7 @@ $baseApk = Join-Path $outDir "base_unaligned.apk"
     -I $platformJar `
     --manifest (Join-Path $appMain "AndroidManifest.xml") `
     -R (Join-Path $resFlat "res.zip") `
+    --auto-add-overlay `
     --java $genSrc `
     --min-sdk-version 28 `
     --target-sdk-version 34 `

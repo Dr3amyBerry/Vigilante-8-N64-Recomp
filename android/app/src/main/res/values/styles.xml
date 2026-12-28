@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The screens of the launcher. They have the same background, so that going from one to another is a soft fade. -->
+    <style name="Launcher" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/ink</item>
+        <item name="android:colorAccent">@color/amber</item>
+        <item name="android:statusBarColor">@color/ink</item>
+        <item name="android:navigationBarColor">@color/ink</item>
+        <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>
+        <item name="android:windowAnimationStyle">@style/Fade</item>
+        <item name="android:alertDialogTheme">@style/Question</item>
+    </style>
+
+    <style name="Fade" parent="@android:style/Animation">
+        <item name="android:activityOpenEnterAnimation">@android:anim/fade_in</item>
+        <item name="android:activityOpenExitAnimation">@null</item>
+        <item name="android:activityCloseEnterAnimation">@null</item>
+        <item name="android:activityCloseExitAnimation">@android:anim/fade_out</item>
+    </style>
+
+    <style name="Question" parent="@android:style/Theme.Material.Dialog.Alert">
+        <item name="android:colorBackgroundFloating">@color/side</item>
+        <item name="android:colorBackground">@color/side</item>
+        <item name="android:colorAccent">@color/amber</item>
+    </style>
+
+    <color name="ink">#14171b</color>
+    <color name="side">#1e2329</color>
+    <color name="amber">#ffb547</color>
+</resources>

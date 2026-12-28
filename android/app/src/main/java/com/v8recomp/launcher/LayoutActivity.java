@@ -3,8 +3,6 @@ package com.v8recomp.launcher;
 import android.app.Activity;
 import android.os.Bundle;
 import android.view.Gravity;
-import android.view.View;
-import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
@@ -14,17 +12,15 @@ import android.widget.TextView;
 public final class LayoutActivity extends Activity {
     private LauncherPrefs prefs;
     private TouchControlsView view;
+    private LauncherStyle style;
 
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
-        WindowManager.LayoutParams window = getWindow().getAttributes();
-        window.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
-        getWindow().setAttributes(window);
-        applyImmersiveMode();
-
         prefs = new LauncherPrefs(this);
         boolean spanish = prefs.getLanguage() == NativeBridge.LANG_ES;
+        style = new LauncherStyle(this, spanish);
+        style.immersive();
         boolean widescreen = prefs.isWidescreen();
         FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(0xff3a4652);
@@ -36,31 +32,28 @@ public final class LayoutActivity extends Activity {
         view.setLayout(state != null ? state.getFloatArray("layout") : prefs.getLayout(widescreen));
         root.addView(view, new FrameLayout.LayoutParams(-1, -1));
 
-        LinearLayout panel = new LinearLayout(this);
-        panel.setOrientation(LinearLayout.VERTICAL);
-        panel.setGravity(Gravity.CENTER_HORIZONTAL);
-        TextView help = new TextView(this);
-        help.setTextColor(0xfffff6e8);
+        LinearLayout panel = style.vertical();
+        panel.setBackground(style.surface(0xe61e2329, 0xe61e2329));
+        panel.setPadding(style.dp(12), style.dp(10), style.dp(12), style.dp(12));
+        TextView help = style.text(14, LauncherStyle.WHITE);
+        help.setGravity(Gravity.CENTER);
         help.setText(spanish ? "Arrastra cada pieza a su sitio" : "Drag each piece to its place");
-        panel.addView(help);
+        panel.addView(help, new LinearLayout.LayoutParams(-1, -2));
         LinearLayout row = new LinearLayout(this);
-        addButton(row, spanish ? "Guardar" : "Save", v -> {
+        LinearLayout.LayoutParams place = new LinearLayout.LayoutParams(style.dp(330), -2);
+        place.topMargin = style.dp(8);
+        panel.addView(row, place);
+        Button save = style.shared(row, spanish ? "Guardar" : "Save", 42, 15, v -> {
             prefs.setLayout(widescreen, view.getLayout());
             finish();
         });
-        addButton(row, spanish ? "Restablecer" : "Reset", v -> view.resetLayout());
-        addButton(row, spanish ? "Cancelar" : "Cancel", v -> finish());
-        panel.addView(row);
+        save.setBackground(style.pressable(LauncherStyle.AMBER));
+        save.setTextColor(LauncherStyle.INK);
+        style.shared(row, spanish ? "Restablecer" : "Reset", 42, 15, v -> view.resetLayout());
+        style.shared(row, spanish ? "Cancelar" : "Cancel", 42, 15, v -> finish());
         root.addView(panel, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
         setContentView(root);
-    }
-
-    private void addButton(LinearLayout row, String text, View.OnClickListener action) {
-        Button button = new Button(this);
-        button.setAllCaps(false);
-        button.setText(text);
-        button.setOnClickListener(action);
-        row.addView(button);
+        style.enter(panel, 0);
     }
 
     @Override
@@ -72,13 +65,6 @@ public final class LayoutActivity extends Activity {
     @Override
     public void onWindowFocusChanged(boolean focused) {
         super.onWindowFocusChanged(focused);
-        if (focused) applyImmersiveMode();
-    }
-
-    private void applyImmersiveMode() {
-        getWindow().getDecorView().setSystemUiVisibility(
-                View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY | View.SYSTEM_UI_FLAG_LAYOUT_STABLE
-                | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
-                | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_FULLSCREEN);
+        if (focused) style.immersive();
     }
 }

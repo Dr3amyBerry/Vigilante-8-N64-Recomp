@@ -1,19 +1,17 @@
 package com.v8recomp.launcher;
 
 import android.app.Activity;
+import android.content.Context;
 import android.content.Intent;
 import android.hardware.input.InputManager;
 import android.net.Uri;
 import android.os.Bundle;
-import android.text.SpannableString;
-import android.text.style.ForegroundColorSpan;
-import android.text.style.RelativeSizeSpan;
-import android.view.Gravity;
 import android.view.InputDevice;
 import android.view.KeyEvent;
 import android.view.View;
 import android.widget.Button;
 import android.widget.LinearLayout;
+import android.widget.ProgressBar;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -37,10 +35,16 @@ public final class LauncherActivity extends Activity implements InputManager.Inp
     private boolean busy;
     private boolean ready;
     private TextView status, heading, controls, sequel;
-    private Button play, multiplayer, mods, select, language, profile, aspect, quality, touch, frameRate, layout, controlSettings;
-    private final Button[] headers = new Button[3];
-    private final LinearLayout[] contents = new LinearLayout[3];
+    private Button play, multiplayer;
+    private ProgressBar working;
+    private LauncherStyle.Row select, language, profile, aspect, quality, touch, frameRate, layout, controlSettings;
+    private final LauncherStyle.Section[] sections = new LauncherStyle.Section[3];
     private int open = -1; // Part of the settings that is open
+
+    @Override
+    protected void attachBaseContext(Context base) {
+        super.attachBaseContext(LauncherStyle.fitted(base));
+    }
 
     @Override
     protected void onCreate(Bundle state) {
@@ -72,94 +76,52 @@ public final class LauncherActivity extends Activity implements InputManager.Inp
 
     private void buildUi() {
         style = new LauncherStyle(this, true);
-        LinearLayout row = style.screen();
-        LinearLayout game = style.column(row, 1.15f);
-        style.title(game, "VIGILANTE 8", 42);
-        TextView subtitle = style.text(14, LauncherStyle.AMBER);
-        subtitle.setText("N64 RECOMP");
+        style.screen();
+        style.title(style.left, "VIGILANTE 8", 42);
+        TextView subtitle = style.text(style.left, "N64 RECOMP", 13, LauncherStyle.AMBER, 0);
         subtitle.setLetterSpacing(0.16f);
-        game.addView(subtitle);
-        status = style.text(14, LauncherStyle.WHITE);
-        status.setPadding(0, style.dp(14), 0, style.dp(4));
-        game.addView(status);
-        play = style.button(game, true, v -> launch(GameActivity.class));
-        multiplayer = style.button(game, false, v -> launch(LobbyActivity.class));
-        mods = style.button(game, false, v -> {
+        working = style.progress(style.left);
+        play = style.button(style.left, true, v -> launch(GameActivity.class));
+        ((LinearLayout.LayoutParams) play.getLayoutParams()).topMargin = 0;
+        multiplayer = style.button(style.left, false, v -> launch(LobbyActivity.class));
+        style.button(style.left, false, v -> {
             Intent intent = new Intent(this, ModsActivity.class);
             intent.putExtra(GameActivity.EXTRA_LANG, prefs.getLanguage());
             startActivity(intent);
-        });
-        mods.setText("Mods");
-        style.narrow(play);
-        style.narrow(multiplayer);
-        style.narrow(mods);
-        sequel = style.text(14, LauncherStyle.GRAY);
-        sequel.setPadding(0, style.dp(16), 0, 0);
-        game.addView(sequel);
+        }).setText("Mods");
+        status = style.text(style.left, "", 13, LauncherStyle.GRAY, 12);
+        sequel = style.bottom("", LauncherStyle.DIM);
 
-        LinearLayout settings = style.column(row, 1);
-        heading = style.text(18, LauncherStyle.AMBER);
-        settings.addView(heading);
-        LinearLayout graphics = section(settings, 0);
-        LinearLayout input = section(settings, 1);
-        LinearLayout general = section(settings, 2);
-        profile = style.button(graphics, false, v -> {
-            prefs.nextProfile();
-            refresh();
-        });
-        aspect = style.button(graphics, false, v -> {
-            prefs.setWidescreen(!prefs.isWidescreen());
-            refresh();
-        });
-        frameRate = style.button(graphics, false, v -> {
-            prefs.setClassic(!prefs.isClassic());
-            refresh();
-        });
-        quality = style.button(graphics, false, v -> {
-            prefs.setDetail((prefs.getDetail() + 1) % 3);
-            refresh();
-        });
-        touch = style.button(input, false, v -> {
-            prefs.setTouchMode((prefs.getTouchMode() + 1) % 3);
-            refresh();
-        });
-        layout = style.button(input, false, v -> startActivity(new Intent(this, LayoutActivity.class)));
-        controlSettings = style.button(input, false, v -> startActivity(new Intent(this, ControlsActivity.class)));
-        language = style.button(general, false, v -> {
-            prefs.setLanguage(prefs.getLanguage() == NativeBridge.LANG_ES
-                    ? NativeBridge.LANG_EN : NativeBridge.LANG_ES);
-            refresh();
-            updateControls();
-        });
-        select = style.button(general, false, v -> pickRom());
-        controls = style.text(13, LauncherStyle.GRAY);
-        controls.setPadding(0, style.dp(12), 0, 0);
-        settings.addView(controls);
+        heading = style.heading("");
+        for (int i = 0; i < sections.length; i++) {
+            int index = i;
+            sections[i] = style.new Section(style.right, () -> {
+                open = open == index ? -1 : index;
+                for (int j = 0; j < sections.length; j++) sections[j].open(open == j);
+            });
+        }
+        LinearLayout graphics = sections[0].rows, input = sections[1].rows, general = sections[2].rows;
+        profile = row(graphics, prefs::nextProfile);
+        aspect = row(graphics, () -> prefs.setWidescreen(!prefs.isWidescreen()));
+        frameRate = row(graphics, () -> prefs.setClassic(!prefs.isClassic()));
+        quality = row(graphics, () -> prefs.setDetail((prefs.getDetail() + 1) % 3));
+        touch = row(input, () -> prefs.setTouchMode((prefs.getTouchMode() + 1) % 3));
+        layout = row(input, () -> startActivity(new Intent(this, LayoutActivity.class))).arrow();
+        controlSettings = row(input, () -> startActivity(new Intent(this, ControlsActivity.class))).arrow();
+        language = row(general, () -> prefs.setLanguage(prefs.getLanguage() == NativeBridge.LANG_ES
+                ? NativeBridge.LANG_EN : NativeBridge.LANG_ES));
+        select = row(general, this::pickRom);
+        controls = style.text(style.right, "", 12, LauncherStyle.DIM, 12);
         play.requestFocus();
     }
 
-    /** A part of the settings: its button opens it and closes the others. */
-    private LinearLayout section(LinearLayout column, int index) {
-        headers[index] = style.button(column, false, v -> {
-            open = open == index ? -1 : index;
+    /** One of the settings, which changes when it's pressed. */
+    private LauncherStyle.Row row(LinearLayout rows, Runnable change) {
+        return style.new Row(rows, true, v -> {
+            change.run();
             refresh();
+            updateControls();
         });
-        LinearLayout content = new LinearLayout(this);
-        content.setOrientation(LinearLayout.VERTICAL);
-        content.setPadding(style.dp(18), 0, 0, 0);
-        column.addView(content);
-        contents[index] = content;
-        return content;
-    }
-
-    private void header(int index, String name, String summary) {
-        SpannableString text = new SpannableString((open == index ? "▾  " : "▸  ") + name + "\n" + summary);
-        int from = text.length() - summary.length();
-        text.setSpan(new RelativeSizeSpan(0.8f), from, text.length(), 0);
-        text.setSpan(new ForegroundColorSpan(LauncherStyle.GRAY), from, text.length(), 0);
-        headers[index].setText(text);
-        headers[index].setGravity(Gravity.CENTER_VERTICAL);
-        contents[index].setVisibility(open == index ? View.VISIBLE : View.GONE);
     }
 
     @Override
@@ -173,33 +135,35 @@ public final class LauncherActivity extends Activity implements InputManager.Inp
                 : ready ? label("Vigilante 8 (USA) · ROM verificada", "Vigilante 8 (USA) · ROM verified")
                 : label("Elige tu ROM de Vigilante 8 (USA) en formato .z64.",
                         "Choose your Vigilante 8 (USA) ROM in .z64 format."));
+        working.setIndeterminate(busy);
+        working.setVisibility(busy ? View.VISIBLE : View.INVISIBLE);
         play.setEnabled(!busy);
         play.setText(ready ? label("Jugar", "Play") : label("Seleccionar ROM", "Select ROM"));
         multiplayer.setEnabled(!busy && ready);
         multiplayer.setText(label("Multijugador", "Multiplayer"));
-        select.setEnabled(!busy);
-        select.setText(ready ? label("Cambiar ROM", "Change ROM") : label("Seleccionar ROM", "Select ROM"));
         sequel.setText("Vigilante 8: 2nd Offense  ·  " + label("Próximamente", "Coming soon"));
-        language.setText(label("Idioma · Español", "Language · English"));
-        aspect.setText(prefs.isWidescreen() ? label("Pantalla · Completa", "Screen · Full")
-                : label("Pantalla · 4:3", "Screen · 4:3"));
-        frameRate.setText(prefs.isClassic() ? label("FPS · Clásico", "FPS · Classic") : "FPS · 60");
+        String screen = prefs.isWidescreen() ? label("Completa", "Full") : "4:3";
         String[] sizes = {"320 × 240", "640 × 480", "HD 2×"};
-        quality.setText(label("Resolución · ", "Resolution · ") + sizes[prefs.getDetail()]);
-        profile.setText(label("Perfil · ", "Profile · ") + profileName());
+        profile.set(label("Perfil", "Profile"), "", profileName());
+        aspect.set(label("Pantalla", "Screen"), "", screen);
+        frameRate.set("FPS", "", prefs.isClassic() ? label("Clásico", "Classic") : "60");
+        quality.set(label("Resolución", "Resolution"), "", sizes[prefs.getDetail()]);
         String mode = label("Automático", "Auto");
         if (prefs.getTouchMode() == LauncherPrefs.TOUCH_ALWAYS) mode = label("Siempre", "Always");
         if (prefs.getTouchMode() == LauncherPrefs.TOUCH_HIDDEN) mode = label("Oculto", "Hidden");
-        controlSettings.setText(label("Configurar controles", "Control settings"));
-        layout.setText(prefs.isWidescreen() ? label("Mover HUD y botones", "Move HUD and buttons")
-                : label("Mover botones", "Move buttons"));
-        touch.setText(label("Botones táctiles · ", "Touch buttons · ") + mode);
+        touch.set(label("Botones táctiles", "Touch buttons"), "", mode);
+        layout.set(prefs.isWidescreen() ? label("Mover HUD y botones", "Move HUD and buttons")
+                : label("Mover botones", "Move buttons"), "", "");
+        controlSettings.set(label("Configurar controles", "Control settings"), "", "");
+        language.set(label("Idioma", "Language"), "", label("Español", "English"));
+        select.setEnabled(!busy);
+        select.set("ROM", "", ready ? label("Cambiar…", "Change…") : label("Seleccionar…", "Select…"));
         heading.setText(label("Configuración", "Settings"));
-        header(0, label("Gráficos", "Graphics"), profileName() + "  ·  " + (prefs.isWidescreen()
+        sections[0].header.set(label("Gráficos", "Graphics"), profileName() + "  ·  " + (prefs.isWidescreen()
                 ? label("Pantalla completa", "Full screen") : "4:3") + "  ·  " + (prefs.isClassic()
-                ? label("FPS clásico", "Classic FPS") : "60 FPS"));
-        header(1, label("Controles", "Controls"), label("Pantalla táctil, mando y HUD", "Touch screen, gamepad and HUD"));
-        header(2, "General", label("Idioma y ROM", "Language and ROM"));
+                ? label("FPS clásico", "Classic FPS") : "60 FPS"), "");
+        sections[1].header.set(label("Controles", "Controls"), label("Pantalla táctil, mando y HUD", "Touch screen, gamepad and HUD"), "");
+        sections[2].header.set("General", label("Idioma y ROM", "Language and ROM"), "");
     }
 
     private String profileName() {
@@ -322,9 +286,7 @@ public final class LauncherActivity extends Activity implements InputManager.Inp
     public boolean onKeyDown(int keyCode, KeyEvent event) {
         if (keyCode == KeyEvent.KEYCODE_BUTTON_START || keyCode == KeyEvent.KEYCODE_BUTTON_A) {
             if (event.getRepeatCount() == 0) {
-                View focus = getCurrentFocus();
-                if (keyCode == KeyEvent.KEYCODE_BUTTON_A && focus instanceof Button) focus.performClick();
-                else launch(GameActivity.class);
+                if (keyCode != KeyEvent.KEYCODE_BUTTON_A || !LauncherStyle.pressFocus(this)) launch(GameActivity.class);
             }
             return true;
         }

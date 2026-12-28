@@ -1,7 +1,7 @@
 package com.v8recomp.launcher;
 
 import android.app.Activity;
-import android.app.AlertDialog;
+import android.content.Context;
 import android.content.Intent;
 import android.content.res.ColorStateList;
 import android.graphics.Bitmap;
@@ -15,7 +15,6 @@ import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
-import android.text.InputFilter;
 import android.text.InputType;
 import android.text.SpannableString;
 import android.text.style.ForegroundColorSpan;
@@ -25,7 +24,6 @@ import android.view.MotionEvent;
 import android.view.ScaleGestureDetector;
 import android.view.View;
 import android.view.WindowManager;
-import android.view.inputmethod.EditorInfo;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
@@ -52,13 +50,18 @@ public final class CarActivity extends Activity {
     private LinearLayout rows;
     private TextView title, note;
     private Button[] tabs;
-    private Button save;
+    private ScrollView scroll;
     private int section, picking;
     private boolean busy, changed, tracks;
     private String notice = "", shape = "";
     private AudioTrack track;
 
     private interface Task { byte[] run(); }
+
+    @Override
+    protected void attachBaseContext(Context base) {
+        super.attachBaseContext(LauncherStyle.fitted(base));
+    }
 
     @Override
     protected void onCreate(Bundle state) {
@@ -80,89 +83,75 @@ public final class CarActivity extends Activity {
     }
 
     private void build(String[] names) {
-        WindowManager.LayoutParams window = getWindow().getAttributes();
-        window.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
-        getWindow().setAttributes(window);
         style.immersive();
         LinearLayout screen = new LinearLayout(this);
-        screen.setBackgroundColor(LauncherStyle.INK);
-        screen.setOnApplyWindowInsetsListener((v, insets) -> {
-            int left = insets.getDisplayCutout() == null ? 0 : insets.getDisplayCutout().getSafeInsetLeft();
-            int right = insets.getDisplayCutout() == null ? 0 : insets.getDisplayCutout().getSafeInsetRight();
-            v.setPadding(Math.max(style.dp(10), left), style.dp(8), Math.max(style.dp(10), right), style.dp(8));
-            return insets;
-        });
+        screen.setBackgroundColor(LauncherStyle.SIDE);
+        style.margins(screen, 14, 10);
 
-        LinearLayout left = new LinearLayout(this);
-        left.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout left = style.vertical();
         view = new CarView();
         left.addView(view, new LinearLayout.LayoutParams(-1, 0, 1));
         note = style.text(12, LauncherStyle.GRAY);
         note.setGravity(Gravity.CENTER);
-        note.setPadding(0, style.dp(4), 0, 0);
-        left.addView(note);
+        note.setMinLines(1);
+        note.setMaxLines(3);
+        note.setPadding(0, style.dp(5), 0, style.dp(5));
+        left.addView(note, new LinearLayout.LayoutParams(-1, -2));
         LinearLayout buttons = new LinearLayout(this);
-        save = style.button(buttons, true, v -> work(CarEditor::nativeSave, tracks ? style.label("Guardada. Ya está en el menú de escenarios.",
+        Button save = style.shared(buttons, style.label("Guardar", "Save"), 42, 16, v -> work(CarEditor::nativeSave, tracks ? style.label("Guardada. Ya está en el menú de escenarios.",
                 "Saved. It's already in the menu of arenas.") : style.label("Guardado. Ya está en el selector del juego.",
                 "Saved. It's already in the selection screen of the game.")));
-        save.setText(style.label("Guardar", "Save"));
-        Button back = style.button(buttons, false, v -> onBackPressed());
-        back.setText(style.label("Volver", "Back"));
+        save.setBackground(style.pressable(LauncherStyle.AMBER));
+        save.setTextColor(LauncherStyle.INK);
+        ((LinearLayout.LayoutParams) save.getLayoutParams()).weight = 1.35f;
+        style.shared(buttons, style.label("Volver", "Back"), 42, 15, v -> onBackPressed());
+        if (tracks) style.shared(buttons, style.label("Deshacer", "Undo"), 42, 15, v -> work(() -> CarEditor.nativePress(CarEditor.UNDO), ""));
         String id = getIntent().getStringExtra(EXTRA_CAR);
-        Button remove = style.button(buttons, false, v -> ask(style.label("Se borrará del teléfono.", "It will be deleted from the phone."), style.label("Borrar", "Delete"), () -> {
-            CarEditor.nativeRemove(CarEditor.bytes(getExternalFilesDir(tracks ? "tracks" : "cars").getAbsolutePath()), CarEditor.bytes(id));
-            finish();
-        }));
-        remove.setText(style.label("Borrar", "Delete"));
-        remove.setVisibility(id == null ? View.GONE : View.VISIBLE);
-        Button undo = style.button(buttons, false, v -> work(() -> CarEditor.nativePress(CarEditor.UNDO), ""));
-        undo.setText(style.label("Deshacer", "Undo"));
-        undo.setVisibility(tracks ? View.VISIBLE : View.GONE);
-        for (Button button : new Button[]{save, back, remove, undo}) {
-            LinearLayout.LayoutParams place = new LinearLayout.LayoutParams(0, style.dp(44), 1);
-            place.setMargins(0, style.dp(4), style.dp(6), 0);
-            button.setMinHeight(0);
-            button.setTextSize(15);
-            button.setPadding(style.dp(4), 0, style.dp(4), 0);
-            button.setLayoutParams(place);
+        if (id != null) {
+            style.shared(buttons, style.label("Borrar", "Delete"), 42, 15, v -> ask(style.label("Se borrará del teléfono.", "It will be deleted from the phone."), style.label("Borrar", "Delete"), () -> {
+                CarEditor.nativeRemove(CarEditor.bytes(getExternalFilesDir(tracks ? "tracks" : "cars").getAbsolutePath()), CarEditor.bytes(id));
+                finish();
+            }));
         }
-        left.addView(buttons);
-        LinearLayout.LayoutParams wide = new LinearLayout.LayoutParams(0, -1, 1.2f);
-        wide.rightMargin = style.dp(10);
+        left.addView(buttons, new LinearLayout.LayoutParams(-1, -2));
+        LinearLayout.LayoutParams wide = new LinearLayout.LayoutParams(0, -1, 1.25f);
+        wide.rightMargin = style.dp(14);
         screen.addView(left, wide);
 
-        LinearLayout right = new LinearLayout(this);
-        right.setOrientation(LinearLayout.VERTICAL);
-        title = style.title(right, "", 22);
-        title.setSingleLine();
+        LinearLayout right = style.vertical(), top = style.vertical();
+        top.setPadding(0, 0, style.dp(8), 0); // As wide as the rows
+        right.addView(top);
+        title = style.title(top, "", 22);
         tabs = new Button[names.length];
         LinearLayout line = null;
+        int across = (names.length + 1) / 2; // Two lines
         for (int i = 0; i < names.length; i++) {
-            if (i == 0 || (i == 4 && names.length > 5)) right.addView(line = new LinearLayout(this));
+            if (i % across == 0) {
+                line = new LinearLayout(this);
+                LinearLayout.LayoutParams place = new LinearLayout.LayoutParams(-1, -2);
+                place.topMargin = style.dp(6);
+                top.addView(line, place);
+            }
             int index = i;
-            tabs[i] = style.button(line, false, v -> {
+            tabs[i] = style.shared(line, names[i], 34, 13, v -> {
+                if (section == index) return;
                 section = index;
                 notice = "";
                 refresh();
+                scroll.scrollTo(0, 0);
+                style.enter(rows, 14);
             });
-            tabs[i].setText(names[i]);
-            tabs[i].setTextSize(12);
-            tabs[i].setSingleLine();
-            tabs[i].setMinHeight(0);
-            tabs[i].setMinWidth(0);
-            tabs[i].setMinimumWidth(0);
-            tabs[i].setPadding(style.dp(2), 0, style.dp(2), 0);
-            LinearLayout.LayoutParams place = new LinearLayout.LayoutParams(0, style.dp(34), 1);
-            place.setMargins(0, style.dp(4), style.dp(4), 0);
-            tabs[i].setLayoutParams(place);
         }
-        ScrollView scroll = new ScrollView(this);
-        rows = new LinearLayout(this);
-        rows.setOrientation(LinearLayout.VERTICAL);
+        scroll = style.scroll();
+        rows = style.vertical();
+        rows.setPadding(0, style.dp(3), 0, style.dp(8));
         scroll.addView(rows);
-        right.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
+        LinearLayout.LayoutParams place = new LinearLayout.LayoutParams(-1, 0, 1);
+        place.topMargin = style.dp(5);
+        right.addView(scroll, place);
         screen.addView(right, new LinearLayout.LayoutParams(0, -1, 1));
         setContentView(screen);
+        style.enter(right, 14);
     }
 
     @Override
@@ -192,9 +181,7 @@ public final class CarActivity extends Activity {
     }
 
     private void ask(String question, String yes, Runnable action) {
-        if (busy) return;
-        new AlertDialog.Builder(this).setMessage(question).setPositiveButton(yes, (d, w) -> action.run())
-                .setNegativeButton(style.label("Cancelar", "Cancel"), null).show();
+        if (!busy) style.ask(question, null, yes, action);
     }
 
     /** Does something in another thread. done: what to say when it goes well. */
@@ -222,7 +209,7 @@ public final class CarActivity extends Activity {
         note.setText(notice.isEmpty() ? head[1] : notice);
         note.setTextColor(notice.isEmpty() ? LauncherStyle.GRAY : LauncherStyle.AMBER);
         changed = head[2].equals("1");
-        for (int i = 0; i < tabs.length; i++) tabs[i].setTextColor(i == section ? LauncherStyle.AMBER : LauncherStyle.WHITE);
+        for (int i = 0; i < tabs.length; i++) style.choose(tabs[i], i == section);
         // The same rows only change their texts, so that the button that is being pressed stays there.
         StringBuilder now = new StringBuilder().append(section);
         for (int i = 1; i < lines.length; i++) {
@@ -242,8 +229,9 @@ public final class CarActivity extends Activity {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setBackground(style.surface(0xff292e34, 0xff292e34));
+        box.setPadding(0, 0, style.dp(5), 0);
         LinearLayout.LayoutParams place = new LinearLayout.LayoutParams(-1, -2);
-        place.setMargins(0, style.dp(5), style.dp(4), 0);
+        place.topMargin = style.dp(6);
         rows.addView(box, place);
         LinearLayout line = new LinearLayout(this);
         line.setGravity(Gravity.CENTER_VERTICAL);
@@ -253,7 +241,7 @@ public final class CarActivity extends Activity {
         name.setStateListAnimator(null); // Without a shadow over its box
         name.setTextSize(14);
         name.setMinHeight(style.dp(44));
-        name.setPadding(style.dp(12), 0, style.dp(4), 0);
+        name.setPadding(style.dp(12), style.dp(3), style.dp(4), style.dp(3));
         name.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
         if ((row.can & CarEditor.STEP) != 0) {
             small(line, "−", 40, v -> work(() -> CarEditor.nativeStep(row.id, -1), ""), true);
@@ -295,14 +283,14 @@ public final class CarActivity extends Activity {
     private void small(LinearLayout line, String text, int width, View.OnClickListener action, boolean repeat) {
         Button button = style.button(line, false, action);
         button.setText(text);
-        if (text.length() > 1) button.setTextSize(13);
         button.setMinWidth(0);
         button.setMinimumWidth(0);
         button.setMinHeight(0);
         button.setPadding(0, 0, 0, 0);
-        button.setBackground(style.surface(0xff3a424c, 0xff3a424c));
+        button.setBackground(style.pressable(LauncherStyle.SMALL));
+        style.fit(button, text.length() > 1 ? 13 : 16);
         LinearLayout.LayoutParams place = new LinearLayout.LayoutParams(style.dp(width), style.dp(36));
-        place.setMargins(0, 0, style.dp(5), 0);
+        place.leftMargin = style.dp(5);
         button.setLayoutParams(place);
         if (!repeat) return;
         button.setOnLongClickListener(v -> {
@@ -325,19 +313,12 @@ public final class CarActivity extends Activity {
     }
 
     private void type(CarEditor.Row row) {
-        EditText input = new EditText(this);
-        input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_WORDS);
-        input.setFilters(new InputFilter[]{new InputFilter.LengthFilter(24)});
-        input.setSingleLine();
-        input.setHint(row.name);
-        input.setImeOptions(EditorInfo.IME_ACTION_DONE | EditorInfo.IME_FLAG_NO_EXTRACT_UI);
-        AlertDialog dialog = new AlertDialog.Builder(this).setTitle(row.name).setView(input)
-                .setPositiveButton(style.label("Aceptar", "OK"), (d, w) -> {
-                    byte[] text = CarEditor.bytes(input.getText().toString());
-                    work(() -> CarEditor.nativeType(row.id, text), "");
-                }).setNegativeButton(style.label("Cancelar", "Cancel"), null).show();
-        input.setOnEditorActionListener((v, action, event) -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick());
-        input.requestFocus();
+        boolean named = row.name.equals(style.label("Nombre", "Name"));
+        EditText field = style.field(named ? title.getText().toString() : "", row.value, 24, InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_WORDS);
+        style.ask(row.name, field, style.label("Aceptar", "OK"), () -> {
+            byte[] text = CarEditor.bytes(field.getText().toString());
+            work(() -> CarEditor.nativeType(row.id, text), "");
+        });
     }
 
     private void pick(int row) {

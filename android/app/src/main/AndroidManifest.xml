@@ -20,7 +20,7 @@
         android:icon="@mipmap/ic_launcher"
         android:allowBackup="false"
         android:hardwareAccelerated="true"
-        android:theme="@android:style/Theme.Material.NoActionBar">
+        android:theme="@style/Launcher">
         <!-- Allows measuring with simpleperf over USB in normal builds. -->
         <profileable android:shell="true" />
 
@@ -72,6 +72,7 @@
 
         <activity
             android:name=".GameActivity"
+            android:theme="@android:style/Theme.Material.NoActionBar"
             android:exported="false"
             android:process=":game"
             android:screenOrientation="sensorLandscape"

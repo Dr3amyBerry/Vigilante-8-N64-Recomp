@@ -1,7 +1,7 @@
 package com.v8recomp.launcher;
 
 import android.app.Activity;
-import android.app.AlertDialog;
+import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.net.wifi.WifiManager;
@@ -9,14 +9,15 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
-import android.text.InputFilter;
 import android.text.InputType;
+import android.view.Gravity;
 import android.view.KeyEvent;
+import android.view.View;
 import android.view.WindowManager;
-import android.view.inputmethod.EditorInfo;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
+import android.widget.ProgressBar;
 import android.widget.TextView;
 
 import java.io.File;
@@ -29,6 +30,7 @@ import java.util.List;
  */
 public final class LobbyActivity extends Activity {
     private static final int REFRESH_MS = 250;
+    private static final int SEATS = 4;
     // Values of State and Reason in v8_net.h
     private static final int SEARCHING = 1, JOINING = 2, WAITING = 3, READY = 4, FAILED = 5;
     private static final int NO_ANSWER = 1, FULL = 2, PLAYING = 3, OTHER_VERSION = 4, CLOSED = 5, RETURN = 6;
@@ -45,7 +47,15 @@ public final class LobbyActivity extends Activity {
     private LinearLayout list;
     private TextView heading, message;
     private Button start;
+    private LauncherStyle.Row nameRow;
+    private ProgressBar sharing;
+    private String listed = "";
     private int percent = 100, cars, refused; // Of what is shared before the match
+
+    @Override
+    protected void attachBaseContext(Context base) {
+        super.attachBaseContext(LauncherStyle.fitted(base));
+    }
 
     @Override
     protected void onCreate(Bundle state) {
@@ -104,50 +114,26 @@ public final class LobbyActivity extends Activity {
         return style.label(es, en);
     }
 
-    private EditText field(String value, int length, int type) {
-        EditText field = new EditText(this);
-        field.setSingleLine(true);
-        field.setInputType(type);
-        field.setFilters(new InputFilter[]{new InputFilter.LengthFilter(length)});
-        field.setImeOptions(EditorInfo.IME_FLAG_NO_EXTRACT_UI | EditorInfo.IME_ACTION_DONE);
-        field.setText(value);
-        field.setSelection(field.length());
-        return field;
-    }
-
     // ---------- Rooms of the network ----------
 
     private void showSearch() {
         inRoom = false;
-        shown = "";
-        LinearLayout row = style.screen();
-        LinearLayout left = style.column(row, 1.15f);
-        style.title(left, label("MULTIJUGADOR", "MULTIPLAYER"), 34);
-        TextView subtitle = style.text(14, LauncherStyle.AMBER);
-        subtitle.setText(label("Red local o zona Wi-Fi", "Local network or hotspot"));
-        left.addView(subtitle);
-        Button nameButton = style.button(left, false, v -> askName());
-        nameButton.setText(label("Tu nombre · ", "Your name · ") + name);
-        Button create = style.button(left, true, v -> open(""));
+        shown = listed = "";
+        style.screen();
+        style.title(style.left, label("MULTIJUGADOR", "MULTIPLAYER"), 32);
+        style.text(style.left, label("Red local o zona Wi-Fi", "Local network or hotspot"), 13, LauncherStyle.AMBER, 0)
+                .setPadding(0, 0, 0, style.dp(4));
+        Button create = style.button(style.left, true, v -> open(""));
         create.setText(label("Crear sala", "Create room"));
-        Button address = style.button(left, false, v -> askAddress());
-        address.setText(label("Unirse con dirección", "Join with an address"));
-        Button back = style.button(left, false, v -> finish());
+        nameRow = style.new Row(style.left, false, v -> askName());
+        nameRow.set(name, label("Tu nombre", "Your name"), "");
+        style.new Row(style.left, false, v -> askAddress()).set(label("Unirse con dirección", "Join with an address"), "", "");
+        Button back = style.button(style.left, false, v -> finish());
         back.setText(label("Volver", "Back"));
-        for (Button button : new Button[]{nameButton, create, address, back}) {
-            style.narrow(button);
-            button.setMinWidth(style.dp(250));
-        }
-        LinearLayout right = style.column(row, 1);
-        heading = style.text(18, LauncherStyle.AMBER);
-        heading.setText(label("Salas en tu red", "Rooms in your network"));
-        right.addView(heading);
-        list = new LinearLayout(this);
-        list.setOrientation(LinearLayout.VERTICAL);
-        right.addView(list);
-        message = style.text(13, LauncherStyle.GRAY);
-        message.setPadding(0, style.dp(10), 0, 0);
-        right.addView(message);
+        heading = style.heading(label("Salas en tu red", "Rooms in your network"));
+        list = style.vertical();
+        style.right.addView(list);
+        message = style.text(style.right, "", 13, LauncherStyle.GRAY, 8);
         create.requestFocus();
         if (!NativeBridge.nativeRoomSearch(name)) {
             notice = label("No se pudo usar la red.", "The network could not be used.");
@@ -155,19 +141,19 @@ public final class LobbyActivity extends Activity {
     }
 
     private void askName() {
-        EditText field = field(name, 16, InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
-        ask(label("Tu nombre", "Your name"), field, () -> {
+        EditText field = style.field(name, "", 16, InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        style.ask(label("Tu nombre", "Your name"), field, label("Aceptar", "OK"), () -> {
             String value = field.getText().toString().trim();
             name = value.isEmpty() ? Build.MODEL : value;
             prefs.edit().putString("name", name).apply();
-            showSearch();
+            nameRow.set(name, label("Tu nombre", "Your name"), "");
+            NativeBridge.nativeRoomSearch(name);
         });
     }
 
     private void askAddress() {
-        EditText field = field(prefs.getString("address", ""), 15, InputType.TYPE_CLASS_PHONE);
-        field.setHint("192.168.1.5");
-        ask(label("Dirección que muestra la sala", "Address shown in the room"), field, () -> {
+        EditText field = style.field(prefs.getString("address", ""), "192.168.1.5", 15, InputType.TYPE_CLASS_PHONE);
+        style.ask(label("Dirección que muestra la sala", "Address shown in the room"), field, label("Aceptar", "OK"), () -> {
             String value = field.getText().toString().trim();
             if (!value.matches("\\d{1,3}(\\.\\d{1,3}){3}")) {
                 notice = label("Esa dirección no es válida.", "That address isn't valid.");
@@ -176,20 +162,6 @@ public final class LobbyActivity extends Activity {
             prefs.edit().putString("address", value).apply();
             open(value);
         });
-    }
-
-    private void ask(String title, EditText field, Runnable accept) {
-        AlertDialog dialog = new AlertDialog.Builder(this).setTitle(title).setView(field)
-                .setPositiveButton(label("Aceptar", "OK"), (d, which) -> accept.run())
-                .setNegativeButton(label("Cancelar", "Cancel"), null).create();
-        dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE);
-        field.setOnEditorActionListener((view, action, event) -> {
-            dialog.dismiss();
-            accept.run();
-            return true;
-        });
-        dialog.show();
-        field.requestFocus();
     }
 
     // ---------- One room ----------
@@ -205,29 +177,24 @@ public final class LobbyActivity extends Activity {
             return;
         }
         inRoom = true;
-        shown = "";
-        LinearLayout row = style.screen();
-        LinearLayout left = style.column(row, 1.15f);
-        style.title(left, host ? label("TU SALA", "YOUR ROOM") : label("SALA", "ROOM"), 34);
-        message = style.text(14, LauncherStyle.GRAY);
-        message.setPadding(0, style.dp(6), 0, style.dp(6));
-        left.addView(message);
+        shown = listed = "";
+        style.screen();
+        style.title(style.left, host ? label("TU SALA", "YOUR ROOM") : label("SALA", "ROOM"), 32);
         start = null;
         if (host) {
-            start = style.button(left, true, v -> NativeBridge.nativeRoomBegin());
+            style.text(style.left, label("Dirección: ", "Address: ") + NativeBridge.nativeRoomAddresses(), 13, LauncherStyle.AMBER, 0)
+                    .setPadding(0, 0, 0, style.dp(4));
+            start = style.button(style.left, true, v -> NativeBridge.nativeRoomBegin());
             start.setText(label("Empezar partida", "Start match"));
             start.setEnabled(false);
-            style.narrow(start);
         }
-        Button leave = style.button(left, false, v -> showSearch());
+        Button leave = style.button(style.left, false, v -> showSearch());
         leave.setText(host ? label("Cerrar sala", "Close room") : label("Salir de la sala", "Leave room"));
-        style.narrow(leave);
-        LinearLayout right = style.column(row, 1);
-        heading = style.text(18, LauncherStyle.AMBER);
-        right.addView(heading);
-        list = new LinearLayout(this);
-        list.setOrientation(LinearLayout.VERTICAL);
-        right.addView(list);
+        message = style.text(style.left, "", 13, LauncherStyle.WHITE, 12);
+        sharing = style.progress(style.left);
+        heading = style.heading("");
+        list = style.vertical();
+        style.right.addView(list);
         leave.requestFocus();
         update();
     }
@@ -277,49 +244,45 @@ public final class LobbyActivity extends Activity {
         shown = text;
     }
 
+    /** Only when it's another text: this is called several times each second. */
+    private void say(String text) {
+        if (!text.contentEquals(message.getText())) message.setText(text);
+    }
+
     private void updateSearch(List<String[]> rows, boolean changed) {
-        message.setText(!notice.isEmpty() ? notice : !rows.isEmpty() ? "" : label(
+        say(!notice.isEmpty() ? notice : !rows.isEmpty() ? "" : label(
                 "Buscando… Todos tienen que estar en el mismo Wi-Fi. Sin router, activa la zona Wi-Fi de un teléfono y conecta los demás a ella.",
                 "Searching… Everybody has to be in the same Wi-Fi. Without a router, turn on the hotspot of a phone and connect the others to it."));
+        int color = notice.isEmpty() ? LauncherStyle.GRAY : LauncherStyle.AMBER;
+        if (message.getCurrentTextColor() != color) message.setTextColor(color);
         if (!changed) return;
+        View focus = list.getFocusedChild();
+        String chosen = focus == null ? "" : (String) focus.getTag();
         list.removeAllViews();
         for (String[] room : rows) {
             if (room.length < 6) continue;
             int reason = Integer.parseInt(room[4]);
-            Button button = style.button(list, false, v -> open(room[1]));
-            button.setText(room[5] + "  ·  " + room[2] + "/" + room[3] + (reason == 0 ? "" : "\n" + problem(reason)));
-            button.setEnabled(reason == 0 || reason == RETURN);
+            LauncherStyle.Row view = style.new Row(list, false, v -> open(room[1]));
+            view.set(room[5], problem(reason), room[2] + " / " + room[3]);
+            view.setEnabled(reason == 0 || reason == RETURN);
+            view.setTag(room[1]);
+            if (chosen.equals(room[1])) view.requestFocus();
         }
     }
 
     private void updateRoom(int state, List<String[]> rows, boolean changed) {
         if (!changed) return;
-        heading.setText(label("Jugadores · ", "Players · ") + rows.size());
-        list.removeAllViews();
-        for (String[] player : rows) {
-            if (player.length < 4) continue;
-            boolean local = player[2].equals("1");
-            TextView view = style.text(17, local ? LauncherStyle.AMBER : LauncherStyle.WHITE);
-            view.setText((Integer.parseInt(player[1]) + 1) + "   " + player[3] + (local ? label("  (tú)", "  (you)") : ""));
-            view.setBackground(style.surface(0xff292e34, 0xff292e34));
-            view.setPadding(style.dp(14), style.dp(11), style.dp(14), style.dp(11));
-            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
-            params.topMargin = style.dp(8);
-            list.addView(view, params);
-        }
-        String about = cars == 0 ? "" : label("Coches y pistas propios en esta sala · ", "Custom cars and tracks in this room · ") + cars;
-        if (refused > 0) {
-            about += (about.isEmpty() ? "" : "\n") + refused + label(" no se pueden usar: no son válidos o pesan demasiado.",
-                    " can't be used: they aren't valid or are too big.");
-        }
-        if (!about.isEmpty()) {
-            TextView view = style.text(14, LauncherStyle.GRAY);
-            view.setText(about);
-            view.setPadding(0, style.dp(10), 0, 0);
-            list.addView(view);
+        heading.setText(label("Jugadores  ·  ", "Players  ·  ") + rows.size() + " / " + SEATS);
+        StringBuilder now = new StringBuilder().append(cars).append(' ').append(refused);
+        for (String[] player : rows) now.append('\n').append(String.join("\t", player));
+        if (!now.toString().equals(listed)) {
+            listed = now.toString();
+            showPlayers(rows);
         }
         boolean busy = percent < 100 && rows.size() > 1;
-        String sharing = label("Compartiendo coches y pistas… ", "Sharing cars and tracks… ") + percent + " %";
+        String progress = label("Compartiendo coches y pistas… ", "Sharing cars and tracks… ") + percent + " %";
+        sharing.setVisibility(busy ? View.VISIBLE : View.INVISIBLE);
+        sharing.setProgress(percent, true);
         if (host) {
             boolean enough = rows.size() > 1 && !busy;
             if (enough && !start.isEnabled()) {
@@ -327,13 +290,41 @@ public final class LobbyActivity extends Activity {
                 start.requestFocus();
             }
             start.setEnabled(enough);
-            message.setText((busy ? sharing : enough ? label("Empieza cuando estén todos.", "Start when everybody is here.")
-                    : label("Esperando jugadores…", "Waiting for players…"))
-                    + "\n" + label("Dirección: ", "Address: ") + NativeBridge.nativeRoomAddresses());
+            message.setText(busy ? progress : enough ? label("Empieza cuando estén todos.", "Start when everybody is here.")
+                    : label("Esperando jugadores…", "Waiting for players…"));
         } else {
-            message.setText(busy ? sharing : state == WAITING ? label("Empieza el dueño de la sala.", "The owner of the room starts the match.")
+            message.setText(busy ? progress : state == WAITING ? label("Empieza el dueño de la sala.", "The owner of the room starts the match.")
                     : label("Conectando…", "Connecting…"));
         }
+    }
+
+    /** One place for each player, also for the ones that can still come. */
+    private void showPlayers(List<String[]> rows) {
+        list.removeAllViews();
+        for (int i = 0; i < SEATS; i++) {
+            String[] player = i < rows.size() && rows.get(i).length >= 4 ? rows.get(i) : null;
+            LauncherStyle.Row view = style.new Row(list, false, null);
+            if (player == null) {
+                view.set(label("Sitio libre", "Free place"), "", "");
+                view.name.setTextColor(LauncherStyle.DIM);
+                view.setBackground(style.surface(0, LauncherStyle.SMALL));
+                continue;
+            }
+            view.set(player[3], "", player[2].equals("1") ? label("Tú", "You") : "");
+            TextView number = style.text(14, LauncherStyle.INK);
+            number.setText(String.valueOf(Integer.parseInt(player[1]) + 1));
+            number.setGravity(Gravity.CENTER);
+            number.setBackground(style.surface(LauncherStyle.AMBER, LauncherStyle.AMBER));
+            LinearLayout.LayoutParams place = new LinearLayout.LayoutParams(style.dp(28), style.dp(28));
+            place.rightMargin = style.dp(12);
+            view.addView(number, 0, place);
+        }
+        String about = cars == 0 ? "" : label("Coches y pistas propios en esta sala: ", "Custom cars and tracks in this room: ") + cars;
+        if (refused > 0) {
+            about += (about.isEmpty() ? "" : "\n") + refused + label(" no se pueden usar: no son válidos o pesan demasiado.",
+                    " can't be used: they aren't valid or are too big.");
+        }
+        if (!about.isEmpty()) style.text(list, about, 13, LauncherStyle.GRAY, 10);
     }
 
     private void play() {
@@ -346,8 +337,8 @@ public final class LobbyActivity extends Activity {
 
     @Override
     public boolean onKeyDown(int keyCode, KeyEvent event) {
-        if (keyCode == KeyEvent.KEYCODE_BUTTON_A && getCurrentFocus() instanceof Button) {
-            if (event.getRepeatCount() == 0) getCurrentFocus().performClick();
+        if (keyCode == KeyEvent.KEYCODE_BUTTON_A) {
+            if (event.getRepeatCount() == 0) LauncherStyle.pressFocus(this);
             return true;
         }
         if (keyCode == KeyEvent.KEYCODE_BUTTON_B) {

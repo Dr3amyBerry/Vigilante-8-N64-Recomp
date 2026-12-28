@@ -1,41 +1,38 @@
 package com.v8recomp.launcher;
 
 import android.app.Activity;
+import android.content.Context;
+import android.content.res.ColorStateList;
 import android.os.Bundle;
-import android.view.Gravity;
 import android.view.InputDevice;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
-import android.view.WindowManager;
-import android.widget.Button;
 import android.widget.LinearLayout;
-import android.widget.ScrollView;
 import android.widget.SeekBar;
-import android.widget.TextView;
 
 /** Sensitivity of the sticks and what each button of the gamepad does. Every change is saved right away. */
 public final class ControlsActivity extends Activity {
-    private static final int AMBER = 0xffffb547;
-    private static final int WHITE = 0xfffff6e8;
-
     private LauncherPrefs prefs;
+    private LauncherStyle style;
     private boolean spanish;
     private int[] map;
     private int waiting = GamepadMap.NONE; // Action that takes the next button
     private int usedKey = KeyEvent.KEYCODE_UNKNOWN;
     private int heldAxes;
-    private final Button[] actions = new Button[GamepadMap.NUM_ACTIONS];
+    private final LauncherStyle.Row[] actions = new LauncherStyle.Row[GamepadMap.NUM_ACTIONS];
+
+    @Override
+    protected void attachBaseContext(Context base) {
+        super.attachBaseContext(LauncherStyle.fitted(base));
+    }
 
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
-        WindowManager.LayoutParams window = getWindow().getAttributes();
-        window.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
-        getWindow().setAttributes(window);
-        applyImmersiveMode();
         prefs = new LauncherPrefs(this);
         spanish = prefs.getLanguage() == NativeBridge.LANG_ES;
+        style = new LauncherStyle(this, spanish);
         map = prefs.getGamepadMap();
         buildUi();
     }
@@ -44,96 +41,70 @@ public final class ControlsActivity extends Activity {
         return spanish ? es : en;
     }
 
-    private int dp(int value) {
-        return Math.round(value * getResources().getDisplayMetrics().density);
-    }
-
-    private LinearLayout column(LinearLayout row) {
-        LinearLayout column = new LinearLayout(this);
-        column.setOrientation(LinearLayout.VERTICAL);
-        column.setPadding(dp(16), dp(12), dp(16), dp(12));
-        row.addView(column, new LinearLayout.LayoutParams(0, -2, 1));
-        return column;
-    }
-
-    private void addText(LinearLayout column, String content, int size, int color) {
-        TextView view = new TextView(this);
-        view.setText(content);
-        view.setTextSize(size);
-        view.setTextColor(color);
-        view.setPadding(0, dp(6), 0, dp(6));
-        column.addView(view);
-    }
-
-    private Button addButton(LinearLayout column, String content, View.OnClickListener action) {
-        Button button = new Button(this);
-        button.setAllCaps(false);
-        button.setText(content);
-        button.setTextColor(WHITE);
-        button.setOnClickListener(action);
-        column.addView(button, new LinearLayout.LayoutParams(-1, -2));
-        return button;
-    }
-
-    private void addSlider(LinearLayout column, String name, String key) {
+    private void addSlider(String name, String key) {
         int min = LauncherPrefs.sliderMin(key);
-        TextView title = new TextView(this);
-        title.setTextColor(WHITE);
-        title.setPadding(0, dp(10), 0, 0);
+        LinearLayout box = style.vertical();
+        box.setBackground(style.surface(0xff292e34, 0xff292e34));
+        box.setPadding(0, style.dp(4), 0, style.dp(4));
+        LinearLayout.LayoutParams place = new LinearLayout.LayoutParams(-1, -2);
+        place.topMargin = style.dp(7);
+        style.right.addView(box, place);
+        LauncherStyle.Row title = style.new Row(box, true, null);
+        title.setMinimumHeight(style.dp(30));
         SeekBar bar = new SeekBar(this);
+        bar.setProgressTintList(ColorStateList.valueOf(LauncherStyle.AMBER));
+        bar.setThumbTintList(ColorStateList.valueOf(LauncherStyle.AMBER));
         bar.setMax((LauncherPrefs.sliderMax(key) - min) / 5);
         bar.setProgress((prefs.getSlider(key) - min) / 5);
-        title.setText(name + " · " + (bar.getProgress() * 5 + min) + " %");
+        title.set(name, "", (bar.getProgress() * 5 + min) + " %");
         bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override
             public void onProgressChanged(SeekBar view, int progress, boolean fromUser) {
-                title.setText(name + " · " + (progress * 5 + min) + " %");
+                title.set(name, "", (progress * 5 + min) + " %");
                 if (fromUser) prefs.setSlider(key, progress * 5 + min);
             }
 
             @Override public void onStartTrackingTouch(SeekBar view) {}
             @Override public void onStopTrackingTouch(SeekBar view) {}
         });
-        column.addView(title);
-        column.addView(bar, new LinearLayout.LayoutParams(-1, dp(36)));
+        box.addView(bar, new LinearLayout.LayoutParams(-1, style.dp(34)));
+    }
+
+    private void addHeading(String content) {
+        if (style.right.getChildCount() > 0) style.right.addView(new View(this), new LinearLayout.LayoutParams(1, style.dp(16)));
+        style.heading(content);
     }
 
     private void buildUi() {
-        LinearLayout row = new LinearLayout(this);
-        row.setPadding(dp(24), 0, dp(24), 0);
-        LinearLayout left = column(row);
-        addText(left, label("Palanca y pantalla táctil", "Stick and touch screen"), 18, AMBER);
-        addSlider(left, label("Sensibilidad de la palanca táctil", "Touch stick sensitivity"), LauncherPrefs.TOUCH_SENSITIVITY);
-        addSlider(left, label("Visibilidad de los botones táctiles", "Touch button visibility"), LauncherPrefs.TOUCH_OPACITY);
-        addText(left, label("Mando", "Gamepad"), 18, AMBER);
-        addSlider(left, label("Sensibilidad de la palanca del mando", "Gamepad stick sensitivity"), LauncherPrefs.PAD_SENSITIVITY);
-        addSlider(left, label("Zona muerta", "Dead zone"), LauncherPrefs.PAD_DEADZONE);
-        addText(left, label("Sube la zona muerta si el coche gira solo.", "Raise the dead zone if the car turns by itself."), 13, 0xffc1c7cf);
-        addButton(left, label("Restablecer todo", "Reset everything"), v -> {
+        style.screen();
+        style.title(style.left, label("CONTROLES", "CONTROLS"), 32);
+        style.text(style.left, label("Los cambios se guardan solos", "Changes are saved by themselves"), 13, LauncherStyle.AMBER, 0)
+                .setPadding(0, 0, 0, style.dp(4));
+        style.button(style.left, false, v -> finish()).setText(label("Volver", "Back"));
+        style.button(style.left, false, v -> {
             prefs.resetControls();
             map = prefs.getGamepadMap();
             waiting = GamepadMap.NONE;
             buildUi();
-        });
-        addButton(left, label("Volver", "Back"), v -> finish());
+        }).setText(label("Restablecer todo", "Reset everything"));
+        style.bottom(label("Sube la zona muerta si el coche gira solo.", "Raise the dead zone if the car turns by itself."), LauncherStyle.DIM);
 
-        LinearLayout right = column(row);
-        addText(right, label("Botones del mando", "Gamepad buttons"), 18, AMBER);
-        addText(right, label("Toca una acción y pulsa el botón que quieras para ella.", "Tap an action and press the button you want for it."), 13, 0xffc1c7cf);
+        addHeading(label("Pantalla táctil", "Touch screen"));
+        addSlider(label("Sensibilidad de la palanca", "Stick sensitivity"), LauncherPrefs.TOUCH_SENSITIVITY);
+        addSlider(label("Visibilidad de los botones", "Button visibility"), LauncherPrefs.TOUCH_OPACITY);
+        addHeading(label("Mando", "Gamepad"));
+        addSlider(label("Sensibilidad de la palanca", "Stick sensitivity"), LauncherPrefs.PAD_SENSITIVITY);
+        addSlider(label("Zona muerta", "Dead zone"), LauncherPrefs.PAD_DEADZONE);
+        addHeading(label("Botones del mando", "Gamepad buttons"));
+        style.text(style.right, label("Toca una acción y pulsa el botón que quieras para ella.", "Tap an action and press the button you want for it."), 13, LauncherStyle.GRAY, 0);
         for (int i = 1; i < actions.length; i++) {
             int action = i;
-            actions[i] = addButton(right, "", v -> {
+            actions[i] = style.new Row(style.right, false, v -> {
                 waiting = (waiting == action) ? GamepadMap.NONE : action;
                 refresh();
             });
-            actions[i].setGravity(Gravity.CENTER_VERTICAL);
         }
         refresh();
-
-        ScrollView scroll = new ScrollView(this);
-        scroll.setBackgroundColor(0xff14171b);
-        scroll.addView(row);
-        setContentView(scroll);
     }
 
     private void refresh() {
@@ -141,8 +112,8 @@ public final class ControlsActivity extends Activity {
             String inputs = GamepadMap.inputNames(map, i);
             if (inputs.isEmpty()) inputs = label("sin asignar", "not set");
             if (i == waiting) inputs = label("pulsa un botón del mando…", "press a gamepad button…");
-            actions[i].setText(GamepadMap.actionName(i, spanish) + "   →   " + inputs);
-            actions[i].setTextColor(i == waiting ? AMBER : WHITE);
+            actions[i].set(GamepadMap.actionName(i, spanish), "", inputs);
+            actions[i].name.setTextColor(i == waiting ? LauncherStyle.AMBER : LauncherStyle.WHITE);
         }
     }
 
@@ -197,13 +168,6 @@ public final class ControlsActivity extends Activity {
     @Override
     public void onWindowFocusChanged(boolean focused) {
         super.onWindowFocusChanged(focused);
-        if (focused) applyImmersiveMode();
-    }
-
-    private void applyImmersiveMode() {
-        getWindow().getDecorView().setSystemUiVisibility(
-                View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY | View.SYSTEM_UI_FLAG_LAYOUT_STABLE
-                | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
-                | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_FULLSCREEN);
+        if (focused) style.immersive();
     }
 }
