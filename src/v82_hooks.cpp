@@ -441,3 +441,43 @@ namespace v8 {
     }
 #endif
 }
+
+// For tests: V8_WIN=2 wins every match. The game checks the cars every few seconds: from that check
+// on, it destroys a rival each time and meets the objectives of the quest, so that the whole campaign
+// can be seen in a few minutes. V8_WIN=-2 destroys the player instead.
+extern "C" void func_8014FF8C(uint8_t* rdram, recomp_context* ctx); // Destroys a car and tells it
+
+extern "C" void v8_hook_match_step(uint8_t* rdram, recomp_context* ctx) {
+    static const char* const text = std::getenv("V8_WIN");
+    if (text == nullptr) return;
+    static const int from = std::atoi(text);
+    constexpr gpr kSteps = (gpr)(int32_t)0x801FEF10;   // Checks since the match started
+    constexpr gpr kObjects = (gpr)(int32_t)0x801FEBC8;
+    constexpr gpr kQuest = (gpr)(int32_t)0x801F6B80;
+    const int step = MEM_W(0, kSteps);
+    if (step < std::abs(from)) return;
+    if (from > 0) {
+        MEM_B(0, kQuest) = MEM_B(2, kQuest) & 0x3F; // Objective B: what had to be destroyed
+        MEM_B(3, kQuest) = 0;                       // Objective A: how many objects are left
+    }
+    for (gpr node = MEM_W(0, kObjects); node != 0 && MEM_W(0, node) != 0; node = MEM_W(0, node)) {
+        const gpr object = MEM_W(8, node);
+        if (MEM_BU(8, object) != 2 || MEM_HU(0x1C, object) == 0) continue; // Only cars that are still running
+        if ((MEM_H(0xA, object) < 0) != (from < 0)) continue;              // Players have a negative number
+        fprintf(stderr, "[Win] check %d, car %d\n", step, MEM_H(0xA, object));
+        recomp_context call = *ctx;
+        call.r4 = object;
+        func_8014FF8C(rdram, &call);
+        break;
+    }
+}
+
+// The camera never goes below the ground, except when what it looks at is already below it (a tunnel).
+// But a wrecked car sinks a little into the ground, and then the camera that circles it at the end of
+// the match went under the hills. 0x10000 is one tile of the terrain; the wreck sinks about 0x1200.
+extern "C" gpr v8_hook_camera_ground(uint8_t* rdram, gpr camera, gpr target, gpr ground) {
+    constexpr uint32_t kCircling = 0x02000000;
+    const int64_t depth = (int64_t)(int32_t)target - (int32_t)ground; // Y grows downwards
+    const bool sunk = (MEM_W(4, camera) & kCircling) && depth >= 0 && depth < 0x4000;
+    return sunk ? (gpr)((int32_t)ground - 1) : target;
+}

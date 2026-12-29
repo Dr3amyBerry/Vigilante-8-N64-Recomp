@@ -10,21 +10,23 @@ Lo aprendido con el primer juego, ordenado para no repetir el camino. Salvo en �
 
 **El launcher es común a los dos juegos**, en Windows y en Android: arriba se elige el juego y cada uno recuerda su ROM.
 
-Comprobado con partidas automáticas de medio minuto o menos:
+Comprobado con partidas automáticas:
 
 - Avisos, logotipos, título, menús, selección de piloto y de rivales, pantalla de carga y demostración.
 - Partida arcade en las ocho arenas, a 60 FPS en el PC de pruebas y sin cierres.
 - Todos los modos hasta entrar en la partida: arcade, misión y supervivencia; versus, cooperativo y misión de dos; y pelea de cuatro, también a 60 FPS. Equipos y *Smear*, los otros dos modos de tres o cuatro jugadores, no se han probado.
+- **La campaña entera**, con dos pilotos: las ocho misiones seguidas, la ruta en el mapa y el final de cada uno con sus imágenes y su texto. Se ganó con el interruptor `V8_WIN`, que destruye a los rivales; nadie la ha ganado jugando.
+- Perder, repetir y volver al menú; los resultados de arcade y supervivencia; y una partida de siete minutos en Harbor, siempre a 60 FPS y sin cortes de sonido.
+- El usuario ha jugado una partida completa con un mando en Windows, y fue bien.
 - Menú de pausa, salida al título y páginas de opciones: estado, memoria, dificultad, mandos.
 - Pantalla ancha: terreno, objetos, cielo, agua y destellos llegan a los lados, también con la pantalla partida. Resolución Ultra de fábrica.
 
-**Está en español**, como el primero: menús, opciones, consejos, objetivos, avisos de la partida, las 120 historias de los pilotos y los finales. Los créditos y los nombres de coches y pilotos quedan igual. Comprobado en Windows en los menús, casi todas las páginas de opciones, la misión de uno y de dos, la pausa y la carga. Los finales y muchos avisos de la partida no se han visto en pantalla. Los consejos que enseñan combos solo están en las copias locales.
+**Está en español**, como el primero: menús, opciones, consejos, objetivos, avisos de la partida, las 120 historias de los pilotos y los finales. Los créditos y los nombres de coches y pilotos quedan igual. Comprobado en Windows en los menús, casi todas las páginas de opciones, la misión de uno y de dos, la pausa, la carga, los resultados y dos finales. Los demás finales y muchos avisos de la partida no se han visto en pantalla. Los consejos que enseñan combos solo están en las copias locales.
 
 Falta o no está comprobado:
 
-- No se guarda la partida. El juego usa el Controller Pak y aquí siempre responde que no hay ninguno, igual que en el primero.
-- Final de una misión y partidas largas.
-- **Fallos visuales.** Arreglados el agua cortada a los lados y las rayas del marcador. Faltan por mirar partidas largas y los objetos de cada misión, y puede haber más.
+- No se guarda la partida, y con ella se pierden las mejoras de los coches y lo desbloqueado. El juego usa el Controller Pak y aquí siempre responde que no hay ninguno, igual que en el primero.
+- **Fallos visuales.** Arreglados el agua cortada a los lados, las rayas del marcador, el fondo pixelado de la carita, los destellos a toda la pantalla y la cámara que se metía bajo el suelo al terminar. Puede haber más. Queda una rendija de un píxel entre dos paredes de la central nuclear: el hueco está en el modelo original.
 - El sonido salía hecho un caos hasta el 29 de diciembre: el juego fabricaba casi el doble de audio y se tiraba el sobrante varias veces por segundo. Ahora no sobra ni falta nada en un minuto de partida, pero falta escucharlo.
 - Red, coches y pistas propias, HUD movible y combos: `src/v82_hooks.cpp` los deja vacíos.
 - En Android: siete arenas, los demás modos, el sonido de oído, y cómo quedan los botones táctiles sobre los menús.
@@ -37,7 +39,7 @@ Lo que se sabe del juego:
 - **28 módulos:** 8 arenas en `LEVELS` (Harbor, SteelMil, Bayou, Olympic, Nuclear, Launch, Route66 y Oilfield), 18 vehículos en `SHARED` y 2 en `SHELL`. Hay varios cargados a la vez: la arena y los coches de la partida.
 - **Traducción:** N64Recomp procesa 1.638 funciones y termina sin errores.
 
-Interruptores de prueba: `V8_ARENA=Bayou` cambia la arena elegida en el menú, `V8_RESOLUTION=0..2` la resolución, `V8_PADS=2` conecta un segundo mando que repite los botones del primero, y `V8_INPUT` y `V8_DEMO_CAPTURE` funcionan como en el primer juego.
+Interruptores de prueba: `V8_ARENA=Bayou` cambia la arena elegida en el menú, `V8_RESOLUTION=0..2` la resolución, `V8_PADS=2` conecta un segundo mando que repite los botones del primero, y `V8_INPUT` y `V8_DEMO_CAPTURE` funcionan como en el primer juego. `V8_WIN=2` gana cada partida poco después de empezar, y `V8_WIN=-2` la pierde.
 
 Cómo conviven los dos juegos:
 
@@ -112,7 +114,14 @@ Localizado en 2nd Offense y comprobado en marcha:
 | Destellos y lectura de la profundidad | `0x80136FBC`, `0x80136AB4` |
 | Vértices del terreno y listas de dibujo | `0x801C38C0` (2 × `0x14000`), `0x80004000` (2 × `0x10000`) |
 | Reproductor de música | `0x8016B65C`, también con 45 comandos |
-| Lista de coches y objetos, árbol del escenario y personaje | `0x801FEBC8`, `0x801FEBB4`, `0x801FEDE0` (deducidas, sin usar todavía) |
+| Lista de coches y objetos, árbol del escenario y personaje | `0x801FEBC8`, `0x801FEBB4`, `0x801FEDE0` (la primera, comprobada; las otras, deducidas) |
+| Un coche en esa lista | Nodo: siguiente en `+0`, objeto en `+8`. Objeto: `+8` vale 2, número en `+0xA` (negativo si es un jugador), vida en `+0x1C`, cámara en `+0xEC` |
+| Destruir un coche, con aviso y sin él | `0x8014FF8C`, `0x8014FBC4` |
+| Repaso de los coches, cada pocos segundos, y su cuenta | `0x8014AF08`, `0x801FEF10` |
+| Objetivos de la misión | `0x801F6B80`: `[0]` lo cumplido de B, `[2]` lo que pide, `[3]` cuántos quedan para A. Los marca `0x80148B88` y los comprueba `0x8014882C` |
+| Resultados y cuenta del final | `0x80128F54`, `0x801982F4` |
+| Cámara: su paso, y la altura del suelo en un punto | `0x80160880`, `0x80133204` |
+| Color del destello a toda la pantalla | `0x80198870`; se dibuja en `0x8012B498` |
 
 El terreno no necesita el arreglo de las esquinas del primer juego: aquí ya calcula bien qué parte del suelo entra en la vista. Los vértices y las listas se mueven a los mismos sitios altos que en el primero.
 
@@ -218,6 +227,10 @@ Lo que conviene comprobar pronto, por orden:
 45. **Una raya de un píxel junto a una imagen es su tamaño mal declarado.** El marcador (`func_8014D538`) daba el ancho redondeado a 16, o sin restar 1, y el filtro mezclaba una columna o una fila ajena. Se corrige en la orden `0xF2` de cada dibujo.
 46. **Lo que se guarda y se repone muchas veces tiene que volver idéntico.** Los menús guardan el fondo que hay debajo de la carita y lo reponen en cada cuadro. RT64 añadía tramado al dibujar y otra vez al escribir en la memoria, siempre hacia arriba, y el recuadro acababa blanco. Ahora `DitherTo5Bits` (`rt64_formats.h`) reparte por igual hacia arriba y hacia abajo, y conserva los colores que ya tienen cinco bits. En este juego, además, no se añade ruido al dibujar (`postBlendNoise`). Se comprueba midiendo el brillo del recuadro tras 40 movimientos: no debe cambiar.
 47. **Los *shaders* no se recompilan al cambiar una cabecera compartida.** Tras tocar `rt64/src/shared/*.h` hay que tocar también los `.hlsl` que la incluyen, o se prueba el código viejo.
+48. **Para ver una campaña entera no hace falta ganarla.** Basta con localizar la función que destruye un coche y los objetivos de la misión. Con `V8_WIN` se recorren las ocho misiones y el final en minutos.
+49. **Un destello puede sumar color al cuadro completo.** El de las explosiones (`MEM * A + IN`) se mezclaba como una transparencia normal: al apagarse oscurecía la pantalla en vez de aclararla. Lo detecta `usesWholeColorBlend` (`rt64_blender.h`).
+50. **Una cámara bajo el suelo puede ser una excepción pensada para túneles.** El tope contra el terreno se quita si el coche está por debajo del suelo, y un coche destrozado se hunde un poco. `v8_hook_camera_ground` da ese pequeño margen cuando la cámara gira al terminar.
+51. **Comparar un arreglo alternándolo dentro de la misma partida.** Los rivales no hacen lo mismo dos veces, así que dos partidas no sirven. Encenderlo y apagarlo cada pocos segundos enseña el mismo sitio de las dos formas.
 
 **Menús con coches.** Lo aprendido en la selección de piloto:
 

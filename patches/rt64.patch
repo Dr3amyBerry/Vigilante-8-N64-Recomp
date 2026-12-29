@@ -5365,30 +5365,33 @@ index e842dcc27ce12db5e8cf6e6710bd8982fd6c02c9..78eb42250e716a9e46e55a15d2c0a45b
              interop::float4x4 &viewMatrix = drawData.modViewTransforms[proj.transformsIndex];
              interop::float4x4 &projMatrix = drawData.modProjTransforms[proj.transformsIndex];
 diff --git a/src/render/rt64_raster_shader.cpp b/src/render/rt64_raster_shader.cpp
-index 721a01ef8bcc77a02cbb15f1f55e0b6d074621a1..1444dff791cf2c32ad5b32592eb40d535e375f4b 100644
+index 721a01ef8bcc77a02cbb15f1f55e0b6d074621a1..b173595e87a8d36ebad61113efbdc3b4bfac645b 100644
 --- a/src/render/rt64_raster_shader.cpp
 +++ b/src/render/rt64_raster_shader.cpp
-@@ -226,8 +226,9 @@ namespace RT64 {
+@@ -226,8 +226,10 @@ namespace RT64 {
          creation.vertexShader = vertexShader.get();
          creation.pixelShader = pixelShader.get();
          creation.alphaBlend = !copyMode && interop::Blender::usesAlphaBlend(desc.otherMode);
 +        creation.additiveBlend = !copyMode && interop::Blender::usesAdditiveBlend(desc.otherMode);
++        creation.wholeColorBlend = !copyMode && interop::Blender::usesWholeColorBlend(desc.otherMode);
          creation.culling = !copyMode && desc.flags.culling;
 -        creation.zCmp = !copyMode && desc.otherMode.zCmp() && (desc.otherMode.zMode() != ZMODE_DEC);
 +        creation.zCmp = !copyMode && desc.otherMode.zCmp() && (desc.otherMode.zMode() != ZMODE_DEC) && !interop::Blender::usesSoftDepth(desc.otherMode);
          creation.zUpd = !copyMode && desc.otherMode.zUpd();
          creation.cvgAdd = (desc.otherMode.cvgDst() == CVG_DST_WRAP) || (desc.otherMode.cvgDst() == CVG_DST_SAVE);
          creation.NoN = desc.flags.NoN;
-@@ -334,7 +335,7 @@ namespace RT64 {
+@@ -333,8 +335,8 @@ namespace RT64 {
+         RenderBlendDesc &targetBlend = pipelineDesc.renderTargetBlend[0];
          if (c.alphaBlend) {
              targetBlend.blendEnabled = true;
-             targetBlend.srcBlend = RenderBlend::SRC1_ALPHA;
+-            targetBlend.srcBlend = RenderBlend::SRC1_ALPHA;
 -            targetBlend.dstBlend = RenderBlend::INV_SRC1_ALPHA;
++            targetBlend.srcBlend = c.wholeColorBlend ? RenderBlend::ONE : RenderBlend::SRC1_ALPHA;
 +            targetBlend.dstBlend = c.additiveBlend ? RenderBlend::ONE : RenderBlend::INV_SRC1_ALPHA;
              targetBlend.blendOp = RenderBlendOperation::ADD;
          }
  
-@@ -446,13 +447,20 @@ namespace RT64 {
+@@ -446,13 +448,20 @@ namespace RT64 {
  
          FramebufferRendererDescriptorCommonSet descriptorCommonSet(shaderLibrary->samplerLibrary, device->getCapabilities().raytracing);
          FramebufferRendererDescriptorTextureSet descriptorTextureSet;
@@ -5410,14 +5413,15 @@ index 721a01ef8bcc77a02cbb15f1f55e0b6d074621a1..1444dff791cf2c32ad5b32592eb40d53
          layoutBuilder.end();
          pipelineLayout = layoutBuilder.create(device);
 diff --git a/src/render/rt64_raster_shader.h b/src/render/rt64_raster_shader.h
-index 3b991ff5f567816e7809bbc7f5371f31b8be924f..9bba547b074f682948af31d258feddab7ccdf78f 100644
+index 3b991ff5f567816e7809bbc7f5371f31b8be924f..5ad2c67202cf0ced56d38afb0d6cdd1fc7472eae 100644
 --- a/src/render/rt64_raster_shader.h
 +++ b/src/render/rt64_raster_shader.h
-@@ -45,6 +45,7 @@ namespace RT64 {
+@@ -45,6 +45,8 @@ namespace RT64 {
          const RenderShader *vertexShader;
          const RenderShader *pixelShader;
          bool alphaBlend;
 +        bool additiveBlend = false;
++        bool wholeColorBlend = false;
          bool culling;
          bool NoN;
          bool zCmp;
@@ -6533,10 +6537,10 @@ index 3f33475abd224897dc44d4db108a2302f7ed8d61..e11a620be1d6a45d3cc2ef497772ac82
 \ No newline at end of file
 +}
 diff --git a/src/shared/rt64_blender.h b/src/shared/rt64_blender.h
-index a88c431f82e78bc8b23b99051b97fdba09f54369..99392ed81d93dd1f1aaeb2d3330599cf10b008ee 100644
+index a88c431f82e78bc8b23b99051b97fdba09f54369..0bdc4ceff5d26a5e0ab6a75e2ae13f9a1c495aae 100644
 --- a/src/shared/rt64_blender.h
 +++ b/src/shared/rt64_blender.h
-@@ -133,6 +133,29 @@ namespace interop {
+@@ -133,6 +133,40 @@ namespace interop {
              return false;
          }
  
@@ -6554,6 +6558,17 @@ index a88c431f82e78bc8b23b99051b97fdba09f54369..99392ed81d93dd1f1aaeb2d3330599cf
 +            const InputA A = decodeInputA(blenderInputs, secondCycle);
 +            const InputB B = decodeInputB(blenderInputs, secondCycle);
 +            return (M == PM_FRAMEBUFFER_COLOR) && (A != A_ZERO) && (B == B_ONE);
++        }
++
++        // The color of the draw goes in whole, on top of a screen that is dimmed by the alpha: the flashes that cover all the screen.
++        // Multiplying the color by the alpha too made them darken the screen while they went away.
++        static bool usesWholeColorBlend(const OtherMode otherMode) {
++            if (!otherMode.forceBlend() || otherMode.zCmp() || (combineCycleCount(otherMode) != 1)) {
++                return false;
++            }
++            const uint blenderInputs = otherMode.blenderInputs();
++            return (decodeInputP(blenderInputs, false) == PM_FRAMEBUFFER_COLOR) && (decodeInputM(blenderInputs, false) != PM_FRAMEBUFFER_COLOR) &&
++                (decodeInputA(blenderInputs, false) != A_ZERO) && (decodeInputB(blenderInputs, false) == B_ONE);
 +        }
 +
 +        // Fire, smoke and flashes are flat pictures: the ground cuts them in a straight line.
