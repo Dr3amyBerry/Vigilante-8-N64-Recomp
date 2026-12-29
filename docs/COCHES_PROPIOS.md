@@ -54,7 +54,7 @@ La carpeta va en `v8_userdata/cars/NOMBRE/` en Windows y en `Android/data/com.v8
 ```
 
 - **`name`** es el nombre del coche. Sin él se usa el de la carpeta.
-- **`driver`** es el nombre del piloto y **`photo`**, su foto. Si hay un `photo.png` o `photo.jpg` se usa sin indicarlo. Lo que falte es de la base. Los nombres solo pueden llevar letras sin tildes ni eñes, que son las que tiene el juego.
+- **`driver`** es el nombre del piloto y **`photo`**, su foto. Si hay un `photo.png` o `photo.jpg` se usa sin indicarlo. Lo que falte es de la base. Los nombres pueden llevar tildes y eñes.
 
 - **`base`** es el coche del juego que pone lo que falte: arma especial, motor, voces, física y resistencia. Si no se indica, es Chassey. Valen `chassey`, `clyde`, `sheila`, `torque`, `dave`, `convoy`, `loki`, `houston`, `boogie`, `beezwax`, `molo` y `sid`.
 - **`special`** es el piloto que presta su arma especial: `"special": "torque"`. Sale con su forma, sus disparos y su munición. Vale cualquiera de los de `base`. Si el coche trae un `special.lua`, de ese piloto solo queda la forma del arma, y ni eso si el modelo [trae la suya](ESPECIALES_LUA.md#con-su-propia-forma): lo que hace al disparar lo decide el script.

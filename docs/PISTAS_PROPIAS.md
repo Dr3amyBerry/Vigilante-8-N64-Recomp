@@ -80,7 +80,7 @@ La parte de arriba de los dibujos es el norte.
 
 | Dato | Para qué |
 | --- | --- |
-| `name`, `place` | El título, hasta 24 letras, y el texto que sale al empezar, hasta 40. Sin acentos: las letras del juego no los tienen |
+| `name`, `place` | El título, hasta 24 letras, y el texto que sale al empezar, hasta 40. Pueden llevar tildes, eñes y los signos ¿ y ¡ |
 | `base` | `airgrave`, `canynlnd`, `casnocty`, `dreamlnd`, `hoovrdam`, `oilfield`, `sandfact`, `scrtbase`, `skiresrt`, `vallyfrm` o `wildwest` |
 | `hills` | Metros que hay del negro al blanco. 30 si no se pone; hasta 150 |
 | `smooth` | Cuántas veces se suaviza el terreno, de 0 a 8. 1 si no se pone. Con 0 salen escalones rectos |

@@ -682,6 +682,7 @@ int main(int argc, char** argv) {
     // Without options, they are chosen in the launcher.
     v8::launcher::Settings settings;
     const bool launcher = argc == 1;
+    if (std::getenv("V8_ENGLISH")) v8::set_language(v8::Language::English); // For tests: otherwise it's chosen in the launcher.
     if (launcher) {
         if (!v8::launcher::run(log_dir, rom_path, settings)) return 0;
         rom_path = settings.rom;

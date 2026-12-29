@@ -2,6 +2,7 @@
 // Both formats, the one of the tracks and the one of the game, are explained in docs/PISTAS_PROPIAS.md.
 
 #include "v8_track.h"
+#include "v8_i18n.h"
 #include "json/json.hpp"
 
 #define STB_IMAGE_WRITE_IMPLEMENTATION
@@ -102,10 +103,11 @@ namespace v8::track {
             const double value = it != from.end() && it->is_number() ? it->get<double>() : usual;
             return std::isfinite(value) ? std::clamp(value, least, most) : usual;
         };
-        // The letters of the game only have the ones of English.
-        const auto plain = [](std::string name, size_t most) {
-            for (char& c : name) if (uint8_t(c) < 0x20 || uint8_t(c) > 0x7E) c = ' ';
-            return name.substr(0, most);
+        // Only the letters that the fonts of the game have
+        const auto plain = [](const std::string& name, size_t most) {
+            std::string text = font_text(name).substr(0, most);
+            for (char& c : text) if (uint8_t(c) < 0x20 || c == 0x7F) c = ' ';
+            return text;
         };
         track.name = plain(word(settings, "name", track.id), 24);
         track.place = plain(word(settings, "place", ""), 40);

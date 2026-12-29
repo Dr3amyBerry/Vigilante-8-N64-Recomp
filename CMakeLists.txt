@@ -13,6 +13,7 @@ set(V8_LOCAL_INPUTS
     include/v8_dlls.h
     src/n_aspMain_rsp.cpp
     src/v8_i18n.cpp
+    src/v8_texts.cpp
 )
 foreach(input IN LISTS V8_LOCAL_INPUTS)
     if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/${input}")
@@ -62,6 +63,7 @@ set(V8_COMMON_SOURCES
     src/register_overlays.cpp
     src/v8_hooks.cpp
     src/v8_i18n.cpp
+    src/v8_texts.cpp
     src/v8_car.cpp
     src/v8_editor.cpp
     src/v8_editor_object.cpp

@@ -15,6 +15,7 @@
 extern "C" void yield_self_1ms(uint8_t* rdram);
 extern "C" void func_801280C0(uint8_t* rdram, recomp_context* ctx);
 extern "C" void func_80138364(uint8_t* rdram, recomp_context* ctx);
+extern "C" void func_80138364(uint8_t* rdram, recomp_context* ctx);
 extern "C" void func_8012ECD4(uint8_t* rdram, recomp_context* ctx);
 extern "C" void func_80133FCC(uint8_t* rdram, recomp_context* ctx);
 extern "C" void func_80134E14(uint8_t* rdram, recomp_context* ctx);
@@ -237,8 +238,6 @@ extern "C" void v8_hook_load_dll_end(uint8_t* rdram, recomp_context* ctx) {
         load_overlays(info->section_rom, static_cast<int32_t>(base_vram), info->size);
         g_loaded_dlls[base_vram] = LoadedDll{ info->section_rom, info->size, info->name };
     }
-
-    v8::apply_dll_translation(rdram, base_vram, info->size, info->name);
 
     fprintf(stderr, "[V8] Registered overlay %s (rom=0x%06X, sz=0x%05X) at 0x%08X\n",
             info->name, info->section_rom, info->size, base_vram);
@@ -812,9 +811,10 @@ namespace {
             fflush(stderr);
         }
 
-        // Test switch: from this step on, without drawing or sound, as fast as it can.
+        // Test switch: from this step on (or up to another), without drawing or sound, as fast as it can.
         static const uint32_t fast_from = static_cast<uint32_t>(test_number("V8_FAST", "debug.v8.fast"));
-        const bool fast = fast_from != 0 && step >= fast_from;
+        static const uint32_t fast_to = static_cast<uint32_t>(test_number("V8_FAST_TO", "debug.v8.fast_to"));
+        const bool fast = fast_from != 0 && step >= fast_from && (fast_to == 0 || step < fast_to);
         if (sync_test()) {
             set_catching_up(step, fast);
             uint16_t buttons = 0;
@@ -1279,16 +1279,10 @@ namespace {
         hud_command(rdram, ctx, 0xE0525464, 0x20000000);
     }
 
-    // The font of the game only has the characters of English: accents are removed, and the rest is skipped.
+    // Only the characters that the font of the game has
     std::string plain_name(int player) {
-        static constexpr char kLatin[] = "AAAAAAACEEEEIIIIDNOOOOO OUUUUY  aaaaaaaceeeeiiiidnooooo ouuuuy y"; // U+00C0 to U+00FF
-        const std::string name = v8::net::player_name(player);
         std::string text;
-        for (size_t i = 0; i < name.size() && text.size() < 16; i++) {
-            const uint8_t c = name[i];
-            if (c >= 0x20 && c < 0x7F) text += char(c);
-            else if (c == 0xC3 && i + 1 < name.size()) text += kLatin[uint8_t(name[++i]) & 0x3F];
-        }
+        for (const char c : v8::font_text(v8::net::player_name(player))) if (uint8_t(c) >= 0x20 && c != 0x7F && text.size() < 16) text += c;
         if (text.find_first_not_of(' ') == std::string::npos) text = "P" + std::to_string(player + 1);
         return text;
     }
@@ -1723,7 +1717,7 @@ extern "C" gpr v8_hook_selector_text(uint8_t* rdram, int player, int line, gpr t
     if (own.empty()) return text;
     const gpr place = static_cast<gpr>(static_cast<int32_t>(0x80FF0000 + player * 128 + line * 64)); // Over the models
     int length = 0;
-    for (char c : own) if (c >= ' ' && c <= '~' && length < 40) MEM_B(length++, place) = c;
+    for (char c : v8::font_text(own)) if (uint8_t(c) >= ' ' && c != 0x7F && length < 40) MEM_B(length++, place) = c;
     MEM_B(length, place) = 0;
     return place;
 }

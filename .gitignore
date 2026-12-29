@@ -34,6 +34,7 @@
 !/include/v8_net.h
 !/include/v8_notices.h
 !/include/v8_script.h
+!/include/v8_texts.h
 !/include/v8_track.h
 !/include/v8_model.h
 !/src/
@@ -46,6 +47,8 @@
 !/src/v8_car.cpp
 !/src/v8_editor.cpp
 !/src/v8_hooks.cpp
+!/src/v8_texts.cpp
+!/src/v8_i18n.cpp
 !/src/v8_import.cpp
 !/src/v8_launcher_win.cpp
 !/src/v8_mods.cpp

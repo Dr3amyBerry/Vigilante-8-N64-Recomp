@@ -19,7 +19,7 @@ Los escenarios y menús de Vigilante 8 son 13 módulos DLL comprimidos que el ju
 
 - Arranque, menús, demos y audio en Windows y Android.
 - Launcher en Android y en Windows, con selección de ROM verificada, multijugador y la configuración plegada en tres partes (Gráficos, Controles y General).
-- Controles táctiles y mandos. C▲ mira hacia atrás mientras se mantiene, como en el original. Un dedo que se desliza desde otro botón ya no lo activa. Traducción al español de menús y pantallas de carga.
+- Controles táctiles y mandos. C▲ mira hacia atrás mientras se mantiene, como en el original. Un dedo que se desliza desde otro botón ya no lo activa. Traducción completa al español, con tildes y eñes.
 - Configuración de los controles en Android, con «Configurar controles» en el launcher: sensibilidad de la palanca táctil y de la del mando, zona muerta, visibilidad de los botones táctiles y qué botón del mando hace cada acción. Los combos están en L3 y R3 de fábrica. Al asignar un botón que ya se usaba, la otra acción lo pierde y se ve como «sin asignar».
 - Un toque más corto que un cuadro ya no se pierde en Android: se guarda hasta que el juego lee los botones.
 - Modos 60 FPS y Clásico. En Windows se alternan con `F10`; en Android, desde el launcher.
@@ -35,7 +35,7 @@ Los escenarios y menús de Vigilante 8 son 13 módulos DLL comprimidos que el ju
 | Logo al volver de la demo | Confirmado en Windows con una captura del título. Falta verlo en el TECNO |
 | Datos de música corruptos | Una vez el juego se cerró al leer un comando de música imposible. Hay una causa probable ya corregida: la lista de audio se reescribía mientras se leía (ver [Errores resueltos](#errores-resueltos)). `v8_hook_music_invalid` sigue deteniendo la pista en lugar de cerrar el juego. Falta ver si vuelve a pasar |
 | El coche atraviesa a otro coche | Visto por el usuario en el TECNO, sin reproducir. En las partidas medidas los choques se detectan en ambos equipos, y la simulación avanza siempre a 1/60 s, sin depender de los FPS |
-| Idioma | Cambiarlo con el juego abierto no restaura los textos ya traducidos en memoria |
+| Idioma | Se elige en el launcher, antes de abrir el juego. Las imágenes del juego no se traducen: solo llevan nombres y el aviso legal. Los finales con diapositivas se han comprobado por sus textos, sin verlos en pantalla |
 | Fidelidad 1:1 | Sin comparar con una consola real |
 
 **Arenas.** Las 11 cargan y llenan la pantalla ancha en Windows. Ocho se revisaron con 12 capturas de una partida automática cada una, a 800 × 360: Wild West, Sand Factory, Canyonlands, Casino City, Hoover Dam, Aircraft Graveyard, Secret Base y Dreamland. No aparecieron cortes ni huecos. Son partidas de poco más de un minuto cerca de la salida: falta recorrer cada mapa entero. En el TECNO se grabaron cinco arenas, unos 20 segundos de partida en cada una, sin cierres ni cuadros a medias; faltan las otras seis.
@@ -65,6 +65,29 @@ Estos enganches van en la configuración local de N64Recomp, que no se publica. 
 | --- | --- | --- | --- |
 | Vértices del terreno | `0x80800000` | 0x50000 | `0x8014193C`, `0x80141940`, `0x80141944` |
 | Listas de dibujo | `0x80A04000` | 0x40000 | `0x801282A4`, `0x801282AC`, `0x80128474`, `0x80128478`, `0x8012D1C8` |
+
+**Mapa de la memoria por encima de los 8 MB.** Todo lo que añade este proyecto va aquí. Antes de usar un trozo nuevo hay que mirar esta tabla: los textos traducidos estuvieron un tiempo encima de los vértices del terreno, y solo se notó al leer el registro.
+
+| Desde | Hasta | Qué hay |
+| --- | --- | --- |
+| `0x80800000` | `0x808A0000` | Vértices del terreno, dos búferes |
+| `0x808A0000` | `0x80A00000` | Sonidos de los coches propios, uno por jugador |
+| `0x80A04000` | `0x80A84000` | Listas de dibujo, dos búferes |
+| `0x80A90000` | `0x80AF0000` | Textos traducidos |
+| `0x80B00000` | `0x80FC0000` | Modelos de los coches propios, uno por jugador |
+| `0x80FC0000` | `0x80FFFFFF` | Carteles de las pistas, armas especiales y nombres del selector |
+| `0x81000000` | | Memoria del runtime |
+
+### Traducción
+
+Está en `src/v8_i18n.cpp`, y los textos, en `src/v8_texts.cpp`. **Se traduce al dibujar**: ocho enganches en las funciones que miden, parten y pintan texto cambian la dirección que reciben por la del texto en español. No se toca nada de lo que el juego guarda, así que da igual lo largo que sea el nuevo, y dos jugadores con idiomas distintos siguen iguales en red.
+
+- El juego mete códigos dentro de los textos, para el color y la posición. Se traduce cada trozo entre códigos y los códigos se quedan donde estaban.
+- Los textos con números o nombres usan `*` y `#`: `* destroyed!` vale para cualquier coche.
+- Las historias, los consejos y los finales no se publican en inglés. Se reconocen por su huella.
+- **Las letras.** Las fuentes del juego traen las del francés y el alemán. Las que faltan (á, í, ó, ú, ñ, ¿, ¡ y sus mayúsculas) se componen al cargar cada fuente con piezas de las que hay.
+
+Comprobado en Windows: el menú principal, los modos de uno, dos y varios jugadores, los selectores, Opciones por dentro, los créditos, la historia de una misión, la pausa y los resultados. También tres partidas en red jugadas solas anotando todos los textos, y otras dos con una copia en español y otra en inglés: 0 diferencias. Ninguna historia ocupa más líneas que la original. En el TECNO se han visto los menús y los selectores.
 
 ### HUD
 
@@ -379,6 +402,12 @@ Comprobado: imagen igual que en el modo normal en Windows, salida del selector g
 
 Para medirlo, `debug.v8.autoplay 3` conecta un segundo mando. Una vez en el selector, al cambiarlo a `4` cae un coche cada 1,5 segundos sin tocar el teléfono. No sirve hacerlo con toques de `adb`: cada uno arranca un proceso que frena al propio juego.
 
+#### Selección de piloto con un jugador
+
+Aquí los coches también caían a cámara lenta en el TECNO, los propios y los del juego: iba a unos 25 pasos por segundo. Lo anterior no servía porque esta pantalla hace las cosas al revés: primero pega en la pantalla el coche del cuadro anterior y después dibuja el nuevo. Cada cuadro tenía que pasar por la memoria del juego, con sus esperas.
+
+El arreglo está en el código del juego y no en RT64: se dibuja primero y se pega después, como en las otras tres versiones del selector y como esta misma hace al salir. Son un `nop` en `0x805068EC` y un enganche en `0x80506918` que llama a `func_8013678C`. Ahora va entre 57 y 60 cambiando de coche cada segundo y medio. Se han mirado las demás pantallas del juego que pegan imágenes, y era la única con ese orden.
+
 ### Por resolución del juego
 
 Primera arena de la demo, 30 segundos por modo:
@@ -477,6 +506,8 @@ En Windows, una prueba con la ventana oculta dio entre 59 y 60,5 presentaciones 
 | `--classic` | Cadencia del juego, sin objetivo de 60 FPS |
 | `--test-gameplay` | Entra solo en una partida, persigue al rival más cercano y dispara |
 | `--size 1200x540` | Tamaño de la ventana, para probar otras proporciones |
+
+`V8_CAPTURE_MS=700` guarda como mucho una imagen cada 700 ms, para recorrer menús. Una pantalla que se dibuja una sola vez se la puede saltar. `V8_ENGLISH=1` abre el juego en inglés, `V8_TEXTS=1` anota cada texto (`es`, traducido; `same`, igual que en el original) y `V8_FAST_TO` dice en qué paso deja de correr `V8_FAST`.
 
 Con `V8_DEMO_CAPTURE=primero:largo:paso` la ventana queda oculta y se guardan imágenes `captura-NNNNNN-ANCHOxALTO.raw` (BGRA) en la carpeta actual. Por ejemplo, `700:60:1` guarda 60 cuadros seguidos desde el 700. Llega solo al título y a las demos o, con `--test-gameplay`, a una partida. Hay que cerrar el proceso a mano.
 

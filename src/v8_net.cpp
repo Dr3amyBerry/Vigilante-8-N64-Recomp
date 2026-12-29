@@ -38,7 +38,7 @@ void convert_to_n64_range(float x, float y, int8_t& stick_x, int8_t& stick_y);
 namespace v8::net {
 namespace {
     // Raise it when the packets or the game hooks change: two different versions wouldn't compute the same match.
-    constexpr uint32_t kVersion = 13;
+    constexpr uint32_t kVersion = 14;
     constexpr uint32_t kMagic = 0x5638'4E50; // "V8NP"
     constexpr uint32_t kHistory = 512;       // Own steps that the host may not have yet, a power of two
     constexpr uint32_t kMaxSteps = 48;       // Steps of one player in a packet

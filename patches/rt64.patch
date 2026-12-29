@@ -1407,7 +1407,7 @@ index e1889e5aa2890e67f6aa01ab136e87374dbbd743..37c932b7a0bf654c4e0814aa39380cf1
          uint64_t workloadId = 0;
      };
 diff --git a/src/hle/rt64_present_queue.cpp b/src/hle/rt64_present_queue.cpp
-index 2afdfe2510585cdc18d2e67952118e42939e34cc..5db40a8982400993778ab25551d5b14669e4e918 100644
+index 2afdfe2510585cdc18d2e67952118e42939e34cc..0057fd93256415c77852fd006bf05c8cd3c09a93 100644
 --- a/src/hle/rt64_present_queue.cpp
 +++ b/src/hle/rt64_present_queue.cpp
 @@ -4,10 +4,15 @@
@@ -1693,7 +1693,7 @@ index 2afdfe2510585cdc18d2e67952118e42939e34cc..5db40a8982400993778ab25551d5b146
  
                      const bool useDownsampling = (colorTarget->downsampleMultiplier > 1);
                      if (useDownsampling) {
-@@ -354,19 +484,93 @@ namespace RT64 {
+@@ -354,19 +484,98 @@ namespace RT64 {
                      drawHook(commandList, swapChainFramebuffer);
                  }
  
@@ -1723,11 +1723,16 @@ index 2afdfe2510585cdc18d2e67952118e42939e34cc..5db40a8982400993778ab25551d5b146
 +                    static unsigned frame = 0, captureFirst = 1, captureCount = 1000000, captureStep = 120;
 +                    static const bool capture = captureRange != nullptr &&
 +                        (std::sscanf(captureRange, "%u:%u:%u", &captureFirst, &captureCount, &captureStep), captureStep = std::max(captureStep, 1u), true);
++                    // V8_CAPTURE_MS saves at most one of them each so many milliseconds: a still menu is hardly presented.
++                    static const char *captureTime = std::getenv("V8_CAPTURE_MS");
++                    static const auto capturePeriod = std::chrono::milliseconds(captureTime ? std::atoi(captureTime) : 0);
++                    static std::chrono::steady_clock::time_point captureNext;
 +                    frame++;
 +                    std::unique_ptr<RenderBuffer> pixels;
 +                    const auto w = ext.swapChain->getWidth();
 +                    const auto h = ext.swapChain->getHeight();
-+                    if (capture && frame >= captureFirst && frame - captureFirst < captureCount && (frame - captureFirst) % captureStep == 0) {
++                    if (capture && frame >= captureFirst && frame - captureFirst < captureCount && (frame - captureFirst) % captureStep == 0 && std::chrono::steady_clock::now() >= captureNext) {
++                        captureNext = std::chrono::steady_clock::now() + capturePeriod;
 +                        pixels = ext.device->createBuffer(RenderBufferDesc::ReadbackBuffer(w*h*4));
 +                        commandList->barriers(RenderBarrierStage::COPY, RenderTextureBarrier(swapChainTexture, RenderTextureLayout::COPY_SOURCE));
 +                        commandList->copyTextureRegion(RenderTextureCopyLocation::PlacedFootprint(pixels.get(), RenderFormat::B8G8R8A8_UNORM, w, h, 1, w), RenderTextureCopyLocation::Subresource(swapChainTexture));
@@ -1789,7 +1794,7 @@ index 2afdfe2510585cdc18d2e67952118e42939e34cc..5db40a8982400993778ab25551d5b146
                  }
              }
  
-@@ -389,21 +593,13 @@ namespace RT64 {
+@@ -389,21 +598,13 @@ namespace RT64 {
                  notifyPresentId(present);
              }
  
@@ -1817,7 +1822,7 @@ index 2afdfe2510585cdc18d2e67952118e42939e34cc..5db40a8982400993778ab25551d5b146
          }
      }
  
-@@ -417,18 +613,119 @@ namespace RT64 {
+@@ -417,18 +618,119 @@ namespace RT64 {
          ext.sharedResources->interpolatedCondition.notify_all();
      }
  
@@ -1939,7 +1944,7 @@ index 2afdfe2510585cdc18d2e67952118e42939e34cc..5db40a8982400993778ab25551d5b146
      }
  
      void PresentQueue::threadLoop() {
-@@ -457,12 +754,37 @@ namespace RT64 {
+@@ -457,12 +759,37 @@ namespace RT64 {
                  if (presentThreadRunning) {
                      processCursor = threadCursor;
                      threadCursor = (threadCursor + 1) % presents.size();
@@ -1978,7 +1983,7 @@ index 2afdfe2510585cdc18d2e67952118e42939e34cc..5db40a8982400993778ab25551d5b146
                  const bool needsResize = ext.swapChain->needsResize() || !swapChainValid;
                  if (needsResize) {
                      ext.presentGraphicsWorker->commandList->begin();
-@@ -499,10 +821,16 @@ namespace RT64 {
+@@ -499,10 +826,16 @@ namespace RT64 {
                      }
                  }
  
@@ -1997,7 +2002,7 @@ index 2afdfe2510585cdc18d2e67952118e42939e34cc..5db40a8982400993778ab25551d5b146
  
                  if (!presentThreadRunning) {
                      continue;
-@@ -521,6 +849,7 @@ namespace RT64 {
+@@ -521,6 +854,7 @@ namespace RT64 {
                          const std::scoped_lock lock(screenFbChangePoolMutex);
                          screenFbChangePool.release(present.fbOperations.front().writeChanges.id);
                          present.fbOperations.clear();

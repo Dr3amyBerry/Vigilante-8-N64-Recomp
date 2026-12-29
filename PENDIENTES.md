@@ -12,7 +12,7 @@ El detalle técnico de cada punto está en [docs/ESTADO.md](docs/ESTADO.md).
 6. **HUD movible en Windows**: en Android ya se coloca a los lados y el usuario puede moverlo junto con los botones táctiles. En Windows va a los lados, pero falta una pantalla para moverlo.
 7. **Configurar los controles en Windows**: el teclado y el mando tienen los botones fijos, y no hay pantalla para cambiarlos ni para mover el HUD. En Android ya se puede desde el launcher.
 8. **Modo «High» del menú de pausa** en pantalla ancha: la imagen solo ocupa tres cuartos del ancho.
-9. ~~**Menú de elegir piloto con dos jugadores**~~: hecho. En el TECNO va a 60 también mientras caen los coches, y ya no acumula memoria. Falta medir el menú de elegir escenario.
+9. ~~**Menú de elegir piloto**~~: hecho, con uno y con dos jugadores. En el TECNO va a 60 también mientras caen los coches, y ya no acumula memoria. Falta medirlo con tres y cuatro. Falta medir el menú de elegir escenario.
 10. **Combos con mando y teclado en Windows**: los botones de combo solo existen en Android, en la pantalla táctil y en el mando (L3 y R3).
 
 ## Pruebas que faltan
@@ -20,6 +20,7 @@ El detalle técnico de cada punto está en [docs/ESTADO.md](docs/ESTADO.md).
 - Recorrer entero cada mapa. Las 11 arenas se han visto en Windows, pero solo cerca de la salida. En el TECNO también se han visto las 11.
 - Una partida completa con un mando real, también con los botones cambiados, las palancas y la zona muerta. Hasta ahora los botones se han probado con pulsaciones simuladas.
 - Importar la ROM desde cero en Android.
+- Ver en pantalla los finales de la campaña en español. Los textos están traducidos y su longitud comprobada, pero no se ha llegado a ninguno.
 - **El error del HONOR.** No hay datos de qué pasó. Instalar esta versión en él, repetirlo y compartir **General → Informe de errores**.
 - Una partida a pantalla dividida con el HUD nuevo: no debería cambiar nada, pero no se ha jugado.
 

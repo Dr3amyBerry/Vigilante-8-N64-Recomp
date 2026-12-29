@@ -72,6 +72,9 @@ int v8_hook_music_invalid(uint8_t* rdram, recomp_context* ctx);
 void v8_hook_sky_panels(uint8_t* rdram, recomp_context* ctx);
 void v8_hook_combo(uint8_t* rdram, recomp_context* ctx);
 void v8_hook_start_weapons(uint8_t* rdram, recomp_context* ctx);
+// Texts: the letters that a font lacks, and the translation of a text when the game uses it
+void v8_hook_font(uint8_t* rdram, gpr data);
+gpr v8_hook_text(uint8_t* rdram, gpr font, gpr text);
 // Marks where each piece of the HUD starts: a piece below, or one of these
 enum { HUD_BEGIN = -1, HUD_END = -2, HUD_FIXED = -3, HUD_PANEL = -4 };
 void v8_hook_hud(uint8_t* rdram, recomp_context* ctx, int piece);

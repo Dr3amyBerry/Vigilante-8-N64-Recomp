@@ -68,9 +68,9 @@ Una clonación de este repositorio por sí sola es insuficiente para construir e
 
 - `lib/`, con N64Recomp, N64ModernRuntime, RT64, meshoptimizer, cgltf, ufbx y Lua en su revisión base y con los parches de este repositorio. Se prepara con `python tools/preparar_libs.py`, que necesita Git y Python 3.
 - `RecompiledFuncs/` con las funciones C generadas localmente, `lookup.cpp` y `recomp_overlays.inl`.
-- `include/v8_dlls.h`, `src/n_aspMain_rsp.cpp` y `src/v8_i18n.cpp`, que contienen la tabla de módulos, el código del procesador de señal y los textos para la traducción.
+- `include/v8_dlls.h` y `src/n_aspMain_rsp.cpp`, que contienen la tabla de módulos y el código del procesador de señal.
 
-Los dos últimos grupos salen de la ROM o contienen textos del juego y no se publican. Con esos componentes preparados, usa CMake 3.20 o posterior y un compilador C++20. En Windows, desde una consola de desarrollo de Visual Studio para x64 con Ninja disponible:
+Los dos últimos grupos salen de la ROM y no se publican. Con esos componentes preparados, usa CMake 3.20 o posterior y un compilador C++20. En Windows, desde una consola de desarrollo de Visual Studio para x64 con Ninja disponible:
 
 ```powershell
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
