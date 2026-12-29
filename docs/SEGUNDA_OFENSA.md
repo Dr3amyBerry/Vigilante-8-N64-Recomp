@@ -10,14 +10,15 @@ Comprobado con partidas automáticas de medio minuto o menos:
 
 - Avisos, logotipos, título, menús, selección de piloto y de rivales, pantalla de carga y demostración.
 - Partida arcade en las ocho arenas, a 60 FPS en el PC de pruebas y sin cierres.
-- Misión de un jugador, versus con pantalla partida, menú de pausa y salida al título.
-- Pantalla ancha: terreno, objetos, cielo, agua y destellos llegan a los lados. Resolución Ultra de fábrica.
+- Todos los modos hasta entrar en la partida: arcade, misión y supervivencia; versus, cooperativo y misión de dos; y pelea de cuatro, también a 60 FPS. Equipos y *Smear*, los otros dos modos de tres o cuatro jugadores, no se han probado.
+- Menú de pausa, salida al título y páginas de opciones: estado, memoria, dificultad, mandos.
+- Pantalla ancha: terreno, objetos, cielo, agua y destellos llegan a los lados, también con la pantalla partida. Resolución Ultra de fábrica.
 
 Falta o no está comprobado:
 
-- Pantalla partida en ventana ancha: el marcador del primer jugador se sale por la izquierda y al segundo le falta suelo a la derecha.
-- Supervivencia, cooperativo, misión de dos jugadores y tres o cuatro jugadores.
-- Opciones, guardado, final de una misión y partidas largas.
+- No se guarda la partida. El juego usa el Controller Pak y aquí siempre responde que no hay ninguno, igual que en el primero.
+- Final de una misión y partidas largas.
+- Opciones de sonido, historia y créditos.
 - El sonido funciona sin errores en el registro, pero nadie lo ha escuchado con atención.
 - Launcher, red, coches y pistas propias, traducción, HUD movible y combos: `src/v82_hooks.cpp` los deja vacíos.
 - Android.

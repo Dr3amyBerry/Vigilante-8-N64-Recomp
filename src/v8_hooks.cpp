@@ -268,10 +268,6 @@ namespace v8 {
 }
 
 extern "C" gpr v8_hook_cull_width(uint8_t* rdram, gpr width) {
-    // 0 = one player, 1 = two views on top of each other. The other split modes use
-    // narrow views that RT64 doesn't widen.
-    const int32_t split = MEM_W(0, (gpr)(int32_t)0x80181530);
-    if (split > 1) return width;
     const float scale = v8::g_view_scale.load(std::memory_order_relaxed);
     return (gpr)(int32_t)((int32_t)width * scale);
 }

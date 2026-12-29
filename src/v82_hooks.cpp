@@ -158,7 +158,6 @@ namespace {
     constexpr gpr kFocal = address(0x801F69B0), kWidth = address(0x801F69B4), kHeight = address(0x801F6A20);
     constexpr gpr kCenterX = address(0x801F6AF8), kCenterY = address(0x801F6AFC);
     constexpr gpr kLeft = address(0x801F6B00), kTop = address(0x801F6B04);
-    constexpr gpr kSplit = address(0x8018F0D4);       // 0 = one view, 1 = two on top of each other, more = narrow ones
     constexpr gpr kRefreshes = address(0x8018F570), kClock = address(0x8018F0D0);
     constexpr gpr kDemo = address(0x8019FF98);
     std::atomic<int64_t> g_match_time{ 0 };
@@ -176,7 +175,6 @@ namespace v8 {
 bool v8_match_running() { return now_ms() - g_match_time.load(std::memory_order_relaxed) < 500; }
 
 extern "C" gpr v8_hook_cull_width(uint8_t* rdram, gpr width) {
-    if (MEM_W(0, kSplit) > 1) return width;
     return (gpr)(int32_t)((int32_t)width * v8::g_view_scale.load(std::memory_order_relaxed));
 }
 

@@ -26,7 +26,9 @@ void v8_log(int level, const char* format, ...); // Also for the report of the l
 // Counter of the main loop of a match, in the memory of the game
 #ifdef V8_SECOND
 static constexpr uint32_t kMatchLoops = 0x1982E4;
+static constexpr uint32_t kSplit = 0x18F0D4;  // 0 = one view, 1 = one on top of the other, 2 = side by side, 3 = four
 #else
+static constexpr uint32_t kSplit = 0x181530;
 static constexpr uint32_t kMatchLoops = 0x190ACC;
 #endif
 
@@ -306,6 +308,7 @@ namespace v8 {
             // A match always aims for 60. Otherwise a few slow frames in a row make RT64 take it for a game that runs at 30: it
             // starts generating frames in between, which is slower, and the match can't get back to full speed.
             const bool match = v8_match_running();
+            app->state->extended.sideViews = match && *reinterpret_cast<const uint32_t*>(app->core.RDRAM + kSplit) > 1;
             // The same happens in the driver selection, where the cars fell in slow motion.
             const bool selection = (app->state->pictureWorkloads >= RT64::State::MinimumPictureWorkloads);
             app->state->extended.refreshRate = (match || selection) ? 60 : UINT16_MAX;

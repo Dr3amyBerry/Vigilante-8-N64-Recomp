@@ -31,8 +31,8 @@ El detalle técnico de cada punto está en [docs/ESTADO.md](docs/ESTADO.md).
 
 Arranca y se juega en Windows. El estado completo está en [docs/SEGUNDA_OFENSA.md](docs/SEGUNDA_OFENSA.md).
 
-1. Pantalla partida en ventana ancha: marcador fuera de sitio y suelo que falta a la derecha.
-2. Probar los modos que faltan, el guardado y partidas largas. Escuchar el sonido.
+1. Partidas largas y el final de una misión. Escuchar el sonido.
+2. Guardar la partida, en los dos juegos: hace falta imitar el Controller Pak.
 3. Android.
 4. Launcher común para los dos juegos, traducción, HUD, combos y red.
 

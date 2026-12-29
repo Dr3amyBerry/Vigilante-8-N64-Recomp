@@ -57,7 +57,7 @@ El juego decide qué dibujar según el ancho de su cámara 4:3 (`0x801981C4`). R
 | Esquinas lejanas del terreno | `0x80141728`, `v8_hook_terrain_corners` |
 | Última columna y última fila de la vista | Instrucciones `0x80137978` y `0x801379B4`: el recorte era un píxel menor |
 
-Estos enganches van en la configuración local de N64Recomp, que no se publica. En pantalla dividida vertical o de cuatro jugadores no se amplía nada.
+Estos enganches van en la configuración local de N64Recomp, que no se publica. Con pantalla partida en columnas o en cuatro, cada vista llena su parte de la ventana ancha. RT64 no lo hacía: solo ensancha lo que ocupa todo el ancho de la pantalla, y una de las dos mitades quedaba con un borde negro. El juego avisa con `sideViews` y el renderizador trata cada mitad como una pantalla (`sideOfScreen`); el marcador se centra en su mitad.
 
 **Búferes más grandes.** Con más terreno a la vista, los búferes originales se quedan cortos: los vértices del terreno llegaron a 0x28E00 bytes de 0x14000 disponibles. Por eso se mueven por encima de los 8 MB, una zona que el juego no usa:
 
