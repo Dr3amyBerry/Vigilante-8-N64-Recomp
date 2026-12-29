@@ -4,16 +4,33 @@ Lo aprendido con el primer juego, ordenado para no repetir el camino. Salvo en �
 
 ## Estado
 
-Analizada la versión USA el 27 de diciembre de 2026 (SHA-256 `46bc15e6fa247275c6c5683cbd4f32646247de9952da68078582eee43d30b4ce`, 12 MB). **Todavía no arranca:** se ha traducido a C, pero no se ha compilado ni ejecutado.
+**Arranca y se juega en Windows** desde el 29 de diciembre de 2026. ROM: versión USA, SHA-256 `46bc15e6fa247275c6c5683cbd4f32646247de9952da68078582eee43d30b4ce`, 12 MB. El ejecutable es `build/Vigilante82Recomp.exe` y solo se compila si existe el código traducido, que es local.
+
+Comprobado con partidas automáticas de medio minuto o menos:
+
+- Avisos, logotipos, título, menús, selección de piloto y de rivales, pantalla de carga y demostración.
+- Partida arcade en las ocho arenas, a 60 FPS en el PC de pruebas y sin cierres.
+- Misión de un jugador, versus con pantalla partida, menú de pausa y salida al título.
+- Pantalla ancha: terreno, objetos, cielo, agua y destellos llegan a los lados. Resolución Ultra de fábrica.
+
+Falta o no está comprobado:
+
+- Pantalla partida en ventana ancha: el marcador del primer jugador se sale por la izquierda y al segundo le falta suelo a la derecha.
+- Supervivencia, cooperativo, misión de dos jugadores y tres o cuatro jugadores.
+- Opciones, guardado, final de una misión y partidas largas.
+- El sonido funciona sin errores en el registro, pero nadie lo ha escuchado con atención.
+- Launcher, red, coches y pistas propias, traducción, HUD movible y combos: `src/v82_hooks.cpp` los deja vacíos.
+- Android.
+
+Lo que se sabe del juego:
 
 - **Es el mismo motor.** De 1.113 funciones del binario principal de Vigilante 8, 573 aparecen idénticas si no se cuentan las direcciones. Otras 258 se parecen mucho.
-- **Mismos formatos:** compresión LZSS, árbol de archivos (raíz en `0x80195040`) y módulos reubicables. Los 28 módulos se descomprimen y sus reubicaciones terminan bien.
+- **Mismos formatos:** compresión LZSS, árbol de archivos (raíz en `0x80195040`) y módulos reubicables.
 - **Microcódigos:** gráficos F3DEX 2.08 (el primero usa 2.06) y audio `n_aspMain` idéntico, en `0x442E0` de la ROM.
-- **8 arenas** en `LEVELS`: Harbor, Steel Mill, Bayou, Olympic, Nuclear, Launch, Route 66 y Oilfield.
-- **Novedad:** 18 módulos pequeños en `SHARED`, con nombres que parecen de vehículos. Habrá varios cargados a la vez junto a la arena, y el registro de módulos tiene que admitirlo.
-- **Traducción:** N64Recomp procesa 1.643 funciones y solo rechaza 21. Casi todas son rutinas del sistema, que sustituye el runtime.
+- **28 módulos:** 8 arenas en `LEVELS` (Harbor, SteelMil, Bayou, Olympic, Nuclear, Launch, Route66 y Oilfield), 18 vehículos en `SHARED` y 2 en `SHELL`. Hay varios cargados a la vez: la arena y los coches de la partida.
+- **Traducción:** N64Recomp procesa 1.638 funciones y termina sin errores.
 
-Lo siguiente es identificar esas 21 y las funciones de libultra que han cambiado, y después arrancar en Windows.
+Interruptores de prueba: `V8_ARENA=Bayou` cambia la arena elegida en el menú, `V8_RESOLUTION=0..2` la resolución, `V8_PADS=2` conecta un segundo mando que repite los botones del primero, y `V8_INPUT` y `V8_DEMO_CAPTURE` funcionan como en el primer juego.
 
 ## Qué se aprovecha
 
@@ -57,18 +74,41 @@ Direcciones del primer juego, para saber qué se busca y cómo reconocerlo.
 | Lectura de la profundidad por la CPU | `0x80142224` | Los destellos miran si algo tapa la luz. Es el único lector de profundidad encontrado |
 | Reproductor de música | `0x80162440`, `0x80162470` | Tabla de 45 comandos |
 
-Ya localizado en 2nd Offense por comparación de instrucciones, sin ejecutarlo todavía:
+Localizado en 2nd Offense y comprobado en marcha:
 
-| Qué | 2nd Offense | Coincidencia |
-| --- | --- | --- |
-| Carga y descarga de módulos | `0x8012C0C0`, `0x8012C1DC` | Idénticas |
-| Lectura del mando con espera activa | `0x8012CBE8` | 87 % |
-| Descarte por ancho de cámara | `0x801444FC`, `0x801479F8`, `0x80136558` | Idénticas. Falta la del terreno |
-| Destellos de lente | `0x80136F40` | Idéntica. Falta la que lee la profundidad |
-| Reproductor de música | `0x8016B65C` | Idéntica |
-| Carga de la arena | `0x8014999C` | 86 % |
+| Qué | 2nd Offense |
+| --- | --- |
+| Carga y descarga de módulos | `0x8012C0C0`, `0x8012C1DC` |
+| Ruta de la arena que devuelven los menús | `0x80129D7C`, en `$v0` (`Levels\Route66.exp`) |
+| Lectura del mando con espera activa | `0x8012CBE8`; índices en `0x8019F760` y `0x8019FF90` |
+| Bucle principal, su contador y la espera del refresco | `0x80129CCC`, `0x801982E4`, `0x8012A378` |
+| Contadores de refrescos | `0x8018F570` y `0x8018F0D0` |
+| Demostración en marcha | `0x8019FF98` |
+| Ancho, alto y distancia focal de la vista | `0x801F69B4`, `0x801F6A20`, `0x801F69B0` |
+| Centro y esquina de la vista | `0x801F6AF8`, `0x801F6AFC`, `0x801F6B00`, `0x801F6B04` |
+| Matriz de la cámara | `0x801F6A30` |
+| Modo de juego y pantalla dividida | `0x8018F0D9`, `0x8018F0D4` |
+| Resolución del Expansion Pak | `0x80197FD9` (0, 1 o 2) |
+| Número de lista y de imagen | `0x8018F0C8`, `0x8018F0CC` |
+| Descarte de objetos por ancho | `0x80144538`, `0x80147A34` |
+| Terreno: qué parte del suelo se ve y descarte de cada trozo | `0x80135B58`, `0x80134804` |
+| Cielo | `0x801366E0`, `0x801368B0` |
+| Planos de agua | `0x8012D474`, `0x8012DD9C` |
+| Destellos y lectura de la profundidad | `0x80136FBC`, `0x80136AB4` |
+| Vértices del terreno y listas de dibujo | `0x801C38C0` (2 × `0x14000`), `0x80004000` (2 × `0x10000`) |
+| Reproductor de música | `0x8016B65C`, también con 45 comandos |
+| Lista de coches y objetos, árbol del escenario y personaje | `0x801FEBC8`, `0x801FEBB4`, `0x801FEDE0` (deducidas, sin usar todavía) |
 
-Faltan el bucle principal (espera del refresco) y el dibujo del terreno, que han cambiado demasiado para reconocerlos así.
+El terreno no necesita el arreglo de las esquinas del primer juego: aquí ya calcula bien qué parte del suelo entra en la vista. Los vértices y las listas se mueven a los mismos sitios altos que en el primero.
+
+### Lo aprendido al arrancarlo
+
+- **Las direcciones de datos salen por votación.** En dos funciones idénticas, cada dirección del primer juego ocupa el mismo lugar que la del segundo. Contando los votos de todas las parejas salió casi toda la tabla de arriba sin leer el código.
+- **Mirar el código de salida, no el recuento.** N64Recomp se paró por un nombre que no existía y el recuento de funciones parecía bueno.
+- **Hay basura delante y detrás de algunas funciones.** Un inicio o un tamaño mal puestos no fallan al traducir, sino al llamarla: «Failed to find function at…».
+- **Si no dibuja nada, mirar primero quién espera.** Faltaba ceder el turno en la lectura del mando.
+- **Una arena son dos archivos, el mapa y el módulo.** El primer interruptor de prueba cambiaba solo el módulo, y ocho partidas «en ocho arenas» eran todas la Ruta 66. Se vio al mirar las imágenes: el registro decía el nombre correcto.
+- **El ancho de la vista se lee en más sitios que el descarte.** Hay que revisar todas las lecturas: el agua se cortaba a los lados porque calcula ella sola su rectángulo.
 
 ## Trampas que costaron tiempo
 

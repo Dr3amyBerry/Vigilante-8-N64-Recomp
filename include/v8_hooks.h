@@ -10,6 +10,7 @@ void v8_hook_load_dll_begin(uint8_t* rdram, recomp_context* ctx);
 void v8_hook_load_dll_end(uint8_t* rdram, recomp_context* ctx);
 void v8_hook_unload_dll(uint8_t* rdram, recomp_context* ctx);
 void v8_hook_poll_yield(uint8_t* rdram);
+void v8_hook_fatal(uint8_t* rdram, recomp_context* ctx); // Only in 2nd Offense
 gpr v8_hook_wait_tick(uint8_t* rdram, gpr elapsed);
 gpr v8_hook_clock(uint8_t* rdram, gpr next);
 void v8_hook_wait_screen(uint8_t* rdram);
@@ -56,6 +57,8 @@ gpr v8_hook_pause_picture(uint8_t* rdram, gpr picture);
 void v8_hook_submit(uint8_t* rdram, recomp_context* ctx);
 void v8_hook_view(uint8_t* rdram, recomp_context* ctx);
 gpr v8_hook_cull_width(uint8_t* rdram, gpr width);
+gpr v8_hook_arena_path(uint8_t* rdram, gpr path); // 2nd Offense
+gpr v8_hook_terrain_width(uint8_t* rdram, gpr width, gpr depth); // 2nd Offense
 gpr v8_hook_flare_x(uint8_t* rdram, gpr x);
 gpr v8_hook_flare_depth_x(uint8_t* rdram, gpr x);
 gpr v8_hook_flare_depth(uint8_t* rdram, gpr y, gpr depth);

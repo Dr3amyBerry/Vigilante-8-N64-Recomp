@@ -23,6 +23,13 @@ void v8_log(int level, const char* format, ...); // Also for the report of the l
 #include "ultramodern/renderer_context.hpp"
 #include "ultramodern/ultramodern.hpp"
 
+// Counter of the main loop of a match, in the memory of the game
+#ifdef V8_SECOND
+static constexpr uint32_t kMatchLoops = 0x1982E4;
+#else
+static constexpr uint32_t kMatchLoops = 0x190ACC;
+#endif
+
 static uint8_t DMEM[0x1000];
 static uint8_t IMEM[0x1000];
 
@@ -336,7 +343,7 @@ namespace v8 {
                     last_submitted = submitted;
                     // Main loop counter of a match. The game sends two display lists per frame and
                     // demos are locked to 30, so this is the only real frame rate.
-                    const uint32_t loops = *reinterpret_cast<const uint32_t*>(app->core.RDRAM + 0x190ACC);
+                    const uint32_t loops = *reinterpret_cast<const uint32_t*>(app->core.RDRAM + kMatchLoops);
                     const uint32_t game_frames = (loops >= last_loops) ? loops - last_loops : 0;
                     last_loops = loops;
                     RT64_LOGI("[RT64] Perf: %.1f DL/s, %.1f VI/s, %.1f presents/s, %.1f game/s",

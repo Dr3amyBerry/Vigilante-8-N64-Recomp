@@ -27,6 +27,15 @@ El detalle técnico de cada punto está en [docs/ESTADO.md](docs/ESTADO.md).
 - La pausa a pantalla dividida, y el retraso de los controles en las arenas que faltan: solo se ha medido en cuatro.
 - **Sonido durante la carga:** alguna vez se corta de una a tres veces antes de empezar la partida; durante la partida, ninguna. Falta saber si ya pasaba antes.
 
+## 2nd Offense
+
+Arranca y se juega en Windows. El estado completo está en [docs/SEGUNDA_OFENSA.md](docs/SEGUNDA_OFENSA.md).
+
+1. Pantalla partida en ventana ancha: marcador fuera de sitio y suelo que falta a la derecha.
+2. Probar los modos que faltan, el guardado y partidas largas. Escuchar el sonido.
+3. Android.
+4. Launcher común para los dos juegos, traducción, HUD, combos y red.
+
 ## Para después (sin prioridad)
 
 - **Multijugador en red local**, hasta cuatro jugadores, cada uno con su pantalla. Un teléfono o un PC es el servidor. Con todos los modos y también la campaña, que en el original llega a dos jugadores. **Hecho:** partida de dos entre el TECNO y el PC, cada uno con su vista, en Versus y en la campaña de dos; sala para crear o unirse en los launchers de Android y Windows; cuatro jugadores entre cuatro copias en el PC; reconexión, avisos, chat y nombres. **Falta:** tres o cuatro aparatos de verdad y probar la zona Wi-Fi de un teléfono, pausa, varias misiones seguidas y combos. Ver [ESTADO](docs/ESTADO.md#multijugador-en-red-local).

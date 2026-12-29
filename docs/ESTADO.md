@@ -1,6 +1,6 @@
 # Estado del proyecto
 
-Actualizado el 27 de diciembre de 2026. Las prioridades están en [PENDIENTES.md](../PENDIENTES.md).
+Actualizado el 29 de diciembre de 2026. Trata de Vigilante 8; la segunda parte está en [SEGUNDA_OFENSA.md](SEGUNDA_OFENSA.md). Las prioridades están en [PENDIENTES.md](../PENDIENTES.md).
 
 ## Qué es
 

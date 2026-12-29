@@ -46,6 +46,7 @@
 !/src/register_overlays.cpp
 !/src/v8_car.cpp
 !/src/v8_editor.cpp
+!/src/v82_hooks.cpp
 !/src/v8_hooks.cpp
 !/src/v8_texts.cpp
 !/src/v8_i18n.cpp

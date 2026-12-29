@@ -163,3 +163,35 @@ elseif(WIN32)
         )
     endif()
 endif()
+
+# Vigilante 8: 2nd Offense, only if its functions have been generated in segunda/. For now, just in Windows.
+file(GLOB RECOMP2_C_SOURCES CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/segunda/RecompiledFuncs/*.c")
+if(WIN32 AND RECOMP2_C_SOURCES)
+    set(V82_FUNCS "${CMAKE_SOURCE_DIR}/segunda/RecompiledFuncs")
+    get_target_property(V8_FUNCS_OPTIONS RecompiledFuncs COMPILE_OPTIONS)
+    add_library(RecompiledFuncs2 STATIC ${RECOMP2_C_SOURCES})
+    target_include_directories(RecompiledFuncs2 PRIVATE
+        "${CMAKE_SOURCE_DIR}/include"
+        "${V82_FUNCS}"
+        "${CMAKE_SOURCE_DIR}/lib/N64ModernRuntime/ultramodern/include"
+        "${CMAKE_SOURCE_DIR}/lib/N64ModernRuntime/librecomp/include"
+        "${CMAKE_SOURCE_DIR}/lib/N64ModernRuntime/N64Recomp/include"
+    )
+    target_compile_options(RecompiledFuncs2 PRIVATE ${V8_FUNCS_OPTIONS})
+
+    add_executable(Vigilante82Recomp
+        src/main.cpp
+        src/rt64_render_context.cpp
+        src/register_overlays.cpp
+        src/v82_hooks.cpp
+        src/n_aspMain_rsp.cpp
+        "${V82_FUNCS}/lookup.cpp"
+    )
+    target_compile_definitions(Vigilante82Recomp PRIVATE V8_SECOND)
+    get_target_property(V8_INCLUDES Vigilante8Recomp INCLUDE_DIRECTORIES)
+    list(REMOVE_ITEM V8_INCLUDES "${CMAKE_SOURCE_DIR}/RecompiledFuncs")
+    target_include_directories(Vigilante82Recomp PRIVATE "${V82_FUNCS}" "${CMAKE_SOURCE_DIR}/segunda" ${V8_INCLUDES})
+    target_link_libraries(Vigilante82Recomp PRIVATE RecompiledFuncs2 librecomp ultramodern rt64 miniz SDL2 dwmapi d3dcompiler winmm)
+    target_compile_options(Vigilante82Recomp PRIVATE $<$<COMPILE_LANGUAGE:CXX>:/utf-8>)
+    target_link_options(Vigilante82Recomp PRIVATE /SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup)
+endif()

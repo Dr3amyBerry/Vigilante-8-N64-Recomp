@@ -40,6 +40,10 @@ En **Mods**, dentro del launcher, se importa un modelo `.glb`, `.fbx`, `.obj` o 
 
 En **Mods → Pistas** se pinta una pista nueva (terreno, suelo, salidas, armas y edificios) o se importa el terreno de un modelo 3D o de una imagen de alturas. Sale en el menú de escenarios, detrás de las 11 arenas, y en red también se comparte sola. Ver [Pistas propias](docs/PISTAS_PROPIAS.md).
 
+## Vigilante 8: 2nd Offense
+
+La segunda parte usa el mismo motor y ya arranca en Windows: menús, las ocho arenas en modo arcade, a 60 FPS y en pantalla ancha. Está empezada: no tiene launcher, multijugador en red, traducción ni versión de Android. Ver [2nd Offense](docs/SEGUNDA_OFENSA.md).
+
 ## Integración
 
 | Ruta | Función |
@@ -55,6 +59,7 @@ En **Mods → Pistas** se pinta una pista nueva (terreno, suelo, salidas, armas 
 | `src/v8_import.cpp` y `src/v8_editor.cpp` | Importador y editor de coches de los dos launchers |
 | `src/v8_track_editor.cpp` | Editor de pistas de los dos launchers |
 | `src/v8_script.cpp` y `src/v8_special.cpp` | Armas especiales en Lua: el script encerrado y su unión con el juego |
+| `src/v82_hooks.cpp` | Unión con el juego de 2nd Offense |
 | `src/rt64_render_context.cpp` | Configuración gráfica y presentación de cuadros |
 | `patches/` | Cambios propios sobre N64Recomp, N64ModernRuntime, RT64, plume y zstd |
 | `tools/preparar_libs.py` | Descarga las librerías en su revisión base y aplica los parches |

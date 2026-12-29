@@ -46,6 +46,20 @@ void v8_set_initial_resolution(int mode);
 extern "C" void recomp_entrypoint(uint8_t* rdram, recomp_context* ctx);
 RspExitReason n_aspMain_rsp(uint8_t* rdram, uint32_t ucode_addr);
 
+// The same program starts the two games. Each one is built on its own, with its functions and its hooks.
+#ifdef V8_SECOND
+#define V8_GAME_NAME "Vigilante 8: 2nd Offense"
+#define V8_GAME_ROM "Vigilante 8 - 2nd Offense (USA).z64"
+#define V8_GAME_FOLDER "rom_extract/2nd_offense/"
+#define V8_GAME_ID "v82_us"
+#else
+#define V8_GAME_NAME "Vigilante 8"
+#define V8_GAME_ROM "Vigilante 8 (USA).z64"
+#define V8_GAME_FOLDER "rom_extract/"
+#define V8_GAME_ID "v8_us"
+#endif
+#define V8_U8(text) u8"" text
+
 namespace v8 {
     bool g_dump_dl_only = false;
     bool g_headless_cpu_test = false;
@@ -382,7 +396,10 @@ namespace {
         *buttons = 0;
         *x = *y = 0.0f;
         // The buttons of the other players come from the network, but the game has to see their controllers.
-        if (controller_num != 0) return controller_num < v8::net::players();
+        // Tests: with V8_PADS=2 there are two controllers, and the second one repeats the buttons of the first.
+        static const char* pads = std::getenv("V8_PADS");
+        const bool repeated = pads != nullptr && controller_num < pads[0] - '0';
+        if (controller_num != 0 && !repeated) return controller_num < v8::net::players();
         std::lock_guard<std::mutex> lock(g_input_mutex);
         *buttons = g_p1_buttons;
         *x = g_p1_x;
@@ -401,7 +418,8 @@ namespace {
         if (controller_num == 0) {
             return { ultramodern::input::Device::Controller, ultramodern::input::Pak::RumblePak };
         }
-        if (controller_num < v8::net::players()) return { ultramodern::input::Device::Controller, ultramodern::input::Pak::None };
+        static const char* pads = std::getenv("V8_PADS");
+        if (controller_num < v8::net::players() || (pads != nullptr && controller_num < pads[0] - '0')) return { ultramodern::input::Device::Controller, ultramodern::input::Pak::None };
         return { ultramodern::input::Device::None, ultramodern::input::Pak::None };
     }
 }
@@ -453,7 +471,7 @@ namespace {
         }
         const int display = std::clamp(v8::g_display, 0, std::max(SDL_GetNumVideoDisplays() - 1, 0));
         g_window = SDL_CreateWindow(
-            "Vigilante 8: Recompiled (N64)",
+            V8_GAME_NAME ": Recompiled (N64)",
             SDL_WINDOWPOS_CENTERED_DISPLAY(display), SDL_WINDOWPOS_CENTERED_DISPLAY(display),
             v8::g_window_width > 0 ? v8::g_window_width : (v8::g_widescreen ? 854 : 640), v8::g_window_height,
             SDL_WINDOW_RESIZABLE | (std::getenv("V8_DEMO_CAPTURE") ? SDL_WINDOW_HIDDEN : SDL_WINDOW_SHOWN)
@@ -534,8 +552,8 @@ namespace {
                         cfg.rr_option = classic ? ultramodern::renderer::RefreshRate::Original
                                                 : ultramodern::renderer::RefreshRate::Manual;
                         ultramodern::renderer::set_graphics_config(cfg);
-                        SDL_SetWindowTitle(g_window, classic ? "Vigilante 8: Recompiled (N64) - Classic"
-                                                           : "Vigilante 8: Recompiled (N64) - 60 FPS");
+                        SDL_SetWindowTitle(g_window, classic ? V8_GAME_NAME ": Recompiled (N64) - Classic"
+                                                           : V8_GAME_NAME ": Recompiled (N64) - 60 FPS");
                     } else if (ev.key.keysym.sym == SDLK_F11 ||
                         (ev.key.keysym.sym == SDLK_RETURN && (ev.key.keysym.mod & KMOD_ALT))) {
                         g_fullscreen = !g_fullscreen;
@@ -566,16 +584,16 @@ namespace {
     void on_vi() {}
 
     void on_gfx_init() {
-        fprintf(stderr, "[V8] Graphics initialized, starting Vigilante 8!\n");
+        fprintf(stderr, "[V8] Graphics initialized, starting " V8_GAME_NAME "!\n");
         fflush(stderr);
-        recomp::start_game(u8"v8_us", "");
+        recomp::start_game(V8_U8(V8_GAME_ID), "");
     }
 
     void show_message_box(const char* msg) {
         fprintf(stderr, "[ERROR] %s\n", msg);
         fflush(stderr);
         if (std::getenv("V8_DEMO_CAPTURE")) return; // Hidden tests: only in the log
-        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Vigilante 8: Recompiled", msg, g_window);
+        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, V8_GAME_NAME ": Recompiled", msg, g_window);
     }
 
     std::string get_thread_name(const OSThread* t) {
@@ -597,11 +615,11 @@ namespace {
             }
         }
         const std::vector<std::filesystem::path> candidates = {
-            "Vigilante 8 (USA).z64",
-            "rom_extract/Vigilante 8 (USA).z64",
-            "../Vigilante 8 (USA).z64",
-            "../rom_extract/Vigilante 8 (USA).z64",
-            "../../rom_extract/Vigilante 8 (USA).z64",
+            V8_GAME_ROM,
+            V8_GAME_FOLDER V8_GAME_ROM,
+            "../" V8_GAME_ROM,
+            "../" V8_GAME_FOLDER V8_GAME_ROM,
+            "../../" V8_GAME_FOLDER V8_GAME_ROM,
         };
         for (const auto& c : candidates) {
             if (std::filesystem::exists(c)) return c;
@@ -674,7 +692,7 @@ int main(int argc, char** argv) {
         _wfreopen_s(&log, (log_dir / "log.txt").c_str(), L"w", stderr);
     }
 #endif
-    fprintf(stderr, "=== Vigilante 8 (USA) N64 Static Recompilation ===\n");
+    fprintf(stderr, "=== " V8_GAME_NAME " (USA) N64 Static Recompilation ===\n");
     fflush(stderr);
 
     std::filesystem::path rom_path = find_rom_path(argc, argv);
@@ -697,7 +715,7 @@ int main(int argc, char** argv) {
     }
 #endif
     if (rom_path.empty()) {
-        fprintf(stderr, "ERROR: Could not find 'Vigilante 8 (USA).z64'. Pass its path as an argument.\n");
+        fprintf(stderr, "ERROR: Could not find '" V8_GAME_ROM "'. Pass its path as an argument.\n");
         return 1;
     }
     fprintf(stderr, "[V8] Using ROM: %s\n", rom_path.string().c_str());
@@ -720,9 +738,9 @@ int main(int argc, char** argv) {
     recomp::GameEntry entry{};
     entry.rom_hash = rom_hash;
     entry.internal_name = "VIGILANTE 8";
-    entry.display_name = "Vigilante 8 (USA)";
-    entry.game_id = u8"v8_us";
-    entry.mod_game_id = "v8_us";
+    entry.display_name = V8_GAME_NAME " (USA)";
+    entry.game_id = V8_U8(V8_GAME_ID);
+    entry.mod_game_id = V8_GAME_ID;
     entry.save_type = recomp::SaveType::AllowAll;
     entry.is_enabled = true;
     entry.entrypoint_address = static_cast<gpr>(static_cast<int32_t>(0x80125800));
@@ -730,8 +748,8 @@ int main(int argc, char** argv) {
     recomp::register_game(entry);
 
     // Ensure the ROM is stored in config_dir for librecomp
-    if (!recomp::is_rom_valid(u8"v8_us")) {
-        auto res = recomp::select_rom(rom_path, u8"v8_us");
+    if (!recomp::is_rom_valid(V8_U8(V8_GAME_ID))) {
+        auto res = recomp::select_rom(rom_path, V8_U8(V8_GAME_ID));
         if (res != recomp::RomValidationError::Good) {
             fprintf(stderr, "ERROR: select_rom failed (%d)\n", static_cast<int>(res));
             return 1;
