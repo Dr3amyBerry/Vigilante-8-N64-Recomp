@@ -39,8 +39,10 @@ namespace {
     using Gdiplus::Color;
     using Gdiplus::RectF;
 
-    constexpr uint64_t kRomHash = 0x43C254629928B027; // Vigilante 8 (USA), .z64
-    constexpr uintmax_t kRomSize = 8 * 1024 * 1024;
+    // The two ROMs, in .z64 format
+    struct Rom { uintmax_t size; uint64_t hash; const wchar_t* title; const wchar_t* name; };
+    constexpr Rom kRoms[2] = { { 8 * 1024 * 1024, 0x43C254629928B027, L"VIGILANTE 8", L"Vigilante 8 (USA)" },
+                               { 12 * 1024 * 1024, 0x2B8C3EFB65731C4F, L"2ND OFFENSE", L"Vigilante 8: 2nd Offense (USA)" } };
     constexpr float kWidth = 960.0f, kHeight = 540.0f; // Everything is placed on this size and then scaled
     // The two sides of a screen, and the stripe that goes between them. The editor has the view and a panel.
     constexpr float kLeft = 48.0f, kLeftWidth = 292.0f, kRight = 428.0f, kRightWidth = 480.0f, kBottom = 504.0f, kStripe = 384.0f, kSlope = 0.075f;
@@ -51,7 +53,7 @@ namespace {
     enum class Edit { None, Name, Address, Row };
     // Focus goes by number, because the texts and the rooms change while the screen is open.
     enum Id { NONE, PLAY, MULTI, GRAPHICS, CONTROLS, GENERAL, ASPECT, WINDOW, DISPLAY, DETAIL, RATE, LANGUAGE, ROM,
-              NAME, CREATE, ADDRESS, BACK, BEGIN, LEAVE, MODS, IMPORT, FOLDER, SAVE, REMOVE, UNDO, NEW, SHOW_CARS, SHOW_TRACKS, TABS = 60, ROOMS = 100, CARS = 200,
+              NAME, CREATE, ADDRESS, BACK, BEGIN, LEAVE, MODS, IMPORT, FOLDER, SAVE, REMOVE, UNDO, NEW, SHOW_CARS, SHOW_TRACKS, FIRST, SECOND, TABS = 60, ROOMS = 100, CARS = 200,
               ROW = 10000, MINUS = 20000, PLUS = 30000, FILE_OF = 40000, LISTEN = 50000 }; // The last ones, plus the number of the row
 
     struct Item {
@@ -84,7 +86,7 @@ namespace {
         int section = NONE, focus = PLAY, hover = NONE;
         Edit edit = Edit::None;
         std::wstring typed, notice, last;
-        bool rom_ready = false, host = false, play = false, done = false;
+        bool both = false, rom_ready[2] = {}, host = false, play = false, done = false;
         std::vector<Item> items;
         float scale = 1.0f, left = 0.0f, top = 0.0f;
         SDL_GameController* pad = nullptr;
@@ -150,12 +152,17 @@ namespace {
     // The next pictures are drawn one after the other until nothing moves.
     void wake() { g.moving = true; }
 
-    bool check_rom(const std::filesystem::path& path) {
+    // Which of the two games it is, or -1
+    int check_rom(const std::filesystem::path& path) {
         std::error_code error;
-        if (path.empty() || std::filesystem::file_size(path, error) != kRomSize || error) return false;
-        std::ifstream file(path, std::ios::binary);
-        std::vector<char> data(kRomSize);
-        return file.read(data.data(), std::streamsize(data.size())) && XXH3_64bits(data.data(), data.size()) == kRomHash;
+        const uintmax_t size = path.empty() ? 0 : std::filesystem::file_size(path, error);
+        for (int game = 0; game < 2; game++) {
+            if (error || size != kRoms[game].size) continue;
+            std::ifstream file(path, std::ios::binary);
+            std::vector<char> data(size);
+            if (file.read(data.data(), std::streamsize(data.size())) && XXH3_64bits(data.data(), data.size()) == kRoms[game].hash) return game;
+        }
+        return -1;
     }
 
     // ---------- Settings file ----------
@@ -175,7 +182,9 @@ namespace {
             else if (key == "display") s.display = number(value, 0, 15);
             else if (key == "name") s.name = value;
             else if (key == "address") s.address = value;
-            else if (key == "rom") s.rom = wide(value);
+            else if (key == "rom" && !value.empty()) s.rom[0] = wide(value);
+            else if (key == "rom2" && !value.empty()) s.rom[1] = wide(value);
+            else if (key == "second") s.second = value == "1";
         }
     }
 
@@ -183,7 +192,7 @@ namespace {
         std::ofstream file(path);
         file << "spanish=" << s.spanish << "\nwidescreen=" << s.widescreen << "\nclassic=" << s.classic << "\ndetail=" << s.detail
              << "\nwindow=" << s.window << "\ndisplay=" << s.display << "\nname=" << s.name << "\naddress=" << s.address
-             << "\nrom=" << narrow(s.rom.wstring()) << "\n";
+             << "\nrom=" << narrow(s.rom[0].wstring()) << "\nrom2=" << narrow(s.rom[1].wstring()) << "\nsecond=" << s.second << "\n";
     }
 
     // ---------- What each button does ----------
@@ -242,12 +251,14 @@ namespace {
     void pick_rom() {
         const std::filesystem::path path = pick_file(L"Nintendo 64 (*.z64)\0*.z64\0");
         if (path.empty()) return;
-        if (check_rom(path)) {
-            g.settings->rom = path;
-            g.rom_ready = true;
+        const int game = check_rom(path); // Whichever of the two it is, it goes to its place
+        if (game == 0 || (game == 1 && g.both)) {
+            g.settings->rom[game] = path;
+            g.settings->second = game == 1;
+            g.rom_ready[game] = true;
             g.notice.clear();
         } else {
-            g.notice = label(L"Archivo inválido. Elige Vigilante 8 (USA) en formato .z64.", L"Invalid file. Choose Vigilante 8 (USA) in .z64 format.");
+            g.notice = label(L"Archivo inválido. Elige ", L"Invalid file. Choose ") + kRoms[g.settings->second].name + label(L" en formato .z64.", L" in .z64 format.");
         }
     }
 
@@ -475,8 +486,8 @@ namespace {
     };
 
     // The title of a screen, and the text that is always at the bottom of the left side
-    Column left_side(const std::wstring& title, float size, const std::wstring& subtitle) {
-        Column left{ kLeft, kLeftWidth, 52.0f };
+    Column left_side(const std::wstring& title, float size, const std::wstring& subtitle, float lower = 0.0f) {
+        Column left{ kLeft, kLeftWidth, 52.0f + lower };
         left.text(title, size, kWhite, 0.0f, true).area.X -= size * 0.24f; // It leans to the right
         if (!subtitle.empty()) left.text(subtitle, 14.0f, kAmber);
         left.y += 14.0f;
@@ -527,22 +538,34 @@ namespace {
 
     void build_home() {
         Settings& s = *g.settings;
-        Column left = left_side(L"VIGILANTE 8", 58.0f, L"N64 RECOMP");
-        left.primary(PLAY, g.rom_ready ? label(L"Jugar", L"Play") : label(L"Seleccionar ROM", L"Select ROM"), [] {
-            if (g.rom_ready) finish(true);
+        const Rom& game = kRoms[s.second];
+        const bool ready = g.rom_ready[s.second];
+        const auto tab = [&](int id, const wchar_t* name, bool second, float x) {
+            Item& item = place_item(id, RectF(x, 20.0f, kLeftWidth / 2 - 4, 34.0f), name, [second] { g.settings->second = second; g.notice.clear(); });
+            item.chosen = s.second == second;
+        };
+        if (g.both) {
+            tab(FIRST, L"Vigilante 8", false, kLeft);
+            tab(SECOND, L"2nd Offense", true, kLeft + kLeftWidth / 2 + 4);
+        }
+        Column left = left_side(game.title, 58.0f, L"N64 RECOMP", g.both ? 16.0f : 0.0f);
+        left.primary(PLAY, ready ? label(L"Jugar", L"Play") : label(L"Seleccionar ROM", L"Select ROM"), [ready] {
+            if (ready) finish(true);
             else pick_rom();
         });
-        left.button(MULTI, label(L"Multijugador", L"Multiplayer"), [] {
-            g.notice.clear();
-            show_search();
-        }).enabled = g.rom_ready;
-        left.button(MODS, L"Mods", [] {
-            g.notice.clear();
-            show_garage();
-        });
-        left.text(!g.notice.empty() ? g.notice : g.rom_ready ? label(L"Vigilante 8 (USA) · ROM verificada", L"Vigilante 8 (USA) · ROM verified")
-            : label(L"Elige tu ROM de Vigilante 8 (USA) en formato .z64.", L"Choose your Vigilante 8 (USA) ROM in .z64 format."), 14.0f, g.notice.empty() ? kGray : kAmber, 16.0f);
-        left_bottom(L"Vigilante 8: 2nd Offense  ·  " + label(L"Próximamente", L"Coming soon"), kDim, 13.0f);
+        if (!s.second) {
+            left.button(MULTI, label(L"Multijugador", L"Multiplayer"), [] {
+                g.notice.clear();
+                show_search();
+            }).enabled = ready;
+            left.button(MODS, L"Mods", [] {
+                g.notice.clear();
+                show_garage();
+            });
+        }
+        left.text(!g.notice.empty() ? g.notice : ready ? game.name + label(L" · ROM verificada", L" · ROM verified")
+            : label(L"Elige tu ROM de ", L"Choose your ") + game.name + label(L" en formato .z64.", L" ROM in .z64 format."), 14.0f, g.notice.empty() ? kGray : kAmber, 16.0f);
+        if (s.second) left_bottom(label(L"Este juego todavía está en inglés, y sin multijugador en red, mods ni combos.", L"This game doesn't have network multiplayer, mods or combos yet."), kDim, 13.0f);
 
         Column right = start_list(label(L"Configuración", L"Settings"));
         const std::wstring sizes[] = { L"320 × 240", L"640 × 480", L"HD 2×" };
@@ -572,7 +595,7 @@ namespace {
         });
         section(right, GENERAL, L"General", label(L"Idioma y ROM", L"Language and ROM"), [&](Column& c) {
             c.option(LANGUAGE, label(L"Idioma", L"Language"), label(L"Español", L"English"), [&s] { s.spanish = !s.spanish; });
-            c.option(ROM, L"ROM", g.rom_ready ? label(L"Cambiar…", L"Change…") : label(L"Seleccionar…", L"Select…"), pick_rom);
+            c.option(ROM, L"ROM", ready ? label(L"Cambiar…", L"Change…") : label(L"Seleccionar…", L"Select…"), pick_rom);
         });
         end_list(right);
     }
@@ -1440,7 +1463,8 @@ namespace {
     }
 }
 
-bool run(const std::filesystem::path& folder, const std::filesystem::path& default_rom, Settings& settings) {
+bool run(const std::filesystem::path& folder, bool both, bool second, Settings& settings) {
+    const std::filesystem::path before_rom[2] = { settings.rom[0], settings.rom[1] };
     const std::filesystem::path file = folder / "launcher.txt";
     load(file, settings);
     if (settings.name.empty()) {
@@ -1451,8 +1475,12 @@ bool run(const std::filesystem::path& folder, const std::filesystem::path& defau
     g = {};
     g.settings = &settings;
     g.folder = folder;
-    if (!check_rom(settings.rom)) settings.rom = default_rom;
-    g.rom_ready = check_rom(settings.rom);
+    g.both = both;
+    settings.second = both && (settings.second || second);
+    for (int game = 0; game <= int(both); game++) {
+        if (check_rom(settings.rom[game]) != game) settings.rom[game] = before_rom[game];
+        g.rom_ready[game] = check_rom(settings.rom[game]) == game;
+    }
 
     // Sharp on any screen. Only here: the window of the game keeps its own way.
     const DPI_AWARENESS_CONTEXT before = SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);

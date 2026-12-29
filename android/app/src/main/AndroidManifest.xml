@@ -85,5 +85,14 @@
             android:screenOrientation="sensorLandscape"
             android:launchMode="singleTask"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|keyboard|navigation|uiMode" />
+
+        <activity
+            android:name=".SecondGameActivity"
+            android:theme="@android:style/Theme.Material.NoActionBar"
+            android:exported="false"
+            android:process=":game2"
+            android:screenOrientation="sensorLandscape"
+            android:launchMode="singleTask"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|keyboard|navigation|uiMode" />
     </application>
 </manifest>

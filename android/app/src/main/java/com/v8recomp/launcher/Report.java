@@ -147,7 +147,7 @@ final class Report {
         LauncherPrefs prefs = new LauncherPrefs(context);
         out.append("\nSettings: resolution ").append(prefs.getDetail()).append(prefs.isWidescreen() ? ", full screen" : ", 4:3")
                 .append(prefs.isClassic() ? ", classic FPS" : ", 60 FPS").append("\nROM: ")
-                .append(new File(context.getFilesDir(), "roms/v8_us.z64").isFile() ? "yes" : "no")
+                .append(Game.FIRST.rom(context).isFile() ? "yes" : "no").append(", 2nd Offense: ").append(Game.SECOND.rom(context).isFile() ? "yes" : "no")
                 .append(", cars: ").append(count(context, "cars")).append(", tracks: ").append(count(context, "tracks")).append('\n');
 
         File problem = new File(folder(context), PROBLEM), last = new File(folder(context), LAST);

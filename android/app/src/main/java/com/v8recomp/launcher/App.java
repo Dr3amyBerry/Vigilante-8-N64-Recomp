@@ -16,6 +16,6 @@ public final class App extends Application {
 
     static String getProcessName(android.content.Context context) {
         if (android.os.Build.VERSION.SDK_INT >= 28) return Application.getProcessName();
-        return context.getPackageName();
+        return context == null ? "" : context.getPackageName();
     }
 }

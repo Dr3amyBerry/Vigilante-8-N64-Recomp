@@ -24,18 +24,17 @@ import java.security.NoSuchAlgorithmException;
 
 public final class LauncherActivity extends Activity implements InputManager.InputDeviceListener {
     private static final int PICK_ROM = 1;
-    private static final int ROM_SIZE = 8 * 1024 * 1024;
-    private static final String ROM_SHA256 =
-            "fd75b40f561049b70b7e0bc652584062061fd17cf23e518700f5dcc5d4938799";
+    private static final int MOST_SIZE = 12 * 1024 * 1024; // 2nd Offense, which is the biggest one
 
     private LauncherPrefs prefs;
     private LauncherStyle style;
     private InputManager inputManager;
-    private File rom;
+    private Game game;
     private boolean busy;
-    private boolean ready;
-    private TextView status, heading, controls, sequel;
-    private Button play, multiplayer;
+    private final boolean[] ready = new boolean[Game.values().length];
+    private TextView title, status, heading, controls;
+    private final Button[] games = new Button[Game.values().length];
+    private Button play, multiplayer, mods;
     private ProgressBar working;
     private LauncherStyle.Row select, language, profile, aspect, quality, touch, frameRate, layout, controlSettings, report;
     private final LauncherStyle.Section[] sections = new LauncherStyle.Section[3];
@@ -56,10 +55,10 @@ public final class LauncherActivity extends Activity implements InputManager.Inp
         }
         prefs = new LauncherPrefs(this);
         inputManager = getSystemService(InputManager.class);
-        rom = new File(getFilesDir(), "roms/v8_us.z64");
+        game = prefs.getGame();
         buildUi();
         refresh();
-        if (rom.isFile()) verifyRom(null);
+        verifyRom(null);
     }
 
     @Override
@@ -87,20 +86,26 @@ public final class LauncherActivity extends Activity implements InputManager.Inp
     private void buildUi() {
         style = new LauncherStyle(this, true);
         style.screen();
-        style.title(style.left, "VIGILANTE 8", 42);
+        LinearLayout tabs = new LinearLayout(this);
+        for (Game one : Game.values()) {
+            games[one.ordinal()] = style.shared(tabs, one == Game.FIRST ? "Vigilante 8" : "2nd Offense", 32, 13, v -> choose(one));
+        }
+        style.left.addView(tabs, new LinearLayout.LayoutParams(-1, -2));
+        title = style.title(style.left, "", 42);
+        ((LinearLayout.LayoutParams) title.getLayoutParams()).topMargin = style.dp(4);
         TextView subtitle = style.text(style.left, "N64 RECOMP", 13, LauncherStyle.AMBER, 0);
         subtitle.setLetterSpacing(0.16f);
         working = style.progress(style.left);
-        play = style.button(style.left, true, v -> launch(GameActivity.class));
+        play = style.button(style.left, true, v -> launch(game.screen));
         ((LinearLayout.LayoutParams) play.getLayoutParams()).topMargin = 0;
         multiplayer = style.button(style.left, false, v -> launch(LobbyActivity.class));
-        style.button(style.left, false, v -> {
+        mods = style.button(style.left, false, v -> {
             Intent intent = new Intent(this, ModsActivity.class);
             intent.putExtra(GameActivity.EXTRA_LANG, prefs.getLanguage());
             startActivity(intent);
-        }).setText("Mods");
+        });
+        mods.setText("Mods");
         status = style.text(style.left, "", 13, LauncherStyle.GRAY, 12);
-        sequel = style.bottom("", LauncherStyle.DIM);
 
         heading = style.heading("");
         for (int i = 0; i < sections.length; i++) {
@@ -126,6 +131,14 @@ public final class LauncherActivity extends Activity implements InputManager.Inp
         play.requestFocus();
     }
 
+    private void choose(Game one) {
+        if (game == one) return;
+        game = one;
+        prefs.setGame(one);
+        refresh();
+        updateControls();
+    }
+
     /** One of the settings, which changes when it's pressed. */
     private LauncherStyle.Row row(LinearLayout rows, Runnable change) {
         return style.new Row(rows, true, v -> {
@@ -142,17 +155,22 @@ public final class LauncherActivity extends Activity implements InputManager.Inp
     }
 
     private void refresh() {
+        boolean ready = this.ready[game.ordinal()], first = game == Game.FIRST;
+        for (Game one : Game.values()) style.choose(games[one.ordinal()], one == game);
+        title.setText(game.title);
         status.setText(busy ? label("Verificando ROM…", "Checking ROM…")
-                : ready ? label("Vigilante 8 (USA) · ROM verificada", "Vigilante 8 (USA) · ROM verified")
-                : label("Elige tu ROM de Vigilante 8 (USA) en formato .z64.",
-                        "Choose your Vigilante 8 (USA) ROM in .z64 format."));
+                : !ready ? label("Elige tu ROM de ", "Choose your ") + game.name + label(" (USA) en formato .z64.", " (USA) ROM in .z64 format.")
+                : first ? label("Vigilante 8 (USA) · ROM verificada", "Vigilante 8 (USA) · ROM verified")
+                : label("ROM verificada. Este juego todavía está en inglés, y sin multijugador en red, mods ni combos.",
+                        "ROM verified. This game doesn't have network multiplayer, mods or combos yet."));
         working.setIndeterminate(busy);
         working.setVisibility(busy ? View.VISIBLE : View.INVISIBLE);
         play.setEnabled(!busy);
         play.setText(ready ? label("Jugar", "Play") : label("Seleccionar ROM", "Select ROM"));
         multiplayer.setEnabled(!busy && ready);
+        multiplayer.setVisibility(first ? View.VISIBLE : View.GONE);
+        mods.setVisibility(first ? View.VISIBLE : View.GONE);
         multiplayer.setText(label("Multijugador", "Multiplayer"));
-        sequel.setText("Vigilante 8: 2nd Offense  ·  " + label("Próximamente", "Coming soon"));
         String screen = prefs.isWidescreen() ? label("Completa", "Full") : "4:3";
         String[] sizes = {"320 × 240", "640 × 480", "HD 2×"};
         profile.set(label("Perfil", "Profile"), "", profileName());
@@ -219,66 +237,93 @@ public final class LauncherActivity extends Activity implements InputManager.Inp
         busy = true;
         refresh();
         new Thread(() -> {
-            boolean valid = false;
-            File candidate = new File(rom.getParentFile(), "import.tmp");
-            try {
-                if (source == null) {
-                    try (InputStream input = new java.io.FileInputStream(rom)) {
-                        valid = check(input, null);
-                    }
-                } else {
-                    rom.getParentFile().mkdirs();
-                    try (InputStream input = getContentResolver().openInputStream(source);
-                         FileOutputStream output = new FileOutputStream(candidate)) {
-                        valid = input != null && check(input, output);
-                    }
-                    valid = valid && candidate.renameTo(rom);
+            boolean[] found = new boolean[ready.length];
+            boolean damaged = false;
+            Game chosen = null;
+            if (source == null) {
+                for (Game one : Game.values()) {
+                    if (!one.rom(this).isFile()) continue;
+                    found[one.ordinal()] = identify(one.rom(this)) == one;
+                    damaged |= !found[one.ordinal()];
                 }
-            } catch (IOException | SecurityException | NoSuchAlgorithmException error) {
-                valid = false;
-            } finally {
-                if (source != null) candidate.delete();
+                // The ones left with a USB cable, only while they're needed.
+                File folder = getExternalFilesDir("roms");
+                File[] left = folder == null ? null : folder.listFiles();
+                for (int i = 0; left != null && i < left.length && !(found[0] && found[1]); i++) {
+                    Game one = identify(left[i]);
+                    if (one == null || found[one.ordinal()]) continue;
+                    one.rom(this).getParentFile().mkdirs();
+                    try {
+                        java.nio.file.Files.copy(left[i].toPath(), one.rom(this).toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                        found[one.ordinal()] = true;
+                    } catch (IOException ignored) {
+                    }
+                }
+            } else {
+                // Whichever of the two games it is, it goes to its place.
+                File candidate = new File(game.rom(this).getParentFile(), "import.tmp");
+                candidate.getParentFile().mkdirs();
+                try (InputStream input = getContentResolver().openInputStream(source);
+                     FileOutputStream output = new FileOutputStream(candidate)) {
+                    if (input != null) chosen = check(input, output);
+                } catch (IOException | SecurityException | NoSuchAlgorithmException ignored) {
+                }
+                if (chosen != null && !candidate.renameTo(chosen.rom(this))) chosen = null;
+                candidate.delete();
+                if (chosen != null) found[chosen.ordinal()] = true;
+                damaged = chosen == null;
             }
-            boolean success = valid;
+            Game imported = chosen;
+            boolean failed = damaged;
             runOnUiThread(() -> {
                 if (isDestroyed() || isFinishing()) return;
                 busy = false;
-                if (success) ready = true;
+                for (int i = 0; i < found.length; i++) ready[i] |= found[i];
+                if (imported != null) choose(imported);
                 refresh();
                 play.requestFocus();
-                if (!success) {
-                    Toast.makeText(this, label("Archivo inválido. Elige Vigilante 8 (USA) en formato .z64.",
-                            "Invalid file. Choose Vigilante 8 (USA) in .z64 format."), Toast.LENGTH_LONG).show();
+                if (failed) {
+                    Toast.makeText(this, label("Archivo inválido. Elige Vigilante 8 o 2nd Offense (USA) en formato .z64.",
+                            "Invalid file. Choose Vigilante 8 or 2nd Offense (USA) in .z64 format."), Toast.LENGTH_LONG).show();
                 }
             });
         }, "ROM verification").start();
     }
 
-    private boolean check(InputStream input, FileOutputStream output) throws IOException, NoSuchAlgorithmException {
+    private Game identify(File file) {
+        try (InputStream input = new java.io.FileInputStream(file)) {
+            return check(input, null);
+        } catch (IOException | NoSuchAlgorithmException error) {
+            return null;
+        }
+    }
+
+    /** Which game it is, or null. */
+    private Game check(InputStream input, FileOutputStream output) throws IOException, NoSuchAlgorithmException {
         MessageDigest digest = MessageDigest.getInstance("SHA-256");
         byte[] buffer = new byte[65536];
         int size = 0;
         int count;
         while ((count = input.read(buffer)) != -1) {
             size += count;
-            if (size > ROM_SIZE) return false;
+            if (size > MOST_SIZE) return null;
             digest.update(buffer, 0, count);
             if (output != null) output.write(buffer, 0, count);
         }
-        if (size != ROM_SIZE) return false;
         StringBuilder hash = new StringBuilder();
         for (byte value : digest.digest()) hash.append(String.format("%02x", value & 0xff));
-        return ROM_SHA256.contentEquals(hash);
+        for (Game one : Game.values()) if (one.sha256.contentEquals(hash)) return one;
+        return null;
     }
 
     private void launch(Class<?> screen) {
         if (busy) return;
-        if (!ready) {
+        if (!ready[game.ordinal()]) {
             pickRom();
             return;
         }
         Intent intent = new Intent(this, screen);
-        intent.putExtra(GameActivity.EXTRA_ROM_PATH, rom.getAbsolutePath());
+        intent.putExtra(GameActivity.EXTRA_ROM_PATH, game.rom(this).getAbsolutePath());
         intent.putExtra(GameActivity.EXTRA_USER_DIR, new File(getFilesDir(), "v8_userdata").getAbsolutePath());
         intent.putExtra(GameActivity.EXTRA_LANG, prefs.getLanguage());
         intent.putExtra(GameActivity.EXTRA_WIDESCREEN, prefs.isWidescreen());
@@ -298,7 +343,7 @@ public final class LauncherActivity extends Activity implements InputManager.Inp
     public boolean onKeyDown(int keyCode, KeyEvent event) {
         if (keyCode == KeyEvent.KEYCODE_BUTTON_START || keyCode == KeyEvent.KEYCODE_BUTTON_A) {
             if (event.getRepeatCount() == 0) {
-                if (keyCode != KeyEvent.KEYCODE_BUTTON_A || !LauncherStyle.pressFocus(this)) launch(GameActivity.class);
+                if (keyCode != KeyEvent.KEYCODE_BUTTON_A || !LauncherStyle.pressFocus(this)) launch(game.screen);
             }
             return true;
         }

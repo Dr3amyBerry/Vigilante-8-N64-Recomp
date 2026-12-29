@@ -22,7 +22,7 @@ import java.io.File;
  * Fullscreen Vulkan gameplay activity hosting the native Vigilante 8 engine,
  * zero-GC touch controls, and full hardware gamepad input.
  */
-public final class GameActivity extends Activity
+public class GameActivity extends Activity
         implements SurfaceHolder.Callback, TouchControlsView.InputListener {
 
     public static final String EXTRA_ROM_PATH = "rom_path";

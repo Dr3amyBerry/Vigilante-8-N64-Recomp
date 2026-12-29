@@ -4,7 +4,8 @@ import android.view.Surface;
 
 public final class NativeBridge {
     static {
-        System.loadLibrary("v8recomp");
+        String process = App.getProcessName(null);
+        System.loadLibrary((process.endsWith(":game2") ? Game.SECOND : Game.FIRST).library);
     }
 
     // N64 Controller bitmasks (matching ultramodern / src/main.cpp)

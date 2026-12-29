@@ -42,6 +42,7 @@
 #include "ultramodern/renderer_context.hpp"
 #include "ultramodern/ultramodern.hpp"
 #include "v8_autopilot.h"
+#include "v8_game.h"
 #include "v8_hooks.h"
 #include "v8_mods.h"
 #include "v8_track.h"
@@ -397,10 +398,20 @@ namespace {
             static const auto start = std::chrono::steady_clock::now();
             const std::chrono::duration<double> elapsed = std::chrono::steady_clock::now() - start;
             const int tick = static_cast<int>(elapsed.count() * 60.0);
+#ifdef V8_SECOND
+            // Through the menus with A and START, and in the match, forward from side to side
+            if (v8_match_running()) {
+                if (autoplay == '1') {
+                    *buttons = 0x8000;
+                    *x = std::sin(elapsed.count() * 1.3) * 0.6f;
+                }
+            } else if (tick % 90 < 6) *buttons = tick % 180 < 90 ? 0x8000 : 0x1000;
+#else
             if (autoplay == '1' || tick < 950) {
                 v8::autopilot(tick, *buttons, *x);
                 *y = 0.0f;
             }
+#endif
         }
         if (v8::net::active()) v8::net::capture(*buttons, *x, *y);
         return true;
@@ -446,8 +457,8 @@ namespace {
     }
 
     void on_gfx_init() {
-        LOGI("Graphics initialized (Android Vulkan), starting Vigilante 8!");
-        recomp::start_game(u8"v8_us", "");
+        LOGI("Graphics initialized (Android Vulkan), starting " V8_GAME_NAME "!");
+        recomp::start_game(V8_U8(V8_GAME_ID), "");
     }
 
     void show_message_box(const char* msg) {
@@ -552,17 +563,17 @@ namespace {
         recomp::GameEntry entry{};
         entry.rom_hash = rom_hash;
         entry.internal_name = "VIGILANTE 8";
-        entry.display_name = "Vigilante 8 (USA)";
-        entry.game_id = u8"v8_us";
-        entry.mod_game_id = "v8_us";
+        entry.display_name = V8_GAME_NAME " (USA)";
+        entry.game_id = V8_U8(V8_GAME_ID);
+        entry.mod_game_id = V8_GAME_ID;
         entry.save_type = recomp::SaveType::AllowAll;
         entry.is_enabled = true;
         entry.entrypoint_address = static_cast<gpr>(static_cast<int32_t>(0x80125800));
         entry.entrypoint = recomp_entrypoint;
         recomp::register_game(entry);
 
-        if (!recomp::is_rom_valid(u8"v8_us")) {
-            auto res = recomp::select_rom(rom_path, u8"v8_us");
+        if (!recomp::is_rom_valid(V8_U8(V8_GAME_ID))) {
+            auto res = recomp::select_rom(rom_path, V8_U8(V8_GAME_ID));
             if (res != recomp::RomValidationError::Good) {
                 give_up("The ROM isn't accepted: " + std::to_string(static_cast<int>(res)));
             }

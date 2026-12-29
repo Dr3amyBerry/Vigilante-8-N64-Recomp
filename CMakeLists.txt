@@ -164,9 +164,9 @@ elseif(WIN32)
     endif()
 endif()
 
-# Vigilante 8: 2nd Offense, only if its functions have been generated in segunda/. For now, just in Windows.
+# Vigilante 8: 2nd Offense, only if its functions have been generated in segunda/.
 file(GLOB RECOMP2_C_SOURCES CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/segunda/RecompiledFuncs/*.c")
-if(WIN32 AND RECOMP2_C_SOURCES)
+if((WIN32 OR ANDROID) AND RECOMP2_C_SOURCES)
     set(V82_FUNCS "${CMAKE_SOURCE_DIR}/segunda/RecompiledFuncs")
     get_target_property(V8_FUNCS_OPTIONS RecompiledFuncs COMPILE_OPTIONS)
     add_library(RecompiledFuncs2 STATIC ${RECOMP2_C_SOURCES})
@@ -179,19 +179,27 @@ if(WIN32 AND RECOMP2_C_SOURCES)
     )
     target_compile_options(RecompiledFuncs2 PRIVATE ${V8_FUNCS_OPTIONS})
 
-    add_executable(Vigilante82Recomp
-        src/main.cpp
+    set(V82_SOURCES
         src/rt64_render_context.cpp
         src/register_overlays.cpp
         src/v82_hooks.cpp
         src/n_aspMain_rsp.cpp
         "${V82_FUNCS}/lookup.cpp"
     )
-    target_compile_definitions(Vigilante82Recomp PRIVATE V8_SECOND)
-    get_target_property(V8_INCLUDES Vigilante8Recomp INCLUDE_DIRECTORIES)
+    if(ANDROID)
+        set(V82_TARGET v82recomp)
+        add_library(${V82_TARGET} SHARED src/android_main.cpp ${V82_SOURCES})
+        target_link_libraries(${V82_TARGET} PRIVATE android aaudio log)
+    else()
+        set(V82_TARGET Vigilante82Recomp)
+        add_executable(${V82_TARGET} src/main.cpp ${V82_SOURCES})
+        target_link_libraries(${V82_TARGET} PRIVATE SDL2 dwmapi d3dcompiler winmm)
+        target_compile_options(${V82_TARGET} PRIVATE $<$<COMPILE_LANGUAGE:CXX>:/utf-8>)
+        target_link_options(${V82_TARGET} PRIVATE /SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup)
+    endif()
+    target_compile_definitions(${V82_TARGET} PRIVATE V8_SECOND)
+    get_target_property(V8_INCLUDES ${V8_TARGET} INCLUDE_DIRECTORIES)
     list(REMOVE_ITEM V8_INCLUDES "${CMAKE_SOURCE_DIR}/RecompiledFuncs")
-    target_include_directories(Vigilante82Recomp PRIVATE "${V82_FUNCS}" "${CMAKE_SOURCE_DIR}/segunda" ${V8_INCLUDES})
-    target_link_libraries(Vigilante82Recomp PRIVATE RecompiledFuncs2 librecomp ultramodern rt64 miniz SDL2 dwmapi d3dcompiler winmm)
-    target_compile_options(Vigilante82Recomp PRIVATE $<$<COMPILE_LANGUAGE:CXX>:/utf-8>)
-    target_link_options(Vigilante82Recomp PRIVATE /SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup)
+    target_include_directories(${V82_TARGET} PRIVATE "${V82_FUNCS}" "${CMAKE_SOURCE_DIR}/segunda" ${V8_INCLUDES})
+    target_link_libraries(${V82_TARGET} PRIVATE RecompiledFuncs2 librecomp ultramodern rt64 miniz)
 endif()

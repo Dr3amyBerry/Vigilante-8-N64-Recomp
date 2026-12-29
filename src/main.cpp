@@ -34,6 +34,7 @@
 #include "v8_i18n.h"
 #ifdef _WIN32
 #include <io.h>
+#include <shellapi.h>
 #include "v8_launcher.h"
 #include "v8_notices.h"
 #endif
@@ -47,18 +48,7 @@ extern "C" void recomp_entrypoint(uint8_t* rdram, recomp_context* ctx);
 RspExitReason n_aspMain_rsp(uint8_t* rdram, uint32_t ucode_addr);
 
 // The same program starts the two games. Each one is built on its own, with its functions and its hooks.
-#ifdef V8_SECOND
-#define V8_GAME_NAME "Vigilante 8: 2nd Offense"
-#define V8_GAME_ROM "Vigilante 8 - 2nd Offense (USA).z64"
-#define V8_GAME_FOLDER "rom_extract/2nd_offense/"
-#define V8_GAME_ID "v82_us"
-#else
-#define V8_GAME_NAME "Vigilante 8"
-#define V8_GAME_ROM "Vigilante 8 (USA).z64"
-#define V8_GAME_FOLDER "rom_extract/"
-#define V8_GAME_ID "v8_us"
-#endif
-#define V8_U8(text) u8"" text
+#include "v8_game.h"
 
 namespace v8 {
     bool g_dump_dl_only = false;
@@ -600,9 +590,17 @@ namespace {
         return "V8Thread_" + std::to_string(t ? t->id : 0);
     }
 
+    // Where the ROMs are usually left
+    std::filesystem::path find_file(const std::string& name, const std::string& folder) {
+        for (const std::string& path : { name, folder + name, "../" + name, "../" + folder + name, "../../" + folder + name }) {
+            if (std::filesystem::exists(path)) return path;
+        }
+        return {};
+    }
+
     std::filesystem::path find_rom_path(int argc, char** argv) {
         for (int i = 1; i < argc; i++) {
-            if (std::strcmp(argv[i], "--api") == 0 || std::strcmp(argv[i], "--size") == 0 || std::strcmp(argv[i], "--display") == 0) {
+            if (std::strcmp(argv[i], "--api") == 0 || std::strcmp(argv[i], "--size") == 0 || std::strcmp(argv[i], "--display") == 0 || std::strcmp(argv[i], "--detail") == 0) {
                 i++;
                 continue;
             }
@@ -611,20 +609,18 @@ namespace {
             }
             if (argv[i][0] != '-') {
                 std::filesystem::path p = argv[i];
+#ifdef _WIN32
+                // With any letter, and not only the ones of the language of the computer
+                int count = 0;
+                if (wchar_t** all = CommandLineToArgvW(GetCommandLineW(), &count)) {
+                    if (count == argc) p = all[i];
+                    LocalFree(all);
+                }
+#endif
                 if (std::filesystem::exists(p)) return p;
             }
         }
-        const std::vector<std::filesystem::path> candidates = {
-            V8_GAME_ROM,
-            V8_GAME_FOLDER V8_GAME_ROM,
-            "../" V8_GAME_ROM,
-            "../" V8_GAME_FOLDER V8_GAME_ROM,
-            "../../" V8_GAME_FOLDER V8_GAME_ROM,
-        };
-        for (const auto& c : candidates) {
-            if (std::filesystem::exists(c)) return c;
-        }
-        return {};
+        return find_file(V8_GAME_ROM, V8_GAME_FOLDER);
     }
 
     bool compute_file_xxh3(const std::filesystem::path& path, uint64_t& hash_out) {
@@ -641,6 +637,28 @@ namespace {
 }
 
 #ifdef _WIN32
+// The two games are programs that go together in the same folder.
+static std::filesystem::path program_beside(const wchar_t* name) {
+    wchar_t own[1024] = {};
+    GetModuleFileNameW(nullptr, own, 1024);
+    const std::filesystem::path path = std::filesystem::path(own).parent_path() / name;
+    std::error_code error;
+    return std::filesystem::exists(path, error) ? path : std::filesystem::path();
+}
+
+static bool open_program(const std::filesystem::path& program, const std::wstring& options) {
+    std::wstring line = L"\"" + program.wstring() + L"\" " + options;
+    STARTUPINFOW start{ sizeof(start) };
+    start.dwFlags = STARTF_USESTDHANDLES; // Wherever the messages of this one go
+    start.hStdOutput = GetStdHandle(STD_OUTPUT_HANDLE);
+    start.hStdError = GetStdHandle(STD_ERROR_HANDLE);
+    PROCESS_INFORMATION process{};
+    if (!CreateProcessW(program.c_str(), line.data(), nullptr, nullptr, TRUE, 0, nullptr, nullptr, &start, &process)) return false;
+    CloseHandle(process.hThread);
+    CloseHandle(process.hProcess);
+    return true;
+}
+
 static LONG WINAPI v8_crash_handler(EXCEPTION_POINTERS* ep) {
     DWORD code = ep->ExceptionRecord->ExceptionCode;
     void* addr = ep->ExceptionRecord->ExceptionAddress;
@@ -686,9 +704,13 @@ int main(int argc, char** argv) {
     // There is no console. The messages go to a file, unless they were already sent somewhere.
     const std::filesystem::path log_dir = std::filesystem::current_path() / "v8_userdata";
     std::error_code log_error;
+#ifdef V8_SECOND
+    // Its launcher is the one of the first game.
+    if (const auto first = program_beside(V8_FIRST_PROGRAM); argc == 1 && !first.empty() && open_program(first, L"--second")) return 0;
+#endif
     std::filesystem::create_directories(log_dir, log_error);
+    FILE* log = nullptr;
     if (_get_osfhandle(_fileno(stderr)) < 0) {
-        FILE* log = nullptr;
         _wfreopen_s(&log, (log_dir / "log.txt").c_str(), L"w", stderr);
     }
 #endif
@@ -699,17 +721,36 @@ int main(int argc, char** argv) {
 #ifdef _WIN32
     // Without options, they are chosen in the launcher.
     v8::launcher::Settings settings;
-    const bool launcher = argc == 1;
+    const bool second = argc == 2 && std::strcmp(argv[1], "--second") == 0, launcher = argc == 1 || second;
     if (std::getenv("V8_ENGLISH")) v8::set_language(v8::Language::English); // For tests: otherwise it's chosen in the launcher.
     if (launcher) {
-        if (!v8::launcher::run(log_dir, rom_path, settings)) return 0;
-        rom_path = settings.rom;
+        const std::filesystem::path other = program_beside(V8_SECOND_PROGRAM);
+#ifdef V8_SECOND
+        settings.rom[1] = rom_path;
+#else
+        settings.rom[0] = rom_path;
+        settings.rom[1] = find_file(V8_SECOND_ROM, V8_SECOND_FOLDER);
+#endif
+        if (!v8::launcher::run(log_dir, !other.empty(), second, settings)) return 0;
+        rom_path = settings.rom[settings.second];
         v8::set_language(settings.spanish ? v8::Language::Spanish : v8::Language::English);
         v8::g_widescreen = settings.widescreen;
         v8::g_display = settings.display;
         const int height = v8::launcher::kWindowHeights[settings.window == v8::launcher::kFullscreen ? 0 : settings.window];
         v8::g_window_height = height;
         v8::g_window_width = settings.widescreen ? (height * 16 + 8) / 9 / 2 * 2 : height * 4 / 3;
+#ifndef V8_SECOND
+        if (settings.second) {
+            std::wstring options = L"\"" + rom_path.wstring() + L"\" --size " + std::to_wstring(v8::g_window_width) + L"x" + std::to_wstring(height)
+                + L" --display " + std::to_wstring(settings.display + 1) + L" --detail " + std::to_wstring(settings.detail);
+            if (settings.window == v8::launcher::kFullscreen) options += L" --fullscreen";
+            if (!settings.widescreen) options += L" --4:3";
+            if (settings.classic) options += L" --classic";
+            if (settings.spanish) options += L" --spanish";
+            if (log != nullptr) fclose(log); // The other one writes in the same file
+            return open_program(other, options) ? 0 : 1;
+        }
+#endif
         // The mode is part of the game's state, so it has to be the same for everybody in a network match.
         v8_set_initial_resolution(settings.detail == 0 && !v8::net::active() ? 0 : 2);
     }
@@ -782,6 +823,15 @@ int main(int argc, char** argv) {
             }
         } else if (std::strcmp(argv[i], "--display") == 0 && i + 1 < argc) {
             v8::g_display = std::atoi(argv[++i]) - 1;
+        } else if (std::strcmp(argv[i], "--detail") == 0 && i + 1 < argc) {
+            const int detail = std::atoi(argv[++i]); // As in the launcher
+            v8_set_initial_resolution(detail == 0 ? 0 : 2);
+            if (detail == 2) gfx_cfg.res_option = ultramodern::renderer::Resolution::Original2x;
+        } else if (std::strcmp(argv[i], "--fullscreen") == 0) {
+            g_fullscreen = true;
+            gfx_cfg.wm_option = ultramodern::renderer::WindowMode::Fullscreen;
+        } else if (std::strcmp(argv[i], "--spanish") == 0) {
+            v8::set_language(v8::Language::Spanish);
         } else if (std::strcmp(argv[i], "--4:3") == 0) {
             v8::g_widescreen = false;
         } else if (std::strcmp(argv[i], "--api") == 0 && i + 1 < argc) {

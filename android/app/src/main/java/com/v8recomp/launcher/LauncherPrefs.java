@@ -159,4 +159,12 @@ public final class LauncherPrefs {
     public void setTouchMode(int mode) {
         prefs.edit().putInt(KEY_TOUCH_MODE, mode).apply();
     }
+
+    Game getGame() {
+        return prefs.getInt("game", 0) == 1 ? Game.SECOND : Game.FIRST;
+    }
+
+    void setGame(Game game) {
+        prefs.edit().putInt("game", game.ordinal()).apply();
+    }
 }

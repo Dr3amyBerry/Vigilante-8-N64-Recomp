@@ -6,6 +6,10 @@ Lo aprendido con el primer juego, ordenado para no repetir el camino. Salvo en �
 
 **Arranca y se juega en Windows** desde el 29 de diciembre de 2026. ROM: versión USA, SHA-256 `46bc15e6fa247275c6c5683cbd4f32646247de9952da68078582eee43d30b4ce`, 12 MB. El ejecutable es `build/Vigilante82Recomp.exe` y solo se compila si existe el código traducido, que es local.
 
+**También arranca y se juega en el TECNO** desde el mismo día: menús, demos y una partida arcade de medio minuto en Bayou, a 55-60 FPS con una bajada a 51. Las otras siete arenas y los demás modos no se han probado en el teléfono.
+
+**El launcher es común a los dos juegos**, en Windows y en Android: arriba se elige el juego y cada uno recuerda su ROM.
+
 Comprobado con partidas automáticas de medio minuto o menos:
 
 - Avisos, logotipos, título, menús, selección de piloto y de rivales, pantalla de carga y demostración.
@@ -20,8 +24,8 @@ Falta o no está comprobado:
 - Final de una misión y partidas largas.
 - Opciones de sonido, historia y créditos.
 - El sonido funciona sin errores en el registro, pero nadie lo ha escuchado con atención.
-- Launcher, red, coches y pistas propias, traducción, HUD movible y combos: `src/v82_hooks.cpp` los deja vacíos.
-- Android.
+- Red, coches y pistas propias, traducción, HUD movible y combos: `src/v82_hooks.cpp` los deja vacíos.
+- En Android: siete arenas, los demás modos, el sonido de oído, y cómo quedan los botones táctiles sobre los menús.
 
 Lo que se sabe del juego:
 
@@ -32,6 +36,14 @@ Lo que se sabe del juego:
 - **Traducción:** N64Recomp procesa 1.638 funciones y termina sin errores.
 
 Interruptores de prueba: `V8_ARENA=Bayou` cambia la arena elegida en el menú, `V8_RESOLUTION=0..2` la resolución, `V8_PADS=2` conecta un segundo mando que repite los botones del primero, y `V8_INPUT` y `V8_DEMO_CAPTURE` funcionan como en el primer juego.
+
+Cómo conviven los dos juegos:
+
+- **Android:** un solo paquete con dos bibliotecas, `libv8recomp.so` y `libv82recomp.so`. Las dos tienen las mismas funciones JNI, así que el segundo juego va en su propio proceso (`:game2`, `SecondGameActivity`) y `NativeBridge` carga la suya según el proceso. `Game.java` tiene lo que cambia de uno a otro.
+- **Windows:** dos programas en la misma carpeta. El launcher está en `Vigilante8Recomp.exe` y abre el segundo con sus opciones (`--size`, `--detail`, `--fullscreen`…). Abrir `Vigilante82Recomp.exe` sin opciones lleva al launcher con el segundo juego elegido.
+- `include/v8_game.h` tiene los nombres y el identificador de cada uno.
+- La ROM se reconoce por su contenido: se elija donde se elija, va al juego que toca. En Android también sirve copiarla por cable a la carpeta `roms` de la aplicación.
+- Prueba en el teléfono: `debug.v8.autoplay 1` entra solo en una partida y conduce, y `debug.v8.arena Bayou` cambia la arena.
 
 ## Qué se aprovecha
 

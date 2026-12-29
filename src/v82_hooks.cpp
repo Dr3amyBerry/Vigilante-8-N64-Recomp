@@ -23,6 +23,9 @@ extern "C" void yield_self_1ms(uint8_t* rdram);
 #include <mutex>
 #include <string>
 #include <unordered_map>
+#ifdef __ANDROID__
+#include <sys/system_properties.h>
+#endif
 
 namespace {
     std::mutex g_modules_mutex;
@@ -82,7 +85,12 @@ extern "C" void v8_hook_load_dll_begin(uint8_t* rdram, recomp_context* ctx) {
 // The menus answer with the path of the arena, without extension: the game opens its map and its module with it.
 // For tests: V8_ARENA replaces it. It takes the name of the files, for example Bayou.
 extern "C" gpr v8_hook_arena_path(uint8_t* rdram, gpr path) {
+#ifdef __ANDROID__
+    static char chosen[PROP_VALUE_MAX] = {};
+    static const char* arena = __system_property_get("debug.v8.arena", chosen) > 0 ? chosen : nullptr;
+#else
     static const char* arena = std::getenv("V8_ARENA");
+#endif
     std::string name = read_text(rdram, static_cast<uint32_t>(path));
     fprintf(stderr, "[V8] Arena \"%s\"\n", name.c_str());
     const size_t slash = name.find('\\');
@@ -151,6 +159,10 @@ void v8_set_initial_resolution(int mode) {
 }
 
 bool v8_catching_up() { return false; }
+
+// The combos aren't here yet.
+int v8_combo_state() { return 0; }
+void v8_request_combo(int) {}
 
 // Same engine as the first game, so these do the same as the ones with the same name in v8_hooks.cpp. Only the addresses change.
 namespace {
@@ -263,6 +275,7 @@ extern "C" gpr v8_hook_wait_tick(uint8_t* rdram, gpr elapsed) {
 namespace v8 {
     bool chase_input(uint16_t&, float&) { return false; }
     void set_language(Language) {}
+    void set_hud_position(int, float, float) {}
 
     namespace mods {
         void use(const std::vector<uint64_t>&) {}
@@ -278,11 +291,21 @@ namespace v8 {
         int players() { return 1; }
         std::vector<uint64_t> items() { return {}; }
         void capture(uint16_t, float, float) {}
+#ifndef _WIN32
+        bool search(const std::string&) { return false; }
+        bool begin_match() { return false; }
+        std::vector<std::string> local_addresses() { return {}; }
+        std::string describe() { return {}; }
+        std::string describe_match(size_t) { return "-1"; }
+        void say(const std::string&) {}
+        void set_suspended(bool) {}
+#endif
     }
 #ifdef _WIN32
     namespace launcher {
-        bool run(const std::filesystem::path&, const std::filesystem::path& rom, Settings& settings) {
-            settings.rom = rom;
+        // The real one is in the program of the first game, which opens this one. This is for when it isn't there.
+        bool run(const std::filesystem::path&, bool, bool, Settings& settings) {
+            settings.second = true;
             settings.spanish = false;
             settings.window = 1;
             return true;

@@ -29,12 +29,13 @@ El detalle técnico de cada punto está en [docs/ESTADO.md](docs/ESTADO.md).
 
 ## 2nd Offense
 
-Arranca y se juega en Windows. El estado completo está en [docs/SEGUNDA_OFENSA.md](docs/SEGUNDA_OFENSA.md).
+Se juega en Windows y arranca en Android, con un launcher común a los dos juegos. El estado completo está en [docs/SEGUNDA_OFENSA.md](docs/SEGUNDA_OFENSA.md).
 
 1. Partidas largas y el final de una misión. Escuchar el sonido.
 2. Guardar la partida, en los dos juegos: hace falta imitar el Controller Pak.
-3. Android.
-4. Launcher común para los dos juegos, traducción, HUD, combos y red.
+3. Traducción.
+4. En el TECNO: siete arenas, los demás modos y el sonido. Y repasar Vigilante 8 a pantalla partida, que cambió en RT64.
+5. HUD, combos y red.
 
 ## Para después (sin prioridad)
 

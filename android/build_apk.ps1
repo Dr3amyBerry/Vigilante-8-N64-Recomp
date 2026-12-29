@@ -18,10 +18,11 @@ $zipalign = Join-Path $buildTools "zipalign.exe"
 $apksigner = Join-Path $buildTools "apksigner.bat"
 $adb = Join-Path $sdk "platform-tools\adb.exe"
 
-$soSrc = Join-Path $root "build-android-arm64\libv8recomp.so"
+# The second game is only there if its functions have been generated.
+$libraries = @("libv8recomp.so", "libv82recomp.so") | Where-Object { Test-Path (Join-Path $root "build-android-arm64\$_") }
 $cppShared = Join-Path $ndk "toolchains\llvm\prebuilt\windows-x86_64\sysroot\usr\lib\aarch64-linux-android\libc++_shared.so"
 
-if (!(Test-Path $soSrc)) { throw "Missing native library: $soSrc" }
+if ($libraries -notcontains "libv8recomp.so") { throw "Missing native library: libv8recomp.so" }
 
 New-Item -ItemType Directory -Force -Path $outDir | Out-Null
 $resFlat = Join-Path $outDir "res_flat"
@@ -74,13 +75,15 @@ try {
     Add-Entry $zip (Join-Path $dexDir "classes.dex") "classes.dex" ([System.IO.Compression.CompressionLevel]::Optimal)
     # Strip debug symbols into a staged copy so APK is compact (~20 MB) and fast to install
     $stripExe = Join-Path $ndk "toolchains\llvm\prebuilt\windows-x86_64\bin\llvm-strip.exe"
-    $soStaged = Join-Path $stageDir "libv8recomp.so"
-    Copy-Item -Force $soSrc $soStaged
-    if (Test-Path $stripExe) {
-        & $stripExe --strip-unneeded $soStaged
+    foreach ($library in $libraries) {
+        $soStaged = Join-Path $stageDir $library
+        Copy-Item -Force (Join-Path $root "build-android-arm64\$library") $soStaged
+        if (Test-Path $stripExe) {
+            & $stripExe --strip-unneeded $soStaged
+        }
+        # Store .so uncompressed for Android direct mmap (fast load)
+        Add-Entry $zip $soStaged "lib/arm64-v8a/$library" ([System.IO.Compression.CompressionLevel]::NoCompression)
     }
-    # Store .so uncompressed for Android direct mmap (fast load)
-    Add-Entry $zip $soStaged "lib/arm64-v8a/libv8recomp.so" ([System.IO.Compression.CompressionLevel]::NoCompression)
     if (Test-Path $cppShared) {
         Add-Entry $zip $cppShared "lib/arm64-v8a/libc++_shared.so" ([System.IO.Compression.CompressionLevel]::NoCompression)
     }
