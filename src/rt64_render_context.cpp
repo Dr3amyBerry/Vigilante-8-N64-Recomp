@@ -218,6 +218,10 @@ namespace v8 {
 
             auto cur_cfg = ultramodern::renderer::get_graphics_config();
             apply_config(app.get(), cur_cfg);
+#ifdef V8_SECOND
+            // The menus save what is under the cursor and put it back on every frame. With noise on top it would never come back the same.
+            app->emulatorConfig.dither.postBlendNoise = false;
+#endif
             app->userConfig.developerMode = developer_mode;
             switch (cur_cfg.api_option) {
                 case ultramodern::renderer::GraphicsApi::Vulkan:

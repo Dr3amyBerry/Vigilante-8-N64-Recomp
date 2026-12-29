@@ -6566,6 +6566,56 @@ index a88c431f82e78bc8b23b99051b97fdba09f54369..99392ed81d93dd1f1aaeb2d3330599cf
          static bool usesStandardFogCycle(uint blenderInputs, uint cycleIndex) {
              const bool secondCycle = (cycleIndex > 0);
              const InputPM P = decodeInputP(blenderInputs, secondCycle);
+diff --git a/src/shared/rt64_formats.h b/src/shared/rt64_formats.h
+index 96c8fa12cca8db34b78b460c62add4eec41bac6e..455ab8f095d2f352d6d372418edd79faf1fc61bf 100644
+--- a/src/shared/rt64_formats.h
++++ b/src/shared/rt64_formats.h
+@@ -30,6 +30,8 @@ static uint DitherPatternIndex(uint2 coord) {
+     return ((coord.y & 3) << 2) + (coord.x & 3);
+ }
+ 
++#define DITHER_ROUND 8
++
+ static uint DitherPatternValue(uint pattern, uint2 coord, uint randomSeed) {
+     switch (pattern) {
+     case 0: // MAGICSQ
+@@ -37,7 +39,8 @@ static uint DitherPatternValue(uint pattern, uint2 coord, uint randomSeed) {
+     case 1: // BAYER
+         return DitherPatternBayer[DitherPatternIndex(coord)];
+     case 2: // NOISE
+-        return randomSeed & 7;
++        // The noise was already added when the image was drawn. It only has to be rounded.
++        return DITHER_ROUND;
+     case 3: // DISABLE
+     default:
+         return 0;
+@@ -98,6 +101,13 @@ static float4 RGBA16ToFloat4(uint rgba16) {
+     );
+ }
+ 
++// The dither goes up as much as down: the average stays the same, and a color that already has only five bits is kept as it is.
++// If it only went up, the color would be a bit brighter every time that a game saves a piece of the screen and puts it back,
++// until it is white.
++static uint DitherTo5Bits(uint c, uint dither) {
++    return (c * 31 + ((dither == DITHER_ROUND) ? 127 : (dither * 30 + 21))) / 255;
++}
++
+ static uint Float4ToRGBA16(float4 i, uint dither, bool usesHDR) {
+     const float cvgRange = usesHDR ? 65535.0f : 255.0f;
+     uint r = round(clamp(i.r * 255.0f, 0.0f, 255.0f));
+@@ -105,9 +115,9 @@ static uint Float4ToRGBA16(float4 i, uint dither, bool usesHDR) {
+     uint b = round(clamp(i.b * 255.0f, 0.0f, 255.0f));
+     uint cvgModulo = uint(round(i.a * cvgRange)) % 8;
+     uint a = (cvgModulo & 0x4) ? 1 : 0;
+-    r = min(r + dither, 255) >> 3;
+-    g = min(g + dither, 255) >> 3;
+-    b = min(b + dither, 255) >> 3;
++    r = DitherTo5Bits(r, dither);
++    g = DitherTo5Bits(g, dither);
++    b = DitherTo5Bits(b, dither);
+     return (r << 11) | (g << 6) | (b << 1) | a;
+ }
+ 
 diff --git a/src/shared/rt64_texture_decoder.h b/src/shared/rt64_texture_decoder.h
 index 36c9e83b79e33b51d06c14ed079dfee8a63be5f8..4c5192703cb0e968636c1f6ffe70c2eb8a27334e 100644
 --- a/src/shared/rt64_texture_decoder.h
