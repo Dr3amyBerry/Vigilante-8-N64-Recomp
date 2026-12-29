@@ -17,6 +17,7 @@ Comprobado con partidas automáticas:
 - Todos los modos hasta entrar en la partida: arcade, misión y supervivencia; versus, cooperativo y misión de dos; y pelea de cuatro, también a 60 FPS. Equipos y *Smear*, los otros dos modos de tres o cuatro jugadores, no se han probado.
 - **La campaña entera**, con dos pilotos: las ocho misiones seguidas, la ruta en el mapa y el final de cada uno con sus imágenes y su texto. Se ganó con el interruptor `V8_WIN`, que destruye a los rivales; nadie la ha ganado jugando.
 - Perder, repetir y volver al menú; los resultados de arcade y supervivencia; y una partida de siete minutos en Harbor, siempre a 60 FPS y sin cortes de sonido.
+- **La partida se guarda sola**, con las misiones, las mejoras de los coches y las opciones. Es común a los dos juegos: ver [ESTADO](ESTADO.md#guardado-automático).
 - El usuario ha jugado una partida completa con un mando en Windows, y fue bien.
 - Menú de pausa, salida al título y páginas de opciones: estado, memoria, dificultad, mandos.
 - Pantalla ancha: terreno, objetos, cielo, agua y destellos llegan a los lados, también con la pantalla partida. Resolución Ultra de fábrica.
@@ -25,7 +26,6 @@ Comprobado con partidas automáticas:
 
 Falta o no está comprobado:
 
-- No se guarda la partida, y con ella se pierden las mejoras de los coches y lo desbloqueado. El juego usa el Controller Pak y aquí siempre responde que no hay ninguno, igual que en el primero.
 - **Fallos visuales.** Arreglados el agua cortada a los lados, las rayas del marcador, el fondo pixelado de la carita, los destellos a toda la pantalla y la cámara que se metía bajo el suelo al terminar. Puede haber más. Queda una rendija de un píxel entre dos paredes de la central nuclear: el hueco está en el modelo original.
 - El sonido salía hecho un caos hasta el 29 de diciembre: el juego fabricaba casi el doble de audio y se tiraba el sobrante varias veces por segundo. Ahora no sobra ni falta nada en un minuto de partida, pero falta escucharlo.
 - Red, coches y pistas propias, HUD movible y combos: `src/v82_hooks.cpp` los deja vacíos.
@@ -119,6 +119,11 @@ Localizado en 2nd Offense y comprobado en marcha:
 | Destruir un coche, con aviso y sin él | `0x8014FF8C`, `0x8014FBC4` |
 | Repaso de los coches, cada pocos segundos, y su cuenta | `0x8014AF08`, `0x801FEF10` |
 | Objetivos de la misión | `0x801F6B80`: `[0]` lo cumplido de B, `[2]` lo que pide, `[3]` cuántos quedan para A. Los marca `0x80148B88` y los comprueba `0x8014882C` |
+| Misiones y mejoras | `0x80197FF0`: 10 bytes por piloto, 18 pilotos y 4 jugadores. Los dos primeros son las misiones: el bit más alto es la que toca |
+| Piloto, misión en curso, ganada y con todos los objetivos | `0x801FEDE0`, `0x80197FEC`, `0x8018F0DB`, `0x801982F0` |
+| Dificultades, nombres y botones de los jugadores | `0x801982EC` y `0x80198304`, `0x801982C0`, `0x8018F0A8` |
+| Volumen de música y efectos, y estéreo | `0x801EFF6A`, `0x801EFF68`, `0x8018F558` |
+| En los menús | `0x8018F0DC` |
 | Resultados y cuenta del final | `0x80128F54`, `0x801982F4` |
 | Cámara: su paso, y la altura del suelo en un punto | `0x80160880`, `0x80133204` |
 | Color del destello a toda la pantalla | `0x80198870`; se dibuja en `0x8012B498` |
@@ -231,6 +236,8 @@ Lo que conviene comprobar pronto, por orden:
 49. **Un destello puede sumar color al cuadro completo.** El de las explosiones (`MEM * A + IN`) se mezclaba como una transparencia normal: al apagarse oscurecía la pantalla en vez de aclararla. Lo detecta `usesWholeColorBlend` (`rt64_blender.h`).
 50. **Una cámara bajo el suelo puede ser una excepción pensada para túneles.** El tope contra el terreno se quita si el coche está por debajo del suelo, y un coche destrozado se hunde un poco. `v8_hook_camera_ground` da ese pequeño margen cuando la cámara gira al terminar.
 51. **Comparar un arreglo alternándolo dentro de la misma partida.** Los rivales no hacen lo mismo dos veces, así que dos partidas no sirven. Encenderlo y apagarlo cada pocos segundos enseña el mismo sitio de las dos formas.
+52. **Para guardar no hace falta imitar el Controller Pak.** Basta con copiar las zonas de memoria que el juego escribía en él y reponerlas cuando el menú ya ha puesto sus valores de fábrica. La lista sale de seguir quién llama a las funciones `osPfs`.
+53. **«Se guardó una vez» no dice cuándo.** La primera versión leía el número de misión de una dirección equivocada y aun así guardaba una vez por misión, pero al volver al menú y no al ganar. Se vio al anotar el estado en cada guardado. En el desensamblado, `lui 0x8019` más `0x248` es `0x80190248`, no `0x80191248`.
 
 **Menús con coches.** Lo aprendido en la selección de piloto:
 

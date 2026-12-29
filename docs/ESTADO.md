@@ -78,6 +78,20 @@ Estos enganches van en la configuración local de N64Recomp, que no se publica. 
 | `0x80FC0000` | `0x80FFFFFF` | Carteles de las pistas, armas especiales y nombres del selector. En 2nd Offense, desde `0x80FC1000`, los vértices de las olas |
 | `0x81000000` | | Memoria del runtime |
 
+### Guardado automático
+
+La partida se guarda sola en los dos juegos; el jugador no hace nada. Está en [v8_save.cpp](../src/v8_save.cpp).
+
+- **Qué:** lo mismo que cada juego escribía en el Controller Pak. Misiones, botones, volumen, dificultad y posición de la imagen; en 2nd Offense, además, las mejoras de los coches y los nombres.
+- **Cuándo:** al ganar una misión, mientras salen los resultados, y en los menús cuando algo cambia. Salir a mitad de una misión no la da por hecha.
+- **Dónde:** `v8_us.sav` y `v82_us.sav`, en `v8_userdata`. Cada copia lleva una suma de comprobación y se escribe aparte antes de sustituir a la anterior, que queda como `.old` y se usa si la nueva está dañada.
+- **En red:** todos juegan con el progreso del anfitrión y solo él guarda. El archivo de los invitados no se toca. Por eso la red pasó a la versión 15 y no conecta con copias anteriores.
+- **Al arrancar** ya no salen las pantallas del Controller Pak. En Opciones, su página dice «Guardado (automático)».
+- El juego no apunta la misión ganada hasta volver al menú. `add_quest` calcula antes lo mismo que apuntará, por si se cierra el juego en los resultados.
+- `V8_SAVE=0` ni lee ni escribe la partida, para pruebas.
+
+Comprobado en Windows, con los dos juegos: varias misiones seguidas, reinicio, dificultad y volumen, y un archivo dañado; y en el primero, la misión de dos en red. En Android compila, pero falta probarlo.
+
 ### Traducción
 
 Está en `src/v8_i18n.cpp`, y los textos, en `src/v8_texts.cpp`. **Se traduce al dibujar**: ocho enganches en las funciones que miden, parten y pintan texto cambian la dirección que reciben por la del texto en español. No se toca nada de lo que el juego guarda, así que da igual lo largo que sea el nuevo, y dos jugadores con idiomas distintos siguen iguales en red.
@@ -476,7 +490,7 @@ En Windows, una prueba con la ventana oculta dio entre 59 y 60,5 presentaciones 
 | Al cambiar de piloto quedaban restos del anterior: tira de otro color, texto y flecha dobles. Solo en pantalla ancha | El juego redibuja sin borrar, y la proporción cambiaba entre los dos dibujos: 320×240 da 1,333 y 640×476 da 1,345 | Tratar como 4:3 toda señal que se acerque a esa proporción, y cubrir la ventana si faltan unas pocas líneas | `rt64.patch` |
 | Pausas al presentar | La CPU esperaba a la GPU antes de enviar la imagen, y las colas esperaban en bucle activo | Presentar con semáforo y usar variables de condición | `rt64.patch` |
 | Cierre por división entre cero | La N64 no se detiene al dividir entre cero; un PC sí | Reproducir el resultado de la consola | `N64Recomp.patch` |
-| Bloqueo en los menús por el Controller Pak | El juego consultaba directamente un hardware que no existe | Responder «sin memoria conectada» | Configuración local de N64Recomp |
+| Bloqueo en los menús por el Controller Pak | El juego consultaba directamente un hardware que no existe | Responder «sin memoria conectada». La partida se guarda aparte | Configuración local de N64Recomp |
 
 **Probado y descartado:** omitir presentaciones según el búfer visible bajó Windows a 30 FPS, porque el juego alterna búferes durante la demo. Lo que sí funciona es presentar solo si se dibujó en la imagen visible: Windows sigue en 60.
 
@@ -508,7 +522,7 @@ En Windows, una prueba con la ventana oculta dio entre 59 y 60,5 presentaciones 
 | `--test-gameplay` | Entra solo en una partida, persigue al rival más cercano y dispara |
 | `--size 1200x540` | Tamaño de la ventana, para probar otras proporciones |
 
-`V8_CAPTURE_MS=700` guarda como mucho una imagen cada 700 ms, para recorrer menús. Una pantalla que se dibuja una sola vez se la puede saltar. `V8_ENGLISH=1` abre el juego en inglés, `V8_TEXTS=1` anota cada texto (`es`, traducido; `same`, igual que en el original) y `V8_FAST_TO` dice en qué paso deja de correr `V8_FAST`.
+`V8_CAPTURE_MS=700` guarda como mucho una imagen cada 700 ms, para recorrer menús. Una pantalla que se dibuja una sola vez se la puede saltar. `V8_ENGLISH=1` abre el juego en inglés, `V8_TEXTS=1` anota cada texto (`es`, traducido; `same`, igual que en el original) y `V8_FAST_TO` dice en qué paso deja de correr `V8_FAST`. `V8_WIN=2` gana cada partida poco después de empezar, y `V8_WIN=-2` la pierde.
 
 Con `V8_DEMO_CAPTURE=primero:largo:paso` la ventana queda oculta y se guardan imágenes `captura-NNNNNN-ANCHOxALTO.raw` (BGRA) en la carpeta actual. Por ejemplo, `700:60:1` guarda 60 cuadros seguidos desde el 700. Llega solo al título y a las demos o, con `--test-gameplay`, a una partida. Hay que cerrar el proceso a mano.
 

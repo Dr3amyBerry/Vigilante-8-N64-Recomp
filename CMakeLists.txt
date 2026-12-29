@@ -71,6 +71,7 @@ set(V8_COMMON_SOURCES
     src/v8_import.cpp
     src/v8_mods.cpp
     src/v8_net.cpp
+    src/v8_save.cpp
     src/v8_script.cpp
     src/v8_special.cpp
     src/v8_model.cpp
@@ -184,6 +185,7 @@ if((WIN32 OR ANDROID) AND RECOMP2_C_SOURCES)
         src/register_overlays.cpp
         src/v82_hooks.cpp
         src/v82_texts.cpp
+        src/v8_save.cpp
         src/v8_i18n.cpp
         src/n_aspMain_rsp.cpp
         "${V82_FUNCS}/lookup.cpp"

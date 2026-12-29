@@ -24,7 +24,7 @@ El [launcher](android/app/src/main/java/com/v8recomp/launcher/LauncherActivity.j
 
 ## Windows
 
-Al abrir `Vigilante8Recomp.exe` sin argumentos aparece el launcher, con la ROM, el multijugador y los ajustes de imagen, ventana, monitor, resolución, FPS e idioma. Con la ruta de la ROM como argumento va directo al juego.
+Al abrir `Vigilante8Recomp.exe` sin argumentos aparece el launcher, con la ROM, el multijugador y los ajustes de imagen, ventana, monitor, resolución, FPS e idioma. Con la ruta de la ROM como argumento va directo al juego. La partida se guarda sola: misiones, mejoras y opciones, sin pulsar nada.
 
 ## Multijugador en red local
 

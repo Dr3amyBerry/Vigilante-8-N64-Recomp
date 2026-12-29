@@ -486,10 +486,28 @@ extern "C" gpr v8_hook_font_free(gpr data) {
 }
 #endif
 
+// The page of the Controller Pak says now that the game is saved by itself. The Spanish of this is with the rest of the texts.
+static std::string english(const std::string& text) {
+    static const struct { const char* original; const char* english; } kTexts[] = {
+        { "ControllerPak", "Saving" }, { "CONTROLLER PAK", "SAVING" }, { "CONTROLLER PAK #", "SAVING" }, { "Controller Pak #", "Player #" },
+        { "(NONE INSERTED)", "(AUTOMATIC)" }, { "(none inserted)", "(automatic)" },
+        { "There is no Controller Pak", "The game is saved by itself:" }, { "in controller #", "there is nothing to do" }, { "in Controller #", "there is nothing to do" },
+    };
+    const bool numbered = text.size() > 2 && text[text.size() - 2] == ' ' && text.back() >= '0' && text.back() <= '9';
+    const std::string general = numbered ? text.substr(0, text.size() - 1) + "#" : text;
+    for (const auto& one : kTexts) {
+        if (general != one.original) continue;
+        std::string result = one.english;
+        if (numbered && result.back() == '#') result.back() = text.back();
+        return result;
+    }
+    return text;
+}
+
 // font is 0 when the game only copies the text, to draw it later.
 extern "C" gpr v8_hook_text(uint8_t* rdram, gpr font, gpr text) {
     using namespace v8;
-    if (get_language() != Language::Spanish || !in_memory(text)) return text;
+    if (!in_memory(text)) return text;
     if (font != 0) {
         const gpr data = in_memory(font) ? static_cast<gpr>(MEM_W(0, font)) : 0;
         if (!in_memory(data) || MEM_BU(5, data) != 0x20) return text;
@@ -518,7 +536,7 @@ extern "C" gpr v8_hook_text(uint8_t* rdram, gpr font, gpr text) {
     auto it = known.find(original);
     if (it == known.end()) {
         if (known.size() > 2000) known.clear(); // The results of the matches are always different
-        it = known.emplace(original, translate(original)).first;
+        it = known.emplace(original, get_language() == Language::Spanish ? translate(original) : english(original)).first;
         list(original, it->second);
     }
     const std::string& result = it->second;

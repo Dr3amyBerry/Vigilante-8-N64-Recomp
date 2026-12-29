@@ -1,4 +1,5 @@
 #include "v8_net.h"
+#include "v8_save.h"
 
 #ifdef _WIN32
 #include <winsock2.h>
@@ -38,7 +39,7 @@ void convert_to_n64_range(float x, float y, int8_t& stick_x, int8_t& stick_y);
 namespace v8::net {
 namespace {
     // Raise it when the packets or the game hooks change: two different versions wouldn't compute the same match.
-    constexpr uint32_t kVersion = 14;
+    constexpr uint32_t kVersion = 15;
     constexpr uint32_t kMagic = 0x5638'4E50; // "V8NP"
     constexpr uint32_t kHistory = 512;       // Own steps that the host may not have yet, a power of two
     constexpr uint32_t kMaxSteps = 48;       // Steps of one player in a packet
@@ -102,6 +103,7 @@ namespace {
         std::atomic<bool> running{ false }, ready{ false };
         std::atomic<int> players{ 0 }, local{ 0 };
         uint32_t id = 0, seed = 0;
+        std::string progress;                    // What the host had saved when the match started
         Library library;
         std::map<uint64_t, Known> known;         // What is known here about each car
         std::vector<Item> list;                  // The ones of the match
@@ -488,6 +490,7 @@ namespace {
         w.u8(uint8_t(s.percent));
         w.u8(uint8_t(std::min(s.refused, 255)));
         write_items(w, s.list);
+        w.text(s.progress);
         send_to(s.peers[player].address, w);
     }
 
@@ -619,6 +622,7 @@ namespace {
         for (std::string& name : names) name = clean_name(r.text());
         const int percent = std::min<int>(r.u8(), 100), refused = r.u8();
         std::vector<Item> list = read_items(r, kMaxItems);
+        const std::string progress = r.text();
         if (s.config.host || s.ready || s.state == State::Failed || !r.good || version != kVersion || players < 2 || players > kMaxPlayers || player < 1 || player >= players || delay > 30) return;
         s.id = id;
         s.seed = seed;
@@ -633,6 +637,7 @@ namespace {
         begin(players, delay);
         // Coming back to a match, the cars may not be here yet.
         if (ready && list_here()) {
+            v8::save::borrow(progress);
             s.state = State::Ready;
             s.ready = true;
             fprintf(stderr, "[Net] joined as player %d of %d, delay %d, %zu shared cars\n", player + 1, players, delay, s.list.size());
@@ -1031,6 +1036,7 @@ bool start(const Config& config) {
         std::random_device random;
         s.id = random();
         s.seed = random() | 1;
+        s.progress = v8::save::data();
         s.state = State::Waiting;
         begin(config.players, config.delay);
     } else {

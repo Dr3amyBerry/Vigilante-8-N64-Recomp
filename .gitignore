@@ -34,6 +34,7 @@
 !/include/v8_mods.h
 !/include/v8_net.h
 !/include/v8_notices.h
+!/include/v8_save.h
 !/include/v8_script.h
 !/include/v8_texts.h
 !/include/v8_track.h
@@ -57,6 +58,7 @@
 !/src/v8_mods.cpp
 !/src/v8_net.cpp
 !/src/v8_notices_win.cpp
+!/src/v8_save.cpp
 !/src/v8_script.cpp
 !/src/v8_special.cpp
 !/src/v8_track.cpp

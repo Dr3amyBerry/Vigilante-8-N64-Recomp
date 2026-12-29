@@ -42,6 +42,7 @@
 #include "v8_mods.h"
 #include "v8_track.h"
 #include "v8_net.h"
+#include "v8_save.h"
 #include "xxHash/xxh3.h"
 
 void v8_set_initial_resolution(int mode);
@@ -816,7 +817,10 @@ int main(int argc, char** argv) {
     std::filesystem::path cfg_dir = std::filesystem::current_path() / "v8_userdata";
     std::filesystem::create_directories(cfg_dir);
     recomp::register_config_path(cfg_dir);
-    if (!v8::net::active()) v8::mods::offer(cfg_dir); // The room has already read them
+    if (!v8::net::active()) { // The room has already read them
+        v8::save::open(cfg_dir);
+        v8::mods::offer(cfg_dir);
+    }
 
     v8::register_overlays();
 

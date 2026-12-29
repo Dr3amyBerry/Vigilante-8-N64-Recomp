@@ -33,7 +33,7 @@ Se juega en Windows y arranca en Android, con un launcher común a los dos juego
 
 1. **Fallos visuales** que ve el usuario al jugar. Hechos: agua cortada a los lados, rendija en el horizonte, rayas del marcador, fondo de la carita, destellos y cámara bajo el suelo al terminar. Escuchar el sonido, ya sin desbordes.
 2. ~~Partidas largas y campaña~~: hecha con dos pilotos hasta el final. Faltan los demás pilotos, la misión de dos hasta el final, y los modos Equipos y *Smear*.
-3. Guardar la partida, en los dos juegos, cuando lo diga el usuario: hace falta imitar el Controller Pak.
+3. ~~Guardar la partida~~: hecho en los dos juegos, automático. Falta probarlo en el TECNO.
 4. ~~Traducción~~: hecha. Faltan por ver en pantalla los finales y varios avisos de la partida.
 5. En el TECNO: siete arenas, los demás modos y el sonido. Y repasar Vigilante 8 a pantalla partida, que cambió en RT64.
 6. HUD, combos y red.

@@ -1055,7 +1055,10 @@ extern "C" gpr v8_hook_wait_tick(uint8_t* rdram, gpr elapsed) {
     return elapsed;
 }
 
+void v8_save_step(uint8_t* rdram);
+
 extern "C" void v8_hook_poll_yield(uint8_t* rdram) {
+    v8_save_step(rdram);
     // Cooperative preemption point for tight controller-polling spin loops (e.g. L_8050E2CC).
     // If no new controller ring-buffer sample has arrived yet, wait up to 1ms for external
     // VI/SI/AI/SP events so the higher-priority Audio, VI, and Controller threads run smoothly.
@@ -1754,4 +1757,26 @@ extern "C" gpr v8_hook_selector_move(int player, gpr buttons, gpr locked, gpr ne
         }
     }
     return v8::mods::cars()[shown.car].base;
+}
+
+// For tests: V8_WIN=2 wins every match. The game checks the cars every few seconds: from that check on, it destroys a rival each
+// time. V8_WIN=-2 destroys the player instead.
+extern "C" void func_801459E4(uint8_t* rdram, recomp_context* ctx); // Destroys a car
+
+extern "C" void v8_hook_match_step(uint8_t* rdram, recomp_context* ctx) {
+    static const char* const text = std::getenv("V8_WIN");
+    if (text == nullptr) return;
+    static const int from = std::atoi(text);
+    const int step = MEM_W(0, (gpr)(int32_t)0x801A0580); // Checks since the match started
+    if (step < std::abs(from)) return;
+    for (gpr node = MEM_W(0, (gpr)(int32_t)0x801A03B0); node != 0 && MEM_W(0, node) != 0; node = MEM_W(0, node)) {
+        const gpr object = MEM_W(8, node);
+        if (MEM_BU(4, object) != 2 || MEM_HU(0xC, object) == 0) continue; // Only cars that are still running
+        if ((MEM_H(6, object) < 0) != (from < 0)) continue;               // Players have a negative number
+        fprintf(stderr, "[Win] check %d, car %d\n", step, MEM_H(6, object));
+        recomp_context call = *ctx;
+        call.r4 = object;
+        func_801459E4(rdram, &call);
+        break;
+    }
 }

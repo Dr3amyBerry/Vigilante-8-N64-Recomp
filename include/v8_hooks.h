@@ -10,6 +10,9 @@ void v8_hook_load_dll_begin(uint8_t* rdram, recomp_context* ctx);
 void v8_hook_load_dll_end(uint8_t* rdram, recomp_context* ctx);
 void v8_hook_unload_dll(uint8_t* rdram, recomp_context* ctx);
 void v8_hook_poll_yield(uint8_t* rdram);
+// The progress, in v8_save.cpp
+void v8_hook_save_load(uint8_t* rdram, recomp_context* ctx);
+void v8_hook_save_results(void);
 void v8_hook_fatal(uint8_t* rdram, recomp_context* ctx); // Only in 2nd Offense
 gpr v8_hook_wait_tick(uint8_t* rdram, gpr elapsed);
 gpr v8_hook_clock(uint8_t* rdram, gpr next);

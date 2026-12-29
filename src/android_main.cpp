@@ -47,6 +47,7 @@
 #include "v8_mods.h"
 #include "v8_track.h"
 #include "v8_net.h"
+#include "v8_save.h"
 #include "v8_i18n.h"
 #include "xxHash/xxh3.h"
 
@@ -522,6 +523,7 @@ namespace {
 
     std::string g_cars_folder; // Set before the engine starts
     void read_cars() {
+        v8::save::open(std::filesystem::path(g_cars_folder).parent_path());
         v8::mods::offer(std::filesystem::path(g_cars_folder).parent_path());
     }
 

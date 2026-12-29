@@ -135,7 +135,10 @@ extern "C" void v8_hook_fatal(uint8_t* rdram, recomp_context* ctx) {
 }
 
 // The game waits here for the next reading of the controllers. Let the other threads run meanwhile.
+void v8_save_step(uint8_t* rdram);
+
 extern "C" void v8_hook_poll_yield(uint8_t* rdram) {
+    v8_save_step(rdram);
     constexpr gpr kWritten = (gpr)(int32_t)0x8019F760, kRead = (gpr)(int32_t)0x8019FF90;
     if (MEM_BU(0, kWritten) == MEM_BU(0, kRead)) yield_self_1ms(rdram);
     else ultramodern::check_running_queue(rdram);

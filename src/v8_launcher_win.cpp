@@ -2,6 +2,7 @@
 #include "v8_editor.h"
 #include "v8_mods.h"
 #include "v8_net.h"
+#include "v8_save.h"
 
 #include <winsock2.h>
 #include <windows.h>
@@ -224,6 +225,7 @@ namespace {
         config.players = net::kMaxPlayers;
         g.host = config.host;
         g.notice.clear();
+        save::open(g.folder);
         mods::offer(g.folder);
         if (net::start(config)) {
             go(Screen::Room, LEAVE);
