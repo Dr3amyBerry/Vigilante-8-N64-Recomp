@@ -9,6 +9,7 @@
 #include <fstream>
 #include <memory>
 #include <mutex>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -250,6 +251,48 @@ namespace {
     SDL_GameController* g_pad = nullptr;
     std::atomic<uint32_t> g_typing_until{ 0 };
 
+    // Test input by what is on the screen: V8_INPUT="@STEP/STEP/...". "text<1000,8000" presses those buttons in turn until the text is
+    // drawn, and "text>0400,8000:30" waits for the text and then presses them once. A number with w only waits: "w200".
+    void scripted_steps(const char* script, uint16_t& buttons) {
+        struct Step { std::string text; bool until; std::vector<std::string> keys; };
+        static const std::vector<Step> steps = [&] {
+            std::vector<Step> list;
+            std::stringstream all(script + 1);
+            for (std::string one; std::getline(all, one, '/');) {
+                const size_t place = one.find_first_of("<>");
+                if (place == std::string::npos) continue;
+                Step step{ one.substr(0, place), one[place] == '<', {} };
+                std::stringstream keys(one.substr(place + 1));
+                for (std::string key; std::getline(keys, key, ',');) step.keys.push_back(key);
+                list.push_back(step);
+            }
+            return list;
+        }();
+        static size_t at = 0, key = 0;
+        static int wait = 40, held = 0;
+        static unsigned mask = 0;
+        buttons = 0;
+        if (held > 0) { held--; buttons = uint16_t(mask); return; }
+        if (at >= steps.size()) return;
+        const Step& step = steps[at];
+        const bool seen = step.text.empty() || v8::text_seen(step.text);
+        if (step.until && seen) { at++; key = 0; wait = 100; return; }
+        if (!step.until && key == 0 && !seen) { wait = 100; return; } // The menus take a while to come in
+        if (wait > 0) { wait--; return; }
+        if (key >= step.keys.size()) {
+            key = 0;
+            if (!step.until) { at++; wait = 100; return; }
+        }
+        if (step.keys.empty()) return;
+        const std::string& one = step.keys[key++];
+        if (key == 1 && !step.until) v8::forget_texts();
+        if (one[0] == 'w') { wait = std::atoi(one.c_str() + 1); return; }
+        int length = 6;
+        std::sscanf(one.c_str(), "%x:%d", &mask, &length);
+        held = length;
+        wait = 30;
+    }
+
     // Test input: V8_INPUT="100:8000,300:0100:20" holds each button mask (hexadecimal) from that tick, for 6 ticks unless a length is given.
     bool scripted_input(uint16_t& buttons, float& x, float& y) {
         static const char* script = std::getenv("V8_INPUT");
@@ -257,7 +300,8 @@ namespace {
         static int tick = 0;
         tick++;
         buttons = 0;
-        for (const char* p = script; p && *p; p = std::strchr(p, ','), p = p ? p + 1 : nullptr) {
+        if (*script == '@') scripted_steps(script, buttons);
+        else for (const char* p = script; p && *p; p = std::strchr(p, ','), p = p ? p + 1 : nullptr) {
             int start = 0, length = 6;
             unsigned mask = 0;
             if (std::sscanf(p, "%d:%x:%d", &start, &mask, &length) >= 2 && tick >= start && tick < start + length) buttons |= uint16_t(mask);
@@ -746,7 +790,7 @@ int main(int argc, char** argv) {
             if (settings.window == v8::launcher::kFullscreen) options += L" --fullscreen";
             if (!settings.widescreen) options += L" --4:3";
             if (settings.classic) options += L" --classic";
-            if (settings.spanish) options += L" --spanish";
+            if (!settings.spanish) options += L" --english";
             if (log != nullptr) fclose(log); // The other one writes in the same file
             return open_program(other, options) ? 0 : 1;
         }
@@ -830,8 +874,8 @@ int main(int argc, char** argv) {
         } else if (std::strcmp(argv[i], "--fullscreen") == 0) {
             g_fullscreen = true;
             gfx_cfg.wm_option = ultramodern::renderer::WindowMode::Fullscreen;
-        } else if (std::strcmp(argv[i], "--spanish") == 0) {
-            v8::set_language(v8::Language::Spanish);
+        } else if (std::strcmp(argv[i], "--english") == 0) {
+            v8::set_language(v8::Language::English);
         } else if (std::strcmp(argv[i], "--4:3") == 0) {
             v8::g_widescreen = false;
         } else if (std::strcmp(argv[i], "--api") == 0 && i + 1 < argc) {

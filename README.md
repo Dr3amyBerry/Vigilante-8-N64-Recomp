@@ -42,7 +42,7 @@ En **Mods → Pistas** se pinta una pista nueva (terreno, suelo, salidas, armas 
 
 ## Vigilante 8: 2nd Offense
 
-La segunda parte usa el mismo motor y ya se juega en Windows (las ocho arenas en modo arcade, a 60 FPS y en pantalla ancha) y arranca en Android, donde se ha probado poco. Se elige en el mismo launcher, arriba. Está empezada: no tiene multijugador en red, mods, combos ni traducción. Ver [2nd Offense](docs/SEGUNDA_OFENSA.md).
+La segunda parte usa el mismo motor y ya se juega en Windows (las ocho arenas en modo arcade, a 60 FPS y en pantalla ancha) y arranca en Android, donde se ha probado poco. Se elige en el mismo launcher, arriba. Está empezada: no tiene multijugador en red, mods ni combos. Está en español e inglés. Ver [2nd Offense](docs/SEGUNDA_OFENSA.md).
 
 ## Integración
 

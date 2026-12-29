@@ -161,7 +161,7 @@ public final class LauncherActivity extends Activity implements InputManager.Inp
         status.setText(busy ? label("Verificando ROM…", "Checking ROM…")
                 : !ready ? label("Elige tu ROM de ", "Choose your ") + game.name + label(" (USA) en formato .z64.", " (USA) ROM in .z64 format.")
                 : first ? label("Vigilante 8 (USA) · ROM verificada", "Vigilante 8 (USA) · ROM verified")
-                : label("ROM verificada. Este juego todavía está en inglés, y sin multijugador en red, mods ni combos.",
+                : label("ROM verificada. Este juego todavía no tiene multijugador en red, mods ni combos.",
                         "ROM verified. This game doesn't have network multiplayer, mods or combos yet."));
         working.setIndeterminate(busy);
         working.setVisibility(busy ? View.VISIBLE : View.INVISIBLE);

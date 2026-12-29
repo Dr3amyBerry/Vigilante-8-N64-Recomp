@@ -274,7 +274,6 @@ extern "C" gpr v8_hook_wait_tick(uint8_t* rdram, gpr elapsed) {
 
 namespace v8 {
     bool chase_input(uint16_t&, float&) { return false; }
-    void set_language(Language) {}
     void set_hud_position(int, float, float) {}
 
     namespace mods {

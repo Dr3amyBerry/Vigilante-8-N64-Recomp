@@ -18,13 +18,15 @@ Comprobado con partidas automáticas de medio minuto o menos:
 - Menú de pausa, salida al título y páginas de opciones: estado, memoria, dificultad, mandos.
 - Pantalla ancha: terreno, objetos, cielo, agua y destellos llegan a los lados, también con la pantalla partida. Resolución Ultra de fábrica.
 
+**Está en español**, como el primero: menús, opciones, consejos, objetivos, avisos de la partida, las 120 historias de los pilotos y los finales. Los créditos y los nombres de coches y pilotos quedan igual. Comprobado en Windows en los menús, casi todas las páginas de opciones, la misión de uno y de dos, la pausa y la carga. Los finales y muchos avisos de la partida no se han visto en pantalla. Los consejos que enseñan combos solo están en las copias locales.
+
 Falta o no está comprobado:
 
 - No se guarda la partida. El juego usa el Controller Pak y aquí siempre responde que no hay ninguno, igual que en el primero.
 - Final de una misión y partidas largas.
-- Opciones de sonido, historia y créditos.
-- El sonido funciona sin errores en el registro, pero nadie lo ha escuchado con atención.
-- Red, coches y pistas propias, traducción, HUD movible y combos: `src/v82_hooks.cpp` los deja vacíos.
+- **Fallos visuales.** Quien lo ha jugado ve muchos; están por encontrar y arreglar.
+- El sonido salía hecho un caos hasta el 29 de diciembre: el juego fabricaba casi el doble de audio y se tiraba el sobrante varias veces por segundo. Ahora no sobra ni falta nada en un minuto de partida, pero falta escucharlo.
+- Red, coches y pistas propias, HUD movible y combos: `src/v82_hooks.cpp` los deja vacíos.
 - En Android: siete arenas, los demás modos, el sonido de oído, y cómo quedan los botones táctiles sobre los menús.
 
 Lo que se sabe del juego:
@@ -53,7 +55,7 @@ Cómo conviven los dos juegos:
 | Parches de N64Recomp y N64ModernRuntime | Sí |
 | Launcher de Android, controles, audio, medición y caja negra | Sí. Cambian el SHA-256 de la ROM, el nombre y el identificador del paquete |
 | `src/v8_hooks.cpp` | La lógica sí, si el motor es el mismo. **Ninguna dirección** |
-| Traducción | El mecanismo sí, los textos no |
+| Traducción | El mecanismo sí, los textos no: los suyos están en `src/v82_texts.cpp`. A varias letras de sus fuentes les faltan los acentos, y se dibujan en una copia |
 | Símbolos, configuración local y tablas de módulos | No. Se generan de la ROM nueva |
 
 ## Orden de trabajo
@@ -208,6 +210,9 @@ Lo que conviene comprobar pronto, por orden:
 38. **El editor de pistas no sabe nada del juego.** `v8_track_editor.cpp` guarda dibujos y un `track.json`. Si la segunda parte usa el mismo formato de arena, solo cambian la lista de bases y `build` en `v8_track.cpp`.
 39. **Los objetos quietos necesitan su árbol.** Una arena sin el trozo `BSP ` se cierra en cuanto tiene un edificio. Los formatos de modelos, choques y restos están en [PISTAS_PROPIAS](PISTAS_PROPIAS.md#edificios).
 40. **Probar los ejes con un dibujo que no sea simétrico.** Cuatro colores, uno por esquina, y mirar también lejos del centro. Las pistas propias salieron en espejo y con zonas cambiadas, y con mapas parecidos por todos lados no se notaba.
+
+41. **Dos funciones casi iguales se cambian de nombre sin que nada falle.** `osAiGetLength` y `osAiGetStatus` solo se diferencian en el registro que leen (`0xA4500004` y `0xA450000C`), y emparejar por parecido las cruzó. El juego arrancaba, sonaba y el registro no daba errores. Lo delató el contador `overflows` de `[Audio]`, que en el primer juego es 0. Tras emparejar, comparar los registros del hardware que toca cada función del sistema.
+42. **Los menús solo dibujan un texto cuando cambia.** Para esperar a un texto en una prueba hay que recordar los ya dibujados. Con `V8_INPUT="@JUGADORES<1000/JUGADOR>8000,w100,0400"` se pulsa START hasta que sale un texto y después lo demás; no depende de lo que tarde en cargar.
 
 **Menús con coches.** Lo aprendido en la selección de piloto:
 

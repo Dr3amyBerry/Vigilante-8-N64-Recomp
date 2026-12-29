@@ -31,11 +31,12 @@ El detalle técnico de cada punto está en [docs/ESTADO.md](docs/ESTADO.md).
 
 Se juega en Windows y arranca en Android, con un launcher común a los dos juegos. El estado completo está en [docs/SEGUNDA_OFENSA.md](docs/SEGUNDA_OFENSA.md).
 
-1. Partidas largas y el final de una misión. Escuchar el sonido.
-2. Guardar la partida, en los dos juegos: hace falta imitar el Controller Pak.
-3. Traducción.
-4. En el TECNO: siete arenas, los demás modos y el sonido. Y repasar Vigilante 8 a pantalla partida, que cambió en RT64.
-5. HUD, combos y red.
+1. **Fallos visuales** que ve el usuario al jugar: encontrarlos y arreglarlos. Escuchar el sonido, ya sin desbordes.
+2. Partidas largas y el final de una misión.
+3. Guardar la partida, en los dos juegos: hace falta imitar el Controller Pak.
+4. ~~Traducción~~: hecha. Faltan por ver en pantalla los finales y varios avisos de la partida.
+5. En el TECNO: siete arenas, los demás modos y el sonido. Y repasar Vigilante 8 a pantalla partida, que cambió en RT64.
+6. HUD, combos y red.
 
 ## Para después (sin prioridad)
 

@@ -49,7 +49,7 @@ namespace v8 {
         return value;
     }
 
-    struct Pattern { std::string before, after, spanish; char kind; }; // kind: * any text, # a number
+    struct Pattern { std::string original, spanish; }; // With * for any text and # for a number
     static std::unordered_map<std::string, std::string> g_phrases;
     static std::unordered_map<uint64_t, std::string> g_stories;
     static std::vector<Pattern> g_patterns;
@@ -57,9 +57,8 @@ namespace v8 {
     static void prepare() {
         for (size_t i = 0; i < texts::kPhraseCount; i++) {
             const std::string original = texts::kPhrases[i].original, spanish = font_text(texts::kPhrases[i].spanish);
-            const size_t place = original.find_first_of("*#");
-            if (place == std::string::npos) g_phrases.emplace(original, spanish);
-            else g_patterns.push_back({ original.substr(0, place), original.substr(place + 1), spanish, original[place] });
+            if (original.find_first_of("*#") == std::string::npos) g_phrases.emplace(original, spanish);
+            else g_patterns.push_back({ original, spanish });
         }
         for (size_t i = 0; i < texts::kStoryCount; i++) g_stories.emplace(texts::kStories[i].original, font_text(texts::kStories[i].spanish));
     }
@@ -68,26 +67,34 @@ namespace v8 {
         return !text.empty() && std::all_of(text.begin(), text.end(), [](char c) { return c >= '0' && c <= '9'; });
     }
 
+    // What there is in the place of each * and # of a pattern
+    static bool match(const char* pattern, const std::string& text, size_t at, std::vector<std::string>& kept) {
+        for (; *pattern != 0 && *pattern != '*' && *pattern != '#'; pattern++, at++) if (at >= text.size() || text[at] != *pattern) return false;
+        if (*pattern == 0) return at == text.size();
+        for (size_t end = text.size(); end > at; end--) {
+            const std::string part = text.substr(at, end - at);
+            if (*pattern == '#' && !number(part)) continue;
+            kept.push_back(part);
+            if (match(pattern + 1, text, end, kept)) return true;
+            kept.pop_back();
+        }
+        return false;
+    }
+
     static bool phrase(const std::string& text, std::string& spanish) {
         if (const auto it = g_phrases.find(text); it != g_phrases.end()) { spanish = it->second; return true; }
         if (const auto it = g_stories.find(hash(text)); it != g_stories.end()) { spanish = it->second; return true; }
         for (const Pattern& pattern : g_patterns) {
-            const size_t around = pattern.before.size() + pattern.after.size();
-            if (text.size() <= around || text.compare(0, pattern.before.size(), pattern.before) != 0) continue;
-            std::string kept = text.substr(pattern.before.size(), text.size() - around), after = pattern.after;
-            if (after.find('#') != std::string::npos) { // Two numbers: "# of #"
-                const std::string middle = after.substr(0, after.find('#'));
-                const size_t place = text.find(middle);
-                if (place == std::string::npos || !number(text.substr(0, place)) || !number(text.substr(place + middle.size()))) continue;
-                spanish = pattern.spanish;
-                spanish.replace(spanish.find('#'), 1, text.substr(0, place));
-                spanish.replace(spanish.rfind('#'), 1, text.substr(place + middle.size()));
-                return true;
+            std::vector<std::string> kept;
+            if (!match(pattern.original.c_str(), text, 0, kept)) continue;
+            spanish.clear();
+            size_t next = 0;
+            for (const char c : pattern.spanish) {
+                if ((c != '*' && c != '#') || next >= kept.size()) { spanish += c; continue; }
+                std::string inner; // "PLAYER 2 destroyed!"
+                spanish += c == '*' && phrase(kept[next], inner) ? inner : kept[next];
+                next++;
             }
-            if (text.compare(text.size() - after.size(), after.size(), after) != 0 || (pattern.kind == '#' && !number(kept))) continue;
-            if (std::string inner; pattern.kind == '*' && phrase(kept, inner)) kept = inner; // "PLAYER 2 destroyed!"
-            spanish = pattern.spanish;
-            spanish.replace(spanish.find(pattern.kind), 1, kept);
             return true;
         }
         return false;
@@ -122,6 +129,25 @@ namespace v8 {
             i = end;
         }
         return result;
+    }
+
+    static std::atomic<bool> g_waiting{ false };
+    static std::mutex g_wait_mutex;
+    static std::set<std::string> g_drawn;
+
+    bool text_seen(const std::string& part) {
+        std::lock_guard<std::mutex> lock(g_wait_mutex);
+        g_waiting = true;
+        return std::any_of(g_drawn.begin(), g_drawn.end(), [&](const std::string& text) { return text.find(part) != std::string::npos; });
+    }
+    void forget_texts() {
+        std::lock_guard<std::mutex> lock(g_wait_mutex);
+        g_drawn.clear();
+    }
+    static void drawn(const std::string& text) {
+        if (!g_waiting.load(std::memory_order_relaxed)) return;
+        std::lock_guard<std::mutex> lock(g_wait_mutex);
+        g_drawn.insert(text);
     }
 
     // Test switch: V8_TEXTS=1 lists what is drawn, with a mark on what stays as in the original.
@@ -185,6 +211,22 @@ namespace v8 {
                 MEM_B(0, at) = int8_t((MEM_BU(0, at) & ~(15 << bits)) | (std::clamp(rows[y][x], 0, 15) << bits));
             }
         }
+#ifdef V8_SECOND
+        // Room for one more letter, after the last ones that were added
+        bool add(int c, Glyph glyph, uint32_t most) {
+            if (next < 0 || next + glyph.width > width) {
+                if (uint32_t(pages) >= most) return false;
+                pages++;
+                next = 0;
+            }
+            glyph.x = next;
+            glyph.page = pages - 1;
+            next += glyph.width;
+            set(c, glyph);
+            return true;
+        }
+        int pages = 0, next = -1;
+#endif
         Rows blank(int c) const { return Rows(height, std::vector<int>(get(c).width)); }
 
         int count, first, height, width;
@@ -298,18 +340,151 @@ namespace v8 {
             font.set(to, { space.x, space.page, sign.width, sign.advance, sign.shift });
         }
     }
+
+#ifdef V8_SECOND
+    // ---- Fonts of 2nd Offense ----
+    // Some of its fonts don't have the accents, nor room for them. The game uses a copy instead, with more pages at the end where
+    // the letters that are missing are drawn.
+    constexpr uint32_t kFontPlace = 0x80AD0000, kFontSize = 0x30000; // After the translated texts
+    static uint32_t g_font_next = 0;
+    static std::unordered_map<uint64_t, uint32_t> g_font_copies;   // By its content
+    static std::unordered_map<uint32_t, uint32_t> g_font_originals; // Where the game has the one of each copy
+
+    // The picture of a letter, moved and squeezed until it goes from one row to another
+    static Font::Rows fit(const Font::Rows& rows, int top, int bottom) {
+        const int from = top_row(rows), to = bottom_row(rows);
+        Font::Rows result(rows.size(), std::vector<int>(rows[0].size()));
+        const double step = double(to - from + 1) / (bottom - top + 1);
+        for (int y = top; y <= bottom; y++) for (size_t x = 0; x < rows[0].size(); x++) {
+            const double first = from + (y - top) * step, last = first + step;
+            double ink = 0.0;
+            for (int s = int(first); s <= to && s < last; s++) ink += rows[s][x] * (std::min(last, s + 1.0) - std::max(first, double(s)));
+            result[y][x] = std::clamp(int(std::lround(ink / step)), 0, 15);
+        }
+        return result;
+    }
+
+    // A thick line, or the wave of a tilde, over what there is
+    static void stroke(Font::Rows& rows, double x0, double y0, double x1, double y1, double thick, double wave) {
+        for (int y = 0; y < int(rows.size()); y++) for (int x = 0; x < int(rows[y].size()); x++) {
+            int covered = 0;
+            for (int s = 0; s < 16; s++) {
+                const double px = x + ((s & 3) + 0.5) / 4.0, py = y + ((s >> 2) + 0.5) / 4.0;
+                const double dx = x1 - x0, dy = y1 - y0, along = std::clamp(((px - x0) * dx + (py - y0) * dy) / std::max(dx * dx + dy * dy, 0.01), 0.0, 1.0);
+                const double cx = x0 + along * dx, cy = y0 + along * dy - wave * std::sin(along * 6.283185);
+                covered += (px - cx) * (px - cx) + (py - cy) * (py - cy) <= thick * thick / 4.0;
+            }
+            rows[y][x] = std::max(rows[y][x], covered * 15 / 16);
+        }
+    }
+
+    static void complete(Font& font, uint32_t end) {
+        static constexpr struct { int letter; char base, sign; } kLetters[] = {
+            { 0xC1, 'A', '\'' }, { 0xC9, 'E', '\'' }, { 0xCD, 'I', '\'' }, { 0xD3, 'O', '\'' }, { 0xDA, 'U', '\'' }, { 0xDC, 'U', ':' }, { 0xD1, 'N', '~' },
+            { 0xE1, 'a', '\'' }, { 0xE9, 'e', '\'' }, { 0xED, 'i', '\'' }, { 0xF3, 'o', '\'' }, { 0xFA, 'u', '\'' }, { 0xFC, 'u', ':' }, { 0xF1, 'n', '~' },
+            { 0xA1, '!', 0 }, { 0xBF, '?', 0 } };
+        const Font::Rows tall = font.read('E');
+        const int top = top_row(tall), bottom = bottom_row(tall), size = bottom - top + 1;
+        const double thick = std::max(1.4, size / 8.0);
+        const int high = std::max(3, int(std::lround(size * 0.24)));
+        for (const auto& one : kLetters) {
+            if (font.has(one.letter) || !font.has(one.base)) continue;
+            const Glyph glyph = font.get(one.base);
+            Font::Rows rows = font.read(one.base);
+            constexpr int kSide = 4; // The accent can be wider than an i
+            for (auto& row : rows) { row.insert(row.begin(), kSide, 0); row.insert(row.end(), kSide, 0); }
+            int left, right;
+            if (one.sign == 0) { // Upside down, and a bit lower if there are small letters
+                const Font::Rows old = rows;
+                const int first = top_row(old), last = bottom_row(old), down = std::min(font.height - 1 - last, int(std::lround(size * 0.22)));
+                for (auto& row : rows) std::fill(row.begin(), row.end(), 0);
+                columns(old, 0, font.height, left, right);
+                for (int y = first; y <= last; y++) for (int x = left; x <= right; x++) rows[first + last - y + down][left + right - x] = old[y][x];
+            } else {
+                const int below = bottom_row(rows);
+                if (one.base == 'i') { // Without its dot
+                    const int body = top_row(font.read('n'));
+                    for (int y = 0; y < body; y++) std::fill(rows[y].begin(), rows[y].end(), 0);
+                }
+                int start = top_row(rows);
+                if (start < high + 1) { // Capital letters get smaller when there's no room above, as the ones that some fonts have
+                    start = high + 1;
+                    rows = fit(rows, start, below);
+                }
+                columns(rows, 0, font.height, left, right);
+                const double middle = (left + right + 1) / 2.0, up = start - 1 - high + thick / 2.0, low = start - 1 - thick / 2.0;
+                if (one.sign == '\'') stroke(rows, middle - high * 0.22, low, middle + high * 0.45, up, thick, 0.0);
+                else if (one.sign == '~') stroke(rows, middle - size * 0.24, (up + low) / 2.0, middle + size * 0.24, (up + low) / 2.0, thick * 0.8, high * 0.24);
+                else for (const double side : { -0.2, 0.2 }) stroke(rows, middle + side * size, low, middle + side * size, low, thick * 1.2, 0.0);
+            }
+            columns(rows, 0, font.height, left, right);
+            left = std::max(left - 1, 0);
+            right = std::min(right + 1, int(rows[0].size()) - 1);
+            if (!font.add(one.letter, { 0, 0, right - left + 1, glyph.advance, glyph.shift - kSide + left }, end)) return;
+            for (auto& row : rows) row = std::vector<int>(row.begin() + left, row.begin() + right + 1);
+            font.draw(one.letter, rows);
+        }
+    }
+
+    static gpr copy_font(uint8_t* rdram, gpr data) {
+        const Font old(rdram, data);
+        const uint32_t table = 8 + 5 * old.count, picture = uint32_t(MEM_W(0, data)), page = uint32_t(old.width * old.height / 2);
+        const uint32_t pages = MEM_HU(6, ADD32(data, picture)) / uint32_t(old.height);
+        if (old.first != 0x20 || old.count < 0x3B || old.count > 0xE0 || old.height > 48 || old.width > 512 || page == 0 || pages == 0 || pages > 32
+            || picture < table || picture > table + 16 || !old.has('E') || !old.has('N')) return data;
+        std::string content;
+        for (uint32_t i = 0; i < picture + 8 + pages * page; i++) content += char(MEM_B(i, data));
+        const uint64_t key = hash(content);
+        auto found = g_font_copies.find(key);
+        if (found == g_font_copies.end()) {
+            constexpr uint32_t kCount = 0xE0, kPicture = 8 + 5 * kCount;
+            const uint32_t room = kPicture + 8 + (pages + 8) * page;
+            if (g_font_next + room > kFontSize) return data;
+            const uint32_t place = kFontPlace + g_font_next;
+            const gpr to = static_cast<gpr>(static_cast<int32_t>(place));
+            for (uint32_t i = 0; i < room; i++) MEM_B(i, to) = 0;
+            for (uint32_t i = 0; i < table; i++) MEM_B(i, to) = content[i];
+            for (uint32_t i = 0; i < 8 + pages * page; i++) MEM_B(kPicture + i, to) = content[picture + i];
+            MEM_W(0, to) = int32_t(kPicture);
+            MEM_B(4, to) = int8_t(kCount);
+            Font font(rdram, to);
+            font.pages = int(pages);
+            if (font.has(0xC0) && font.has(0xDB)) compose(font);
+            complete(font, pages + 8);
+            MEM_H(6, ADD32(to, kPicture)) = int16_t(font.pages * font.height);
+            g_font_next += (kPicture + 8 + uint32_t(font.pages) * page + 15) & ~15u;
+            found = g_font_copies.emplace(key, place).first;
+        }
+        g_font_originals[found->second] = static_cast<uint32_t>(data);
+        return static_cast<gpr>(static_cast<int32_t>(found->second));
+    }
+#endif
 }
 
 static bool in_memory(gpr address) { return static_cast<uint32_t>(address) - 0x80000000u < 0x1000000u; }
 
 // A font has just been loaded. It's the same in both languages, because the names of the players can have accents too.
-extern "C" void v8_hook_font(uint8_t* rdram, gpr data) {
-    if (!in_memory(data) || (MEM_W(0, data) & 0xFFFF0000) != 0) return;
+extern "C" gpr v8_hook_font(uint8_t* rdram, gpr data) {
+    if (!in_memory(data) || (MEM_W(0, data) & 0xFFFF0000) != 0) return data;
+#ifdef V8_SECOND
+    return v8::copy_font(rdram, data);
+#else
     v8::Font font(rdram, data);
     // Only the ones with all the letters. The others are numbers or the ones of the passcode.
-    if (font.first != 0x20 || font.count < 0xBD || font.height > 48 || font.width > 512 || !font.has(0xC0)) return;
+    if (font.first != 0x20 || font.count < 0xBD || font.height > 48 || font.width > 512 || !font.has(0xC0)) return data;
     v8::compose(font);
+    return data;
+#endif
 }
+
+#ifdef V8_SECOND
+// What the game frees is what it loaded.
+extern "C" gpr v8_hook_font_free(gpr data) {
+    if (static_cast<uint32_t>(data) - v8::kFontPlace >= v8::kFontSize) return data;
+    const auto original = v8::g_font_originals.find(static_cast<uint32_t>(data));
+    return original == v8::g_font_originals.end() ? data : static_cast<gpr>(static_cast<int32_t>(original->second));
+}
+#endif
 
 // font is 0 when the game only copies the text, to draw it later.
 extern "C" gpr v8_hook_text(uint8_t* rdram, gpr font, gpr text) {
@@ -329,7 +504,11 @@ extern "C" gpr v8_hook_text(uint8_t* rdram, gpr font, gpr text) {
 
     // The addresses last long enough for the game to use them: the oldest ones are written again only after all the others.
     // Free: the vertices of the terrain, the sounds and the display lists are below, and the cars above (table in docs/ESTADO.md).
+#ifdef V8_SECOND
+    static constexpr uint32_t kPlace = 0x80A90000, kSize = 0x40000; // The fonts go after them.
+#else
     static constexpr uint32_t kPlace = 0x80A90000, kSize = 0x60000;
+#endif
     static std::mutex mutex;
     static std::unordered_map<std::string, uint32_t> places;
     static std::unordered_map<std::string, std::string> known;
@@ -343,6 +522,7 @@ extern "C" gpr v8_hook_text(uint8_t* rdram, gpr font, gpr text) {
         list(original, it->second);
     }
     const std::string& result = it->second;
+    drawn(result);
     if (result == original) return text;
     if (const auto place = places.find(result); place != places.end()) return static_cast<gpr>(static_cast<int32_t>(place->second));
     if (next + result.size() + 1 > kSize) { next = 0; places.clear(); }

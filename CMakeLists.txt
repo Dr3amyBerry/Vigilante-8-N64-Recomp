@@ -183,6 +183,8 @@ if((WIN32 OR ANDROID) AND RECOMP2_C_SOURCES)
         src/rt64_render_context.cpp
         src/register_overlays.cpp
         src/v82_hooks.cpp
+        src/v82_texts.cpp
+        src/v8_i18n.cpp
         src/n_aspMain_rsp.cpp
         "${V82_FUNCS}/lookup.cpp"
     )
