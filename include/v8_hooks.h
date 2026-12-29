@@ -57,6 +57,9 @@ gpr v8_hook_pause_picture(uint8_t* rdram, gpr picture);
 void v8_hook_submit(uint8_t* rdram, recomp_context* ctx);
 void v8_hook_view(uint8_t* rdram, recomp_context* ctx);
 gpr v8_hook_cull_width(uint8_t* rdram, gpr width);
+void v8_hook_plane_begin(gpr distance);
+void v8_hook_plane_corners(uint8_t* rdram, recomp_context* ctx);
+void v8_hook_water_tiles(uint8_t* rdram, recomp_context* ctx);
 gpr v8_hook_arena_path(uint8_t* rdram, gpr path); // 2nd Offense
 gpr v8_hook_terrain_width(uint8_t* rdram, gpr width, gpr depth); // 2nd Offense
 gpr v8_hook_flare_x(uint8_t* rdram, gpr x);

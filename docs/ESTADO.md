@@ -75,7 +75,7 @@ Estos enganches van en la configuración local de N64Recomp, que no se publica. 
 | `0x80A04000` | `0x80A84000` | Listas de dibujo, dos búferes |
 | `0x80A90000` | `0x80AF0000` | Textos traducidos. En 2nd Offense llegan a `0x80AD0000`, y de ahí a `0x80B00000` van sus fuentes con acentos |
 | `0x80B00000` | `0x80FC0000` | Modelos de los coches propios, uno por jugador |
-| `0x80FC0000` | `0x80FFFFFF` | Carteles de las pistas, armas especiales y nombres del selector |
+| `0x80FC0000` | `0x80FFFFFF` | Carteles de las pistas, armas especiales y nombres del selector. En 2nd Offense, desde `0x80FC1000`, los vértices de las olas |
 | `0x81000000` | | Memoria del runtime |
 
 ### Traducción

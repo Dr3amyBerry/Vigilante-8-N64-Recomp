@@ -31,7 +31,7 @@ El detalle técnico de cada punto está en [docs/ESTADO.md](docs/ESTADO.md).
 
 Se juega en Windows y arranca en Android, con un launcher común a los dos juegos. El estado completo está en [docs/SEGUNDA_OFENSA.md](docs/SEGUNDA_OFENSA.md).
 
-1. **Fallos visuales** que ve el usuario al jugar: encontrarlos y arreglarlos. Escuchar el sonido, ya sin desbordes.
+1. **Fallos visuales** que ve el usuario al jugar. Hechos: agua cortada a los lados, rendija en el horizonte y rayas del marcador. Seguir con partidas largas y misiones. Escuchar el sonido, ya sin desbordes.
 2. Partidas largas y el final de una misión.
 3. Guardar la partida, en los dos juegos: hace falta imitar el Controller Pak.
 4. ~~Traducción~~: hecha. Faltan por ver en pantalla los finales y varios avisos de la partida.

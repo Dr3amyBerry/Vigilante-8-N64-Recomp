@@ -23,6 +23,7 @@ extern "C" void yield_self_1ms(uint8_t* rdram);
 #include <mutex>
 #include <string>
 #include <unordered_map>
+#include <vector>
 #ifdef __ANDROID__
 #include <sys/system_properties.h>
 #endif
@@ -196,6 +197,126 @@ extern "C" gpr v8_hook_terrain_width(uint8_t* rdram, gpr width, gpr depth) {
     if (far_cells <= 0) return width;
     const int64_t most = 2 * (int64_t(32767) * MEM_W(0, kFocal) / (far_cells * 256));
     return (gpr)(int32_t)std::max<int64_t>((int32_t)width, std::min(wide, most));
+}
+
+// Far water is a plane whose four corners the game keeps in whole units, rounded down: the edge fell short of the side of the
+// picture by several pixels. It also multiplies in 32 bits, which overflows when the camera tilts. This works them out again,
+// in 64 bits and a little beyond the sides.
+static int32_t g_plane_distance = 0;
+
+extern "C" void v8_hook_plane_begin(gpr distance) {
+    g_plane_distance = (int32_t)distance;
+}
+
+extern "C" void v8_hook_plane_corners(uint8_t* rdram, recomp_context* ctx) {
+    const gpr sp = ctx->r29, camera = address(0x801F6A30);
+    const int64_t nx = MEM_H(0x10, sp), ny = MEM_H(0x12, sp), nz = MEM_H(0x14, sp);
+    if (nz >= 0xFF1 || (nx == 0 && ny == 0)) return;   // Looking straight at the plane: the game takes the corners of the view
+    const bool upright = std::llabs(nx) < std::llabs(ny);
+    const int64_t focal = MEM_W(0, kFocal);
+    const int64_t side = upright ? (int64_t)(int32_t)v8_hook_cull_width(rdram, MEM_W(0, kWidth)) : (int64_t)MEM_W(0, kHeight);
+    for (int corner = 0; corner < 4; corner++) {
+        const int64_t scale = corner < 2 ? 3072 : 16384, z = focal * scale - (corner < 2 ? 0x18000 : 0);   // It goes a little under the waves
+        const int64_t lateral = (side * scale / 2 * 9 / 8 + 0x20000) * ((corner & 1) ? 1 : -1);
+        const int64_t solved = (g_plane_distance * int64_t(4096) - (upright ? nx : ny) * lateral - nz * z) / (upright ? ny : nx);
+        const int64_t view[3] = { upright ? lateral : solved, upright ? solved : lateral, z };
+        for (int axis = 0; axis < 3; axis += 2) {
+            int64_t world = MEM_W(0x14 + axis * 4, camera);
+            for (int i = 0; i < 3; i++) world += MEM_H(axis * 6 + i * 2, camera) * view[i] / 4096;
+            const int32_t kept = (int32_t)std::max<int64_t>(-0x7FFF0000LL, std::min<int64_t>(0x7FFF0000LL, world));
+            const gpr place = 0x28 + corner * 0x10 + axis * 4;
+            MEM_W(place, sp) = kept;
+        }
+    }
+}
+
+// Water with waves: a grid of one-unit tiles. The game made at most 31 x 31, counted from one corner of the box around the view, so
+// in a wide picture the last ones were missing and the ground showed. It also kept the vertices of every view of a split screen in the
+// same place. Here only the tiles inside the view are made, one after another along a longer buffer.
+static constexpr uint32_t kWaterVertices = 0x80FC1000;   // Above the 8 MB, free in this game
+static constexpr uint32_t kWaterTiles = 4032;       // Two pictures of four views
+static constexpr size_t kMostTilesPerView = 960;   // What the game's display list was sized for
+
+namespace {
+    struct WaterGrid {
+        uint8_t* rdram;
+        int32_t time_a, time_b, level;
+
+        int32_t wave(int32_t x, int32_t z, int32_t step, int32_t time) const {
+            const gpr table = address(0x80190790);
+            return (int32_t)MEM_H(((x * step + time) & 0xFFF) * 4, table) * (int32_t)MEM_H(((z * step + time) & 0xFFF) * 4, table);
+        }
+        int16_t height(int32_t x, int32_t z) const {
+            return (int16_t)(wave(x, z, 0x369, time_a) / 26214 + wave(x, z, 0x5B0, time_b) / 131072);
+        }
+        bool dry(int32_t x, int32_t z) const {
+            if (x < 0 || z < 0 || x >= 2048 || z >= 2048) return false;
+            const gpr piece = MEM_W(((z >> 6) << 2) + ((x >> 6) << 7) + 0x80, address(0x801C27B8));
+            return piece != 0 && (int32_t)(MEM_HU((z & 63) * 2 + (x & 63) * 128, piece) & 0x7FF) < level;
+        }
+    };
+}
+
+// $s6 is the end of the display list.
+extern "C" void v8_hook_water_tiles(uint8_t* rdram, recomp_context* ctx) {
+    static uint32_t next = 0;
+    const gpr camera = address(0x801F6A30);
+    const int32_t surface = MEM_W(0, address(0x801C2720)), time = (int32_t)((uint32_t)MEM_W(0, address(0x8018F0D0)) << 12);
+    const WaterGrid grid{ rdram, time / 240, time / 420, surface / 2048 };
+    const int32_t last_z = MEM_HU(0, address(0x801C0110));
+
+    float turn[9], eye[3];
+    for (int i = 0; i < 9; i++) turn[i] = MEM_H(i * 2, camera) / 4096.0f;
+    for (int i = 0; i < 3; i++) eye[i] = MEM_W(0x14 + i * 4, camera) / 65536.0f;
+    const float focal = (float)std::max(1, (int)MEM_W(0, kFocal)), far_depth = 3072.0f * focal / 65536.0f;
+    const float side = (int32_t)v8_hook_cull_width(rdram, MEM_W(0, kWidth)) * 0.5f / focal, top = MEM_W(0, kHeight) * 0.5f / focal;
+    const float across = std::sqrt(1.0f + side * side) * 0.75f, along = std::sqrt(1.0f + top * top) * 0.75f;   // Half a tile, seen from its side
+    const float reach = far_depth * std::sqrt(1.0f + side * side + top * top) + 1.0f, down = surface / 65536.0f - eye[1];
+
+    struct Tile { int32_t x, z; float depth; };
+    static thread_local std::vector<Tile> tiles;
+    tiles.clear();
+    const int32_t first_x = (int32_t)std::floor(eye[0] - reach), end_x = (int32_t)std::ceil(eye[0] + reach);
+    const int32_t first_z = (int32_t)std::floor(eye[2] - reach), end_z = std::min((int32_t)std::ceil(eye[2] + reach), last_z);
+    for (int32_t z = first_z; z < end_z; z++) {
+        for (int32_t x = first_x; x < end_x; x++) {
+            const float dx = x + 0.5f - eye[0], dz = z + 0.5f - eye[2];
+            const float depth = turn[2] * dx + turn[5] * down + turn[8] * dz;
+            if (depth < -0.75f || depth > far_depth + 1.5f) continue;
+            if (std::fabs(turn[0] * dx + turn[3] * down + turn[6] * dz) > depth * side + across) continue;
+            if (std::fabs(turn[1] * dx + turn[4] * down + turn[7] * dz) > depth * top + along) continue;
+            if (grid.dry(x, z) && grid.dry(x + 1, z) && grid.dry(x, z + 1) && grid.dry(x + 1, z + 1)) continue;
+            tiles.push_back({ x, z, depth });
+        }
+    }
+    if (tiles.size() > kMostTilesPerView) {
+        std::nth_element(tiles.begin(), tiles.begin() + kMostTilesPerView, tiles.end(), [](const Tile& a, const Tile& b) { return a.depth < b.depth; });
+        tiles.resize(kMostTilesPerView);
+    }
+
+    gpr list = ctx->r22;
+    for (const Tile& tile : tiles) {
+        const gpr vertices = address(kWaterVertices + (next++ % kWaterTiles) * 0x40);
+        int32_t around[4][4];   // Height from one tile before to one after, [z][x]
+        for (int j = 0; j < 4; j++) for (int i = 0; i < 4; i++) around[j][i] = grid.height(tile.x + i - 1, tile.z + j - 1);
+        for (int corner = 0; corner < 4; corner++) {
+            const int i = 1 + (corner & 1), j = 1 + (corner >> 1);
+            const gpr vertex = vertices + corner * 0x10;
+            MEM_H(0x0, vertex) = (int16_t)(tile.x + i - 1);
+            MEM_H(0x2, vertex) = (int16_t)around[j][i];
+            MEM_H(0x4, vertex) = (int16_t)(tile.z + j - 1);
+            MEM_H(0x6, vertex) = 0;
+            MEM_H(0x8, vertex) = (int16_t)((around[j][i + 1] - around[j][i - 1]) * 4 + 0x1000);   // The slope moves the reflection
+            MEM_H(0xA, vertex) = (int16_t)((around[j + 1][i] - around[j - 1][i]) * 4 + 0x1000);
+            MEM_W(0xC, vertex) = 0;
+        }
+        MEM_W(0x0, list) = 0x01004008;
+        MEM_W(0x4, list) = (int32_t)vertices;
+        MEM_W(0x8, list) = 0x06000204;
+        MEM_W(0xC, list) = 0x00060402;
+        list += 0x10;
+    }
+    ctx->r22 = list;
 }
 
 extern "C" gpr v8_hook_flare_x(uint8_t* rdram, gpr x) {

@@ -24,7 +24,7 @@ Falta o no está comprobado:
 
 - No se guarda la partida. El juego usa el Controller Pak y aquí siempre responde que no hay ninguno, igual que en el primero.
 - Final de una misión y partidas largas.
-- **Fallos visuales.** Quien lo ha jugado ve muchos; están por encontrar y arreglar.
+- **Fallos visuales.** Arreglados el agua cortada a los lados y las rayas del marcador. Faltan por mirar partidas largas y los objetos de cada misión, y puede haber más.
 - El sonido salía hecho un caos hasta el 29 de diciembre: el juego fabricaba casi el doble de audio y se tiraba el sobrante varias veces por segundo. Ahora no sobra ni falta nada en un minuto de partida, pero falta escucharlo.
 - Red, coches y pistas propias, HUD movible y combos: `src/v82_hooks.cpp` los deja vacíos.
 - En Android: siete arenas, los demás modos, el sonido de oído, y cómo quedan los botones táctiles sobre los menús.
@@ -213,6 +213,9 @@ Lo que conviene comprobar pronto, por orden:
 
 41. **Dos funciones casi iguales se cambian de nombre sin que nada falle.** `osAiGetLength` y `osAiGetStatus` solo se diferencian en el registro que leen (`0xA4500004` y `0xA450000C`), y emparejar por parecido las cruzó. El juego arrancaba, sonaba y el registro no daba errores. Lo delató el contador `overflows` de `[Audio]`, que en el primer juego es 0. Tras emparejar, comparar los registros del hardware que toca cada función del sistema.
 42. **Los menús solo dibujan un texto cuando cambia.** Para esperar a un texto en una prueba hay que recordar los ya dibujados. Con `V8_INPUT="@JUGADORES<1000/JUGADOR>8000,w100,0400"` se pulsa START hasta que sale un texto y después lo demás; no depende de lo que tarde en cargar.
+43. **Una rejilla de tamaño fijo se corta en pantalla ancha.** El agua con olas se hacía con 31 × 31 cuadros como mucho, contados desde una esquina de la caja que encierra la vista (`func_8012DD2C`). En panorámico faltaban los del otro lado y se veía el fondo marrón. Ahora `v8_hook_water_tiles` hace solo los cuadros visibles: 639 como mucho, frente a 961. Además, cada vista tiene sus vértices; antes, en pantalla partida, todas usaban los mismos.
+44. **Una esquina en unidades enteras se queda corta.** El mar liso del fondo (`func_8012D410`) redondea sus cuatro esquinas hacia abajo, y a esa distancia una unidad son varios píxeles. Lo rehace `v8_hook_plane_corners`, con margen a los lados y un poco por debajo de las olas.
+45. **Una raya de un píxel junto a una imagen es su tamaño mal declarado.** El marcador (`func_8014D538`) daba el ancho redondeado a 16, o sin restar 1, y el filtro mezclaba una columna o una fila ajena. Se corrige en la orden `0xF2` de cada dibujo.
 
 **Menús con coches.** Lo aprendido en la selección de piloto:
 
