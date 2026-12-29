@@ -18,7 +18,7 @@ En **Mods → Pistas** hay dos formas de empezar, y las dos acaban en el mismo e
 | Cosas | Tocar pone una salida, un rival, un arma o una ayuda; arrastrar la mueve. Las apagadas son las que pondrá el juego si no se ponen |
 | Edificios | Tocar el suelo pone el objeto elegido; arrastrar lo mueve. Hay diez hechos (rampa, casa, edificio, puente, arco, contenedor, muro, valla, árbol y farola) y se pueden añadir modelos `.glb`, `.fbx`, `.obj` o `.zip`. Se cambia su giro, altura, tamaño y resistencia |
 | Forma | Medidas, girar, colinas al azar y altura. Con un modelo, también su tamaño |
-| Datos | Nombre, base, muro, cuántas armas hay y foto del menú |
+| Datos | Nombre, base, muro, cuántas armas hay, foto del menú y pantalla de carga |
 
 - **En Windows:** el botón izquierdo pinta, el derecho gira, la rueda acerca y Mayús + arrastrar mueve. Ctrl + Z deshace.
 - **En Android:** un dedo pinta, y dos mueven, acercan y giran. Fuera del terreno, un dedo gira.
@@ -28,6 +28,8 @@ De un modelo se toma lo que se ve **desde arriba**, con Y hacia arriba y −Z al
 - Cada punto tiene una sola altura, la del sitio más alto: los puentes quedan macizos y las cuevas se tapan.
 - Si mide entre 128 y 1536 metros, conserva su tamaño. Si no, mide 636 metros por el lado más largo.
 - Una textura que se repite pasa a ser un tipo de suelo. De las demás se sacan los colores principales, hasta 5.
+
+**La pantalla de carga** se ve en una esquina mientras está abierto Datos. Sin hacer nada, es un dibujo de la pista: si hay edificios, desde donde mejor se ven; si no, entera desde el sur. Tocar **Pantalla de carga** usa la vista del editor y **Archivo** pone una imagen. El borde quemado, como el de las originales, se añade solo.
 
 Un modelo que se añade como objeto se prepara solo: se reduce a unos 1000 triángulos y 12 baldosas de textura, se conservan sus zonas transparentes y se pasa a metros. Debajo de la vista se lee cuánta memoria de la consola gastan los modelos de la pista.
 
@@ -43,6 +45,7 @@ En la carpeta de datos del juego, `tracks/MiPista/`:
 | Las texturas | Un `.png` o `.jpg` por cada tipo de suelo |
 | Los modelos | Un `.obj` por cada edificio u objeto, con su `.mtl` y sus texturas |
 | `photo.png` o `photo.jpg` | La foto del menú. Es una tira de 88 × 23 píxeles; otra más grande se reduce y se recorta. Sin ella, el juego dibuja una vista del terreno |
+| `loading.png` o `loading.jpg` | La pantalla de carga, de 320 × 112 píxeles; otra más grande se reduce y se recorta. Sin ella, el juego dibuja la pista |
 
 La parte de arriba de los dibujos es el norte.
 
@@ -125,7 +128,6 @@ En una sala no hay que copiar nada: cada uno recibe las pistas de los demás, ig
 
 - Los objetos de la arena base: solo se usan los propios.
 - Una versión sencilla de los modelos para cuando están lejos.
-- Una imagen propia para la pantalla de carga: sale la de la base.
 - Las misiones: una pista propia se juega siempre en Arcade o en los modos de varios jugadores.
 
 ## El menú
@@ -144,7 +146,7 @@ El juego lee el resultado como si estuviera después del final del cartucho (`v8
 | Trozo | Contenido |
 | --- | --- |
 | `TITL`, `TEXT` | Título, y lugar y hora |
-| `XLSC` | Pantallas de carga: un número y un JPEG |
+| `XLSC` | Pantallas de carga, de 1 a 5: un número de 32 bits y un JPEG de 320 × 112. Se enseña la que diga la misión; en las propias, todas son la misma |
 | `HEAD` | 13 números de 16 bits. El 3.º es cuántos cruces de carretera hay (0 en las propias); el 7.º, cuántas armas hay a la vez, y el 8.º, cuántas ayudas |
 | `XOBF` | Los modelos: el primero, los de la arena; el segundo, los objetos que se recogen |
 | `SUNA`, `COLS`, `XBGM` | Sol, colores y cielo |
@@ -176,3 +178,5 @@ Los modelos van en el primer `XOBF`: un `BIN ` con una cabecera de 28 bytes (mod
 El editor es `src/v8_track_editor.cpp`, el mismo en los dos launchers: `v8_editor.cpp` le pasa todo después de `editor::tracks(true)`. Guarda las alturas en 766 niveles, usando grises con un tono de diferencia entre sus tres colores, y `smooth` a 0 para no cambiarlas cada vez que se abre.
 
 Para probar una: `V8_TRACK=MiPista` en Windows, o `debug.v8.track` en Android.
+
+La imagen de carga (`loading_picture` en `v8_track.cpp`) se codifica en el aparato. El descodificador del juego solo entiende JPEG normales con el color a la mitad (4:2:0). Todas ocupan 14 KB justos, rellenando lo que sobre, para que la memoria del juego sea igual en todos los aparatos de una partida. Tarda unos 0,1 segundos en el TECNO con once edificios.

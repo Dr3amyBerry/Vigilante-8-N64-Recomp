@@ -20,7 +20,7 @@ El detalle técnico de cada punto está en [docs/ESTADO.md](docs/ESTADO.md).
 - Recorrer entero cada mapa. Las 11 arenas se han visto en Windows, pero solo cerca de la salida. En el TECNO también se han visto las 11.
 - Una partida completa con un mando real, también con los botones cambiados, las palancas y la zona muerta. Hasta ahora los botones se han probado con pulsaciones simuladas.
 - Importar la ROM desde cero en Android.
-- El launcher nuevo y el editor de edificios en un teléfono de verdad: solo se han probado en el emulador.
+- **El error del HONOR.** No hay datos de qué pasó. Instalar esta versión en él, repetirlo y compartir **General → Informe de errores**.
 - Una partida a pantalla dividida con el HUD nuevo: no debería cambiar nada, pero no se ha jugado.
 
 - La pausa a pantalla dividida, y el retraso de los controles en las arenas que faltan: solo se ha medido en cuatro.
@@ -37,5 +37,5 @@ El detalle técnico de cada punto está en [docs/ESTADO.md](docs/ESTADO.md).
   - ~~Sala para crear o unirse~~: hecha, en el launcher.
 - ~~**Apartado de configuración en el launcher**~~: hecho. Tres partes plegadas: Gráficos, Controles y General. El launcher entero se rediseñó después en Windows y Android: nada se solapa y todo se mueve suave.
 - ~~**Piloto automático de pruebas**~~: hecho. Pelea, busca armas, escapa, se cura y destruye objetivos con los coyotes. Falta que sepa rodear obstáculos: en Hoover Dam no llega a los objetivos. Con él se han probado en red los combos, la pausa, el modo cooperativo y las 11 arenas.
-- **Pistas propias.** Se pinta en **Mods → Pistas** o se importa de un modelo 3D o de una imagen de alturas, en Windows y en Android, sobre cualquiera de las 11 arenas. Se elige en el menú de escenarios, detrás de las 11 arenas y con su foto, y la sala la comparte como los coches. Se le ponen edificios: diez hechos, o modelos propios. **Falta:** imagen de carga. Sin probar: importar desde el selector de archivos de Android. Ver [PISTAS_PROPIAS](docs/PISTAS_PROPIAS.md).
+- **Pistas propias.** Se pinta en **Mods → Pistas** o se importa de un modelo 3D o de una imagen de alturas, en Windows y en Android, sobre cualquiera de las 11 arenas. Se elige en el menú de escenarios, detrás de las 11 arenas y con su foto, y la sala la comparte como los coches. Se le ponen edificios: diez hechos, o modelos propios. Al cargar se ve un dibujo de la pista, o la imagen que se elija. Sin probar: importar desde el selector de archivos de Android. Ver [PISTAS_PROPIAS](docs/PISTAS_PROPIAS.md).
 - Mejorar la IA de los enemigos.

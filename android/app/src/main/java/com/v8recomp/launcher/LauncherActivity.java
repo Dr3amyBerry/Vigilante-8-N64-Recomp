@@ -37,7 +37,7 @@ public final class LauncherActivity extends Activity implements InputManager.Inp
     private TextView status, heading, controls, sequel;
     private Button play, multiplayer;
     private ProgressBar working;
-    private LauncherStyle.Row select, language, profile, aspect, quality, touch, frameRate, layout, controlSettings;
+    private LauncherStyle.Row select, language, profile, aspect, quality, touch, frameRate, layout, controlSettings, report;
     private final LauncherStyle.Section[] sections = new LauncherStyle.Section[3];
     private int open = -1; // Part of the settings that is open
 
@@ -49,6 +49,11 @@ public final class LauncherActivity extends Activity implements InputManager.Inp
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
+        if (Report.launcherFailed(this)) { // It may fail again, so first there's a way to say why.
+            startActivity(new Intent(this, ReportActivity.class).putExtra(ReportActivity.EXTRA_FAILED, true));
+            finish();
+            return;
+        }
         prefs = new LauncherPrefs(this);
         inputManager = getSystemService(InputManager.class);
         rom = new File(getFilesDir(), "roms/v8_us.z64");
@@ -60,13 +65,18 @@ public final class LauncherActivity extends Activity implements InputManager.Inp
     @Override
     protected void onResume() {
         super.onResume();
+        if (isFinishing()) return;
         inputManager.registerInputDeviceListener(this, null);
         updateControls();
+        String problem = Report.pending(this, prefs.getLanguage() == NativeBridge.LANG_ES);
+        if (problem != null) {
+            style.ask(problem, null, label("Ver informe", "See report"), label("Cerrar", "Close"), () -> startActivity(new Intent(this, ReportActivity.class)));
+        }
     }
 
     @Override
     protected void onPause() {
-        inputManager.unregisterInputDeviceListener(this);
+        if (inputManager != null) inputManager.unregisterInputDeviceListener(this);
         super.onPause();
     }
 
@@ -111,6 +121,7 @@ public final class LauncherActivity extends Activity implements InputManager.Inp
         language = row(general, () -> prefs.setLanguage(prefs.getLanguage() == NativeBridge.LANG_ES
                 ? NativeBridge.LANG_EN : NativeBridge.LANG_ES));
         select = row(general, this::pickRom);
+        report = row(general, () -> startActivity(new Intent(this, ReportActivity.class))).arrow();
         controls = style.text(style.right, "", 12, LauncherStyle.DIM, 12);
         play.requestFocus();
     }
@@ -127,7 +138,7 @@ public final class LauncherActivity extends Activity implements InputManager.Inp
     @Override
     public void onWindowFocusChanged(boolean focused) {
         super.onWindowFocusChanged(focused);
-        if (focused) style.immersive();
+        if (focused && style != null) style.immersive();
     }
 
     private void refresh() {
@@ -158,12 +169,13 @@ public final class LauncherActivity extends Activity implements InputManager.Inp
         language.set(label("Idioma", "Language"), "", label("Español", "English"));
         select.setEnabled(!busy);
         select.set("ROM", "", ready ? label("Cambiar…", "Change…") : label("Seleccionar…", "Select…"));
+        report.set(label("Informe de errores", "Error report"), "", "");
         heading.setText(label("Configuración", "Settings"));
         sections[0].header.set(label("Gráficos", "Graphics"), profileName() + "  ·  " + (prefs.isWidescreen()
                 ? label("Pantalla completa", "Full screen") : "4:3") + "  ·  " + (prefs.isClassic()
                 ? label("FPS clásico", "Classic FPS") : "60 FPS"), "");
         sections[1].header.set(label("Controles", "Controls"), label("Pantalla táctil, mando y HUD", "Touch screen, gamepad and HUD"), "");
-        sections[2].header.set("General", label("Idioma y ROM", "Language and ROM"), "");
+        sections[2].header.set("General", label("Idioma, ROM e informe de errores", "Language, ROM and error report"), "");
     }
 
     private String profileName() {

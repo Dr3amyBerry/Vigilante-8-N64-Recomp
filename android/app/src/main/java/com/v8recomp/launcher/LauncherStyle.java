@@ -473,6 +473,10 @@ final class LauncherStyle {
 
     /** A question over the screen. field: what has to be written, or null. */
     void ask(String title, EditText field, String yes, Runnable accept) {
+        ask(title, field, yes, label("Cancelar", "Cancel"), accept);
+    }
+
+    void ask(String title, EditText field, String yes, String no, Runnable accept) {
         // In one line, because the keyboard takes most of the screen.
         LinearLayout box = new LinearLayout(activity);
         box.setGravity(Gravity.CENTER_VERTICAL);
@@ -487,7 +491,7 @@ final class LauncherStyle {
             box.addView(field, place);
         }
         AlertDialog dialog = new AlertDialog.Builder(activity).setView(box).setPositiveButton(yes, (d, which) -> accept.run())
-                .setNegativeButton(label("Cancelar", "Cancel"), null).create();
+                .setNegativeButton(no, null).create();
         GradientDrawable back = surface(0xff262c33, SMALL);
         back.setCornerRadius(dp(14));
         dialog.getWindow().setBackgroundDrawable(new InsetDrawable(back, dp(16), dp(4), dp(16), dp(4)));

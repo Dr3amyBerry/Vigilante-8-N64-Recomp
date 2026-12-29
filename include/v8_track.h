@@ -9,6 +9,7 @@
 namespace v8::track {
     constexpr int kSmallest = 32, kLargest = 384; // Cells of each side. A cell is 4 metres.
     constexpr int kSignWidth = 88, kSignHeight = 23; // Pixels of the photos in the menu of the game
+    constexpr int kLoadingWidth = 320, kLoadingHeight = 112; // Of the picture that is shown while an arena loads
     constexpr size_t kMaxMaterials = 8, kMaxThings = 200;
     // Of the models of its objects. The memory for an arena is the one of the console.
     constexpr size_t kMaxModels = 24, kMaxObjects = 150, kMaxObjectFaces = 2500, kMaxObjectPoints = 20000, kMaxObjectTiles = 96;
@@ -56,7 +57,8 @@ namespace v8::track {
         std::vector<Model> models;
         std::vector<Object> objects;
         std::string scenery;          // The models as they are in the file of an arena
-        std::vector<std::array<uint8_t, 3>> sign; // Its photo in the menu: photo.png, or a view of the ground
+        std::vector<std::array<uint8_t, 3>> sign; // Its photo in the menu: photo.png, or a view of the track
+        car::Image loading;           // loading.png. Empty: a view of the track
     };
 
     // Returns an explanation if it can't be used.
@@ -69,6 +71,9 @@ namespace v8::track {
     std::string build(const Track& track, const std::string& base);
     // Its things and the ones that the game gets where the track doesn't say it
     std::vector<Thing> filled(const Track& track);
+    car::Image fit_picture(const car::Image& image, int width, int height); // Fills the new size: what is left over is cut.
+    // What is seen while it loads, with its borders. 320 x 112
+    car::Image loading_picture(const Track& track);
     // The sign with 256 colors, in the format of the console
     void sign_colors(const Track& track, std::vector<uint16_t>& palette, std::vector<uint8_t>& pixels);
 

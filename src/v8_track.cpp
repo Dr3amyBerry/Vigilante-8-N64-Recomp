@@ -4,10 +4,23 @@
 #include "v8_track.h"
 #include "json/json.hpp"
 
+#define STB_IMAGE_WRITE_IMPLEMENTATION
+#define STB_IMAGE_WRITE_STATIC
+#define STBI_WRITE_NO_STDIO
+#ifdef __clang__
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wunused-function"
+#endif
+#include "stb/stb_image_write.h"
+#ifdef __clang__
+#pragma clang diagnostic pop
+#endif
+
 #ifdef __ANDROID__
 #include <sys/system_properties.h>
 #endif
 
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -66,7 +79,7 @@ namespace v8::track {
         return made;
     }
 
-    static std::vector<std::array<uint8_t, 3>> view(const Track& track);
+    static Image far_view(const Track& track, int width, int height, int fine);
 
     size_t memory_of(int width, int height) {
         const auto zones = [](int cells) { return size_t((cells + 2 * kMargin + kZone - 1) / kZone); };
@@ -210,8 +223,12 @@ namespace v8::track {
         if (source.read("photo.png", text) || source.read("photo.jpg", text)) {
             if (!read_image(text, image)) return "its photo can't be read";
             image = shrink(image, kSignWidth, kSignHeight, true);
-            for (size_t i = 0; i < image.pixels.size(); i += 3) track.sign.push_back({ image.pixels[i], image.pixels[i + 1], image.pixels[i + 2] });
-        } else track.sign = view(track);
+        } else image = far_view(track, kSignWidth, kSignHeight, 4);
+        for (size_t i = 0; i < image.pixels.size(); i += 3) track.sign.push_back({ image.pixels[i], image.pixels[i + 1], image.pixels[i + 2] });
+        if (source.read("loading.png", text) || source.read("loading.jpg", text)) {
+            if (!read_image(text, image)) return "its loading picture can't be read";
+            track.loading = shrink(image, kLoadingWidth, kLoadingHeight, true);
+        }
         return {};
     }
 
@@ -548,6 +565,8 @@ namespace v8::track {
         return things;
     }
 
+    static std::string loading_file(const Track& track);
+
     static size_t models_pieces(const std::string& models) { return size_t(uint8_t(models[0x1A])) << 8 | uint8_t(models[0x1B]); }
 
     std::string build(const Track& track, const std::string& base) {
@@ -643,6 +662,11 @@ namespace v8::track {
             place(0, 100, 0x00010001 | (model.drivable() ? 0x40 : 0), object.x, kDeepest - terrain.base(object) / kStep, object.y, object.turn, 0, object.model, uint32_t(std::max(model.life, 1)), "Building");
         }
 
+        // One of the pictures of the base is shown, and which one depends on the mission, so all of them are the one of the track.
+        const auto before = std::chrono::steady_clock::now();
+        const std::string picture = loading_file(track);
+        std::fprintf(stderr, "[Tracks] Loading picture: %.0f ms\n", std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - before).count());
+
         // Everything goes in the place of what it replaces.
         std::string out = "TERR";
         std::set<std::string> done;
@@ -665,6 +689,7 @@ namespace v8::track {
                 }
                 with(head);
             } else if (kind == "XBMP") with(image);
+            else if (kind == "XLSC" && size >= 4 && !picture.empty()) chunk(out, "XLSC", base.substr(at + 8, 4) + picture);
             else if (kind == "TINF") with(table);
             else if (kind == "ZONE") once(zones);
             else if (kind == "ZMAP") with(map);
@@ -689,51 +714,253 @@ namespace v8::track {
         return file;
     }
 
-    // What a camera would see from the south of the map, looking north: the columns of the picture, from the nearest ground to the farthest.
-    static std::vector<std::array<uint8_t, 3>> view(const Track& track) {
-        constexpr int kFine = 4, across = kSignWidth * kFine, down = kSignHeight * kFine;
-        const Terrain terrain(track);
-        std::vector<Vec> colors;
-        for (const Ground& ground : track.grounds) {
-            const Image& image = ground.image;
-            if (image.pixels.empty()) { colors.push_back({ float(ground.color >> 16), float(ground.color >> 8 & 255), float(ground.color & 255) }); continue; }
-            const auto c = average(image.pixels.data(), image.width, image.height, 0, 0, image.width, image.height);
-            colors.push_back({ float(c[0]), float(c[1]), float(c[2]) });
-        }
-        const float x0 = track.width * 0.5f, y0 = track.height * 0.92f;
-        float eye = 0.0f;
-        for (int y = int(track.height * 0.7f); y < track.height; y++) eye = std::max(eye, terrain.metres(int(x0), y));
-        eye += 9.0f;
-        std::vector<Vec> fine(size_t(across) * down);
+    namespace {
+        // The hour of each base: the top of the sky, the horizon and how much light the ground gets
+        struct Sky { Vec top, low; float light; };
+        constexpr Sky kSkies[std::size(kBases)] = {
+            { { 74, 92, 128 }, { 236, 168, 92 }, 0.95f }, { { 92, 134, 176 }, { 238, 196, 140 }, 1.0f }, { { 8, 10, 26 }, { 58, 44, 84 }, 0.62f }, { { 96, 84, 150 }, { 224, 178, 200 }, 1.0f },
+            { { 88, 100, 122 }, { 196, 176, 160 }, 0.9f }, { { 92, 70, 104 }, { 240, 188, 84 }, 0.85f }, { { 88, 128, 172 }, { 226, 206, 176 }, 1.0f }, { { 80, 128, 140 }, { 222, 190, 150 }, 0.95f },
+            { { 92, 140, 172 }, { 226, 234, 240 }, 1.05f }, { { 92, 134, 196 }, { 214, 224, 236 }, 1.0f }, { { 96, 42, 40 }, { 246, 142, 52 }, 0.85f },
+        };
+
+        uint8_t byte_of(float v) { return uint8_t(std::clamp(v, 0.0f, 255.0f)); }
+
+        struct Camera { float x, y, turn, eye; }; // In cells, but eye, in metres. turn: clockwise from the north, in radians
+    }
+
+    // fine: how many points of each side of a pixel it looks at. seen: how many points the box of each object takes, that
+    // is enough to choose the camera
+    static Image view(const Track& track, const Terrain& terrain, const Camera& camera, int width, int height, int fine, std::vector<int>* seen = nullptr) {
+        const int across = width * fine, down = height * fine;
+        const Sky& sky = kSkies[track.base];
+        const Vec air = sky.low * 0.9f;
+        const float x0 = camera.x, y0 = camera.y, eye = camera.eye, middle = down * 0.42f, scale = across * 0.5f; // Everything in cells but the heights
+        const float ahead_x = std::sin(camera.turn), ahead_y = -std::cos(camera.turn); // To the right, it's { -ahead_y, ahead_x }
+        std::vector<Vec> colors(size_t(across) * down);
+        std::vector<float> depth(colors.size(), 1e9f);
+        std::vector<int> owner(seen != nullptr ? colors.size() : 0, -1);
+        const auto lit = [&](Vec color, float light, float far) {
+            const float mist = std::min(0.55f, far / 300.0f);
+            return color * (light * sky.light * (1 - mist)) + air * mist;
+        };
+
+        // The ground: each column of the picture, from the nearest place to the farthest
         for (int column = 0; column < across; column++) {
             for (int row = 0; row < down; row++) {
-                const float k = float(row) / down;
-                fine[size_t(row) * across + column] = Vec{ 96, 132, 178 } * (1 - k) + Vec{ 226, 214, 190 } * k;
+                const float k = std::min(1.0f, float(row) / (middle * 1.1f));
+                colors[size_t(row) * across + column] = sky.top * (1 - k) + sky.low * k;
             }
             const float side = (column + 0.5f) / across * 2.0f - 1.0f;
             int lowest = down;
-            for (float far = 2.0f; far < 260.0f && lowest > 0; far += 0.4f + far * 0.006f) { // In cells
-                const int x = int(std::floor(x0 + side * far)), y = int(std::floor(y0 - far));
-                if (terrain.outside(x, y) > 1) break;
-                const float high = terrain.metres(x, y);
-                const int row = std::max(0, int(down * 0.42f + (eye - high) / (far * 4.0f) * across * 0.5f));
+            for (float far = 2.0f; far < 260.0f && lowest > 0; far += 0.05f + far * 0.004f) {
+                const float px = x0 + (ahead_x - side * ahead_y) * far, py = y0 + (ahead_y + side * ahead_x) * far;
+                const int x = int(std::floor(px)), y = int(std::floor(py));
+                if (terrain.outside(x, y) > 1) { if (far < 8.0f) continue; break; }
+                const float high = (kDeepest - terrain.ground(px, py)) * kStep;
+                const int row = std::max(0, int(middle + (eye - high) / (far * 4.0f) * scale));
                 if (row >= lowest) continue;
                 const float slope = terrain.metres(x + 1, y) - terrain.metres(x - 1, y) + terrain.metres(x, y + 1) - terrain.metres(x, y - 1);
-                const float mist = std::min(0.55f, far / 300.0f), light = std::clamp(0.95f + slope * 0.08f, 0.45f, 1.35f) * (0.94f + float((x * 7 + y * 13) & 3) * 0.04f);
-                const Vec color = colors[size_t(terrain.material(x, y))] * (light * (1 - mist)) + Vec{ 200, 196, 184 } * mist;
-                for (int r = row; r < lowest; r++) fine[size_t(r) * across + column] = color;
+                const Ground& ground = track.grounds[size_t(terrain.material(x, y))];
+                Vec color{ float(ground.color >> 16), float(ground.color >> 8 & 255), float(ground.color & 255) };
+                if (const Image& image = ground.image; !image.pixels.empty()) {
+                    // Two cells for each image. Far away, only a mean of it, or it would be all noise.
+                    const auto point = [&](float u, float v) {
+                        const int a = int((u * 0.5f - std::floor(u * 0.5f)) * image.width) % image.width, b = int((v * 0.5f - std::floor(v * 0.5f)) * image.height) % image.height;
+                        const uint8_t* pixel = &image.pixels[(size_t(b) * image.width + a) * 3];
+                        return Vec{ float(pixel[0]), float(pixel[1]), float(pixel[2]) };
+                    };
+                    color = {};
+                    const float wide = std::min(2.0f, far / scale + far * far * 0.0004f);
+                    for (int k = 0; k < 9; k++) color = color + point(px + (k % 3 - 1) * wide / 3, py + (k / 3 - 1) * wide / 3) * (1.0f / 9);
+                }
+                color = lit(color, std::clamp(0.95f + slope * 0.08f, 0.45f, 1.35f), far);
+                for (int r = row; r < lowest; r++) { colors[size_t(r) * across + column] = color; depth[size_t(r) * across + column] = far; }
                 lowest = row;
             }
         }
-        std::vector<std::array<uint8_t, 3>> made;
-        for (int y = 0; y < kSignHeight; y++) for (int x = 0; x < kSignWidth; x++) {
+
+        // Its objects, over what is behind them
+        for (size_t number = 0; number < track.objects.size(); number++) {
+            const Object& object = track.objects[number];
+            const Model& model = track.models[object.model];
+            const float floor = terrain.base(object), angle = object.turn / 57.29578f, c = std::cos(angle), s = std::sin(angle);
+            std::vector<Drawn> box;
+            if (seen != nullptr) for (int k = 0; k < 6; k++) { // Two triangles for each side
+                std::array<Vec, 4> side;
+                for (int i = 0; i < 4; i++) {
+                    float at[3];
+                    at[k / 2] = float(k % 2);
+                    at[(k / 2 + 1) % 3] = float(i == 1 || i == 2);
+                    at[(k / 2 + 2) % 3] = float(i >= 2);
+                    side[size_t(i)] = { model.low.x + (model.high.x - model.low.x) * at[0], model.low.y + (model.high.y - model.low.y) * at[1], model.low.z + (model.high.z - model.low.z) * at[2] };
+                }
+                for (int i = 1; i < 3; i++) { Drawn face; face.c[0].p = side[0]; face.c[1].p = side[size_t(i)]; face.c[2].p = side[size_t(i) + 1]; box.push_back(face); }
+            }
+            for (const Drawn& face : seen != nullptr ? box : model.faces) {
+                struct Point { float x, y, near, u, v; } points[4];
+                int count = 0;
+                Vec corners[3];
+                float fars[3];
+                for (int k = 0; k < 3; k++) {
+                    const Vec p = face.c[k].p;
+                    const float dx = (p.x * c + p.z * s) / 4.0f + object.x - x0, dy = (p.x * s - p.z * c) / 4.0f + object.y - y0;
+                    corners[k] = { dy * ahead_x - dx * ahead_y, floor - p.y, 0 };
+                    fars[k] = dx * ahead_x + dy * ahead_y;
+                }
+                constexpr float kClosest = 1.0f;
+                for (int k = 0; k < 3; k++) { // What is behind the camera is cut.
+                    const int n = (k + 1) % 3;
+                    const auto add = [&](float t) {
+                        const Vec at = corners[k] * (1 - t) + corners[n] * t;
+                        const float far = fars[k] * (1 - t) + fars[n] * t, near = 1.0f / far;
+                        points[count++] = { scale * (1 + at.x * near), middle + (eye - at.y) / 4.0f * near * scale, near, (face.c[k].u * (1 - t) + face.c[n].u * t) * near, (face.c[k].v * (1 - t) + face.c[n].v * t) * near };
+                    };
+                    if (fars[k] >= kClosest) add(0.0f);
+                    if ((fars[k] >= kClosest) != (fars[n] >= kClosest) && count < 4) add((kClosest - fars[k]) / (fars[n] - fars[k]));
+                }
+                const Vec normal = unit(cross({ corners[1].x - corners[0].x, (corners[1].y - corners[0].y) / 4, fars[1] - fars[0] }, { corners[2].x - corners[0].x, (corners[2].y - corners[0].y) / 4, fars[2] - fars[0] }));
+                const float light = 0.62f + 0.38f * std::abs(normal.y) + 0.2f * std::abs(normal.x);
+                const Tile* tile = seen == nullptr ? &model.tiles[size_t(face.tile)] : nullptr;
+                for (int t = 2; t < count; t++) {
+                    const Point &a = points[0], &b = points[t - 1], &d = points[t];
+                    const float area = (b.x - a.x) * (d.y - a.y) - (d.x - a.x) * (b.y - a.y);
+                    if (!(std::abs(area) > 1e-4f)) continue;
+                    const auto inside = [](float v, int most) { return int(std::clamp(v, 0.0f, float(most))); };
+                    const int x1 = inside(std::min({ a.x, b.x, d.x }), across), x2 = inside(std::max({ a.x, b.x, d.x }) + 1, across), y1 = inside(std::min({ a.y, b.y, d.y }), down), y2 = inside(std::max({ a.y, b.y, d.y }) + 1, down);
+                    for (int y = y1; y < y2; y++) for (int x = x1; x < x2; x++) {
+                        const float qx = x + 0.5f, qy = y + 0.5f;
+                        const float m = ((qx - a.x) * (d.y - a.y) - (d.x - a.x) * (qy - a.y)) / area, n = ((b.x - a.x) * (qy - a.y) - (qx - a.x) * (b.y - a.y)) / area;
+                        if (m < 0 || n < 0 || m + n > 1) continue;
+                        const auto mix = [&](float i, float j, float k) { return i + (j - i) * m + (k - i) * n; };
+                        const float far = 1.0f / mix(a.near, b.near, d.near);
+                        const size_t at = size_t(y) * across + x;
+                        if (far >= depth[at]) continue;
+                        if (seen != nullptr) { depth[at] = far; owner[at] = int(number); continue; }
+                        const int u = int(std::floor(mix(a.u, b.u, d.u) * far)) & (kTile - 1), v = int(std::floor(mix(a.v, b.v, d.v) * far)) & (kTile - 1);
+                        const uint8_t pair = tile->pixels[(v * kTile + u) / 2];
+                        const uint16_t color = tile->colors[(u & 1) != 0 ? pair & 15 : pair >> 4];
+                        if ((color & 1) == 0) continue; // A hole
+                        depth[at] = far;
+                        colors[at] = lit(Vec{ float(color >> 11 & 31), float(color >> 6 & 31), float(color >> 1 & 31) } * (255.0f / 31), light, far);
+                    }
+                }
+            }
+        }
+
+        if (seen != nullptr) {
+            seen->assign(track.objects.size(), 0);
+            for (const int number : owner) if (number >= 0) (*seen)[size_t(number)]++;
+        }
+
+        Image made;
+        made.width = width;
+        made.height = height;
+        for (int y = 0; y < height; y++) for (int x = 0; x < width; x++) {
             Vec sum;
-            for (int b = 0; b < kFine; b++) for (int a = 0; a < kFine; a++) sum = sum + fine[size_t(y * kFine + b) * across + x * kFine + a];
-            sum = sum * (1.0f / (kFine * kFine));
-            const auto byte = [](float v) { return uint8_t(std::clamp(v, 0.0f, 255.0f)); };
-            made.push_back({ byte(sum.x), byte(sum.y), byte(sum.z) });
+            for (int b = 0; b < fine; b++) for (int a = 0; a < fine; a++) sum = sum + colors[size_t(y * fine + b) * across + x * fine + a];
+            sum = sum * (1.0f / (fine * fine));
+            for (const float v : { sum.x, sum.y, sum.z }) made.pixels.push_back(byte_of(v));
         }
         return made;
+    }
+
+    // All of it, from the south
+    static Camera far_camera(const Track& track, const Terrain& terrain) {
+        const int x = track.width / 2;
+        float eye = 0.0f;
+        for (int y = int(track.height * 0.7f); y < track.height; y++) eye = std::max(eye, terrain.metres(x, y));
+        return { track.width * 0.5f, track.height * 0.92f, 0.0f, eye + 9.0f };
+    }
+
+    static Image far_view(const Track& track, int width, int height, int fine) {
+        const Terrain terrain(track);
+        return view(track, terrain, far_camera(track, terrain), width, height, fine);
+    }
+
+    // The place where its objects are best seen, or all of the track if it has none
+    static Camera best_camera(const Track& track, const Terrain& terrain) {
+        const Camera usual = far_camera(track, terrain);
+        // The object that has the most and the biggest ones around
+        const auto size = [&](const Object& object) { const Model& model = track.models[object.model]; return std::max({ model.high.x - model.low.x, model.high.y - model.low.y, model.high.z - model.low.z }) / 4.0f; };
+        constexpr float kAround = 24.0f; // Cells
+        const Object* middle = nullptr;
+        float most = 0.0f;
+        for (const Object& object : track.objects) {
+            float sum = 0.0f;
+            for (const Object& other : track.objects) if (const float far = std::hypot(other.x - object.x, other.y - object.y); far < kAround) sum += std::sqrt(size(other)) * (1.0f - far / kAround);
+            if (sum > most) { most = sum; middle = &object; }
+        }
+        if (middle == nullptr) return usual;
+        float reach = size(*middle), x = 0.0f, y = 0.0f, count = 0.0f;
+        for (const Object& other : track.objects) if (std::hypot(other.x - middle->x, other.y - middle->y) < kAround) { x += other.x; y += other.y; count++; }
+        x /= count;
+        y /= count;
+        for (const Object& other : track.objects) if (const float far = std::hypot(other.x - x, other.y - y); far < kAround) reach = std::max(reach, far);
+
+        Camera best = usual;
+        float top = 0.0f;
+        std::vector<int> seen;
+        constexpr int kWide = 80, kHigh = 28, kTurns = 12;
+        for (int i = 0; i < kTurns * 3; i++) {
+            const float turn = float(i % kTurns) * 6.2831853f / kTurns, far = std::max(4.0f, reach * (0.6f + 0.4f * float(i / kTurns)));
+            Camera camera{ x - std::sin(turn) * far, y + std::cos(turn) * far, turn, 0.0f };
+            const int cx = int(camera.x), cy = int(camera.y);
+            if (!terrain.open(cx, cy)) continue;
+            for (int k = 0; k < 9; k++) camera.eye = std::max(camera.eye, terrain.metres(cx + k % 3 - 1, cy + k / 3 - 1));
+            camera.eye += 5.0f + far * 0.12f;
+            view(track, terrain, camera, kWide, kHigh, 1, &seen);
+            // Many of them are better than only one, and what covers the others is worse.
+            constexpr int kEnough = kWide * kHigh / 12;
+            float score = 0.0f;
+            for (const int points : seen) score += std::sqrt(float(std::min(points, kEnough))) - float(std::max(0, points - kEnough)) / 40.0f;
+            if (score > top) { top = score; best = camera; }
+        }
+        return best;
+    }
+
+    Image fit_picture(const Image& image, int width, int height) { return shrink(image, width, height, true); }
+
+    Image loading_picture(const Track& track) {
+        Image image = track.loading;
+        if (image.pixels.empty()) {
+            const Terrain terrain(track);
+            image = view(track, terrain, best_camera(track, terrain), kLoadingWidth, kLoadingHeight, 2);
+        }
+        // The ones of the game look like a photo with burnt borders over a black background.
+        Chance chance{ 0x6D2B79F5u };
+        constexpr int kSpan = 6;
+        std::vector<float> bites;
+        for (int i = 0; i < 2 * (kLoadingWidth + kLoadingHeight) / kSpan + 8; i++) bites.push_back(float(chance.up_to(1000)) / 1000.0f);
+        const auto bite = [&](int along, int from) {
+            const int i = along / kSpan;
+            const float k = float(along % kSpan) / kSpan;
+            return 3.0f + 5.0f * (bites[size_t(from + i)] * (1 - k) + bites[size_t(from + i + 1)] * k);
+        };
+        constexpr int kSide = kLoadingWidth / kSpan + 2, kUp = kLoadingHeight / kSpan + 2;
+        for (int y = 0; y < kLoadingHeight; y++) for (int x = 0; x < kLoadingWidth; x++) {
+            const float inside = std::min({ y - bite(x, 0), kLoadingHeight - 1 - y - bite(x, kSide), x - bite(y, 2 * kSide), kLoadingWidth - 1 - x - bite(y, 2 * kSide + kUp) });
+            const float light = std::clamp(inside / 5.0f, 0.0f, 1.0f), burnt = std::clamp((inside - 2.0f) / 9.0f, 0.0f, 1.0f);
+            uint8_t* pixel = &image.pixels[(size_t(y) * kLoadingWidth + x) * 3];
+            const float keep[3] = { 0.75f + 0.25f * burnt, 0.55f + 0.45f * burnt, 0.35f + 0.65f * burnt };
+            for (int k = 0; k < 3; k++) pixel[k] = byte_of(pixel[k] * light * keep[k]);
+        }
+        return image;
+    }
+
+    // As the game keeps them: a JPEG with half of the colors, that is what it knows how to read. The size is always the same one, so that
+    // the memory of the game is the same in all the devices of a match.
+    static std::string loading_file(const Track& track) {
+        constexpr size_t kSize = 14 * 1024;
+        const Image image = loading_picture(track);
+        std::string data;
+        for (int quality = 88; quality >= 8; quality -= 8) {
+            data.clear();
+            stbi_write_jpg_to_func([](void* to, void* bytes, int size) { static_cast<std::string*>(to)->append(static_cast<const char*>(bytes), size_t(size)); }, &data, image.width, image.height, 3, image.pixels.data(), quality);
+            if (data.size() <= kSize) break;
+        }
+        if (data.empty() || data.size() > kSize) return {};
+        data.resize(kSize);
+        return data;
     }
 
     void sign_colors(const Track& track, std::vector<uint16_t>& palette, std::vector<uint8_t>& pixels) {

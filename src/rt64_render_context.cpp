@@ -8,7 +8,8 @@
 #include <vector>
 #ifdef __ANDROID__
 #include <android/log.h>
-#define RT64_LOGI(...) __android_log_print(ANDROID_LOG_INFO, "V8Recomp", __VA_ARGS__)
+void v8_log(int level, const char* format, ...); // Also for the report of the launcher
+#define RT64_LOGI(...) v8_log(ANDROID_LOG_INFO, __VA_ARGS__)
 #else
 #define RT64_LOGI(...) do { fprintf(stderr, __VA_ARGS__); fprintf(stderr, "\n"); fflush(stderr); } while(0)
 #endif

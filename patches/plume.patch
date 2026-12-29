@@ -315,7 +315,7 @@ index 20485570540adaf0d97c50a67c8acfb13cfc8645..47d4bfca9d0fd5b95881c2d8af33973c
          virtual void clearColor(uint32_t attachmentIndex = 0, RenderColor colorValue = RenderColor(), const RenderRect *clearRects = nullptr, uint32_t clearRectsCount = 0) = 0;
          virtual void clearDepthStencil(bool clearDepth = true, bool clearStencil = true, float depthValue = 1.0f, uint32_t stencilValue = 0, const RenderRect *clearRects = nullptr, uint32_t clearRectsCount = 0) = 0;
 diff --git a/plume_vulkan.cpp b/plume_vulkan.cpp
-index f1dd5032706fe9396c42b1a25075b11ffb308a3d..2a4c7469c2f7946afd459a4386496fa5e275b227 100644
+index f1dd5032706fe9396c42b1a25075b11ffb308a3d..a122e0e7d03065c8021dc88ab0ab4235a40798e5 100644
 --- a/plume_vulkan.cpp
 +++ b/plume_vulkan.cpp
 @@ -1195,7 +1195,7 @@ namespace plume {
@@ -701,7 +701,18 @@ index f1dd5032706fe9396c42b1a25075b11ffb308a3d..2a4c7469c2f7946afd459a4386496fa5
              return;
          }
  
-@@ -3900,6 +4078,39 @@ namespace plume {
+@@ -3791,6 +3969,10 @@ namespace plume {
+             return;
+         }
+ 
++#   ifdef __ANDROID__
++        fprintf(stderr, "[Plume] Device: %s, vendor 0x%X, driver 0x%X\n", description.name.c_str(), uint32_t(description.vendor), uint32_t(description.driverVersion));
++#   endif
++
+         // Check for extensions.
+         uint32_t extensionCount;
+         vkEnumerateDeviceExtensionProperties(physicalDevice, nullptr, &extensionCount, nullptr);
+@@ -3900,6 +4082,39 @@ namespace plume {
          deviceFeatures.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
          deviceFeatures.pNext = featuresChain;
          vkGetPhysicalDeviceFeatures2(physicalDevice, &deviceFeatures);
@@ -741,7 +752,7 @@ index f1dd5032706fe9396c42b1a25075b11ffb308a3d..2a4c7469c2f7946afd459a4386496fa5
  
          // Check for properties.
          if (rayTracingFound) {
-@@ -4154,6 +4365,38 @@ namespace plume {
+@@ -4154,6 +4369,38 @@ namespace plume {
          if (!nullDescriptorSupported) {
              nullBuffer = createBuffer(RenderBufferDesc::DefaultBuffer(16, RenderBufferFlag::VERTEX));
          }
@@ -780,7 +791,7 @@ index f1dd5032706fe9396c42b1a25075b11ffb308a3d..2a4c7469c2f7946afd459a4386496fa5
      }
  
      VulkanDevice::~VulkanDevice() {
-@@ -4429,7 +4672,31 @@ namespace plume {
+@@ -4429,7 +4676,31 @@ namespace plume {
          }
      }
  

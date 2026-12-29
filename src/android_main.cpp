@@ -5,13 +5,20 @@
 #include <android/native_window.h>
 #include <android/native_window_jni.h>
 #include <jni.h>
+#include <dlfcn.h>
+#include <fcntl.h>
+#include <signal.h>
+#include <sys/prctl.h>
+#include <sys/syscall.h>
 #include <sys/system_properties.h>
 #include <unistd.h>
+#include <unwind.h>
 
 #include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <cstdarg>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -43,8 +50,100 @@
 #include "xxHash/xxh3.h"
 
 #define LOG_TAG "V8Recomp"
-#define LOGI(...) __android_log_print(ANDROID_LOG_INFO, LOG_TAG, __VA_ARGS__)
-#define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, LOG_TAG, __VA_ARGS__)
+#define LOGI(...) v8_log(ANDROID_LOG_INFO, __VA_ARGS__)
+#define LOGE(...) v8_log(ANDROID_LOG_ERROR, __VA_ARGS__)
+
+// ---------- What is left when something goes wrong ----------
+// log.txt has this session and log_before.txt the last one. If the game can't go on, problem.txt says why, and the launcher shows it
+// (Report.java). Everything stays in the private folder of the application until the user shares it.
+namespace {
+    std::atomic<int> g_log_file{ -1 };
+    std::string g_problem_path;       // Set before the crash handler
+    std::atomic<size_t> g_log_size{ 0 };
+    constexpr size_t kMostLog = 1024 * 1024;
+    const auto g_log_start = std::chrono::steady_clock::now();
+
+    void log_line(const char* text, size_t size) {
+        const int file = g_log_file.load();
+        if (file < 0 || g_log_size.fetch_add(size + 12) > kMostLog) return;
+        char line[640];
+        const double now = std::chrono::duration<double>(std::chrono::steady_clock::now() - g_log_start).count();
+        const int head = std::snprintf(line, sizeof(line), "%8.2f ", now);
+        size = std::min(size, sizeof(line) - size_t(head) - 1);
+        std::memcpy(line + head, text, size);
+        line[size_t(head) + size] = '\n';
+        if (write(file, line, size_t(head) + size + 1) < 0) return;
+    }
+
+    void write_problem(const char* text, bool first) {
+        const int file = open(g_problem_path.c_str(), O_WRONLY | O_CREAT | O_CLOEXEC | (first ? O_TRUNC : O_APPEND), 0600);
+        if (file < 0) return;
+        if (write(file, text, std::strlen(text)) < 0 || write(file, "\n", 1) < 0) {}
+        close(file);
+    }
+
+    constexpr int kCrashes[] = { SIGABRT, SIGBUS, SIGFPE, SIGILL, SIGSEGV, SIGTRAP };
+    struct sigaction g_before[std::size(kCrashes)];
+
+    void on_crash(int signal, siginfo_t* info, void*) {
+        static std::atomic<bool> known{ false };
+        if (!known.exchange(true)) {
+            char text[400], thread[32] = {};
+            prctl(PR_GET_NAME, thread);
+            const auto note = [&](bool first) { log_line(text, std::strlen(text)); write_problem(text, first); };
+            std::snprintf(text, sizeof(text), "[CRASH] signal %d (%s), code %d, address %p, thread %s", signal, strsignal(signal), info->si_code, info->si_addr, thread);
+            note(true);
+            struct Frames { uintptr_t at[32]; int count; } frames{};
+            _Unwind_Backtrace([](_Unwind_Context* context, void* to) {
+                Frames& f = *static_cast<Frames*>(to);
+                if (f.count < 32) f.at[f.count++] = _Unwind_GetIP(context);
+                return f.count < 32 ? _URC_NO_REASON : _URC_END_OF_STACK;
+            }, &frames);
+            for (int i = 0; i < frames.count; i++) {
+                Dl_info where{};
+                const bool found = dladdr(reinterpret_cast<void*>(frames.at[i]), &where) != 0 && where.dli_fname != nullptr;
+                const char* file = found ? std::strrchr(where.dli_fname, '/') : nullptr;
+                std::snprintf(text, sizeof(text), "  #%02d %s+0x%zx %.200s", i, file != nullptr ? file + 1 : "?", size_t(frames.at[i] - (found ? uintptr_t(where.dli_fbase) : 0)), found && where.dli_sname != nullptr ? where.dli_sname : "");
+                note(false);
+            }
+            usleep(150 * 1000); // What was said just before is still on its way to the file.
+        }
+        // Then, what the system does with any crash
+        for (size_t i = 0; i < std::size(kCrashes); i++) if (kCrashes[i] == signal) sigaction(signal, &g_before[i], nullptr);
+        if (info->si_code <= 0) syscall(SYS_tgkill, getpid(), gettid(), signal);
+    }
+
+    void open_log(const std::string& folder) {
+        if (g_log_file.load() >= 0) return;
+        const std::string path = folder + "/log.txt";
+        std::rename(path.c_str(), (folder + "/log_before.txt").c_str());
+        g_problem_path = folder + "/problem.txt";
+        g_log_file.store(open(path.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_APPEND | O_CLOEXEC, 0600));
+        struct sigaction action{};
+        action.sa_sigaction = on_crash;
+        action.sa_flags = SA_SIGINFO | SA_ONSTACK;
+        sigemptyset(&action.sa_mask);
+        for (size_t i = 0; i < std::size(kCrashes); i++) sigaction(kCrashes[i], &action, &g_before[i]);
+    }
+}
+
+void v8_log(int level, const char* format, ...) {
+    char text[600];
+    va_list values;
+    va_start(values, format);
+    const int size = std::vsnprintf(text, sizeof(text), format, values);
+    va_end(values);
+    __android_log_write(level, LOG_TAG, text);
+    if (size > 0) log_line(text, std::min(size_t(size), sizeof(text) - 1));
+}
+
+// The game can't start. The process ends without the message of the system, and the launcher comes back and explains it.
+[[noreturn]] static void give_up(const std::string& why) {
+    LOGE("[ERROR] %s", why.c_str());
+    usleep(150 * 1000);
+    write_problem(why.c_str(), true);
+    _exit(1);
+}
 
 void v8_set_initial_resolution(int mode);
 extern "C" void recomp_entrypoint(uint8_t* rdram, recomp_context* ctx);
@@ -352,7 +451,10 @@ namespace {
     }
 
     void show_message_box(const char* msg) {
-        LOGE("[ERROR] %s", msg ? msg : "(null)");
+        const std::string text = msg ? msg : "(null)";
+        if (text.find("encountered on startup") != std::string::npos) give_up(text);
+        LOGE("[ERROR] %s", text.c_str());
+        write_problem(text.c_str(), true);
     }
 
     std::string get_thread_name(const OSThread* t) {
@@ -392,6 +494,7 @@ namespace {
                     if (buf[i] == '\n') {
                         if (!line.empty()) {
                             __android_log_print(ANDROID_LOG_INFO, "V8Stdio", "%s", line.c_str());
+                            log_line(line.c_str(), line.size());
                             line.clear();
                         }
                     } else if (buf[i] != '\r') {
@@ -412,7 +515,15 @@ namespace {
     }
 
     void run_v8_engine(std::string rom_str, std::string user_dir_str, int lang_code, bool widescreen, int detail, bool classic) {
+        std::error_code ignored;
+        std::filesystem::create_directories(user_dir_str, ignored);
+        open_log(user_dir_str);
         start_stdio_logcat_redirect();
+        LOGI("Built on " __DATE__);
+        // To test the report: adb shell setprop debug.v8.fallo 1 is a phone that can't, and 2 a crash some seconds later.
+        char failure[PROP_VALUE_MAX] = {};
+        if (__system_property_get("debug.v8.fallo", failure) > 0 && failure[0] == '1') show_message_box("An error has been encountered on startup: test");
+        if (failure[0] == '2') std::thread([] { std::this_thread::sleep_for(std::chrono::seconds(8)); *reinterpret_cast<volatile int*>(16) = 1; }).detach();
         LOGI("Starting V8 engine: rom=%s dir=%s lang=%d widescreen=%d detail=%d",
              rom_str.c_str(), user_dir_str.c_str(), lang_code, widescreen ? 1 : 0, detail);
 
@@ -421,9 +532,7 @@ namespace {
         std::filesystem::path rom_path(rom_str);
         uint64_t rom_hash = 0;
         if (!compute_file_xxh3(rom_path, rom_hash)) {
-            LOGE("Failed to read ROM: %s", rom_str.c_str());
-            g_running.store(false);
-            return;
+            give_up("The ROM can't be read");
         }
         LOGI("ROM XXH3-64: 0x%016llX", (unsigned long long)rom_hash);
 
@@ -455,9 +564,7 @@ namespace {
         if (!recomp::is_rom_valid(u8"v8_us")) {
             auto res = recomp::select_rom(rom_path, u8"v8_us");
             if (res != recomp::RomValidationError::Good) {
-                LOGE("select_rom failed: %d", static_cast<int>(res));
-                g_running.store(false);
-                return;
+                give_up("The ROM isn't accepted: " + std::to_string(static_cast<int>(res)));
             }
         }
 

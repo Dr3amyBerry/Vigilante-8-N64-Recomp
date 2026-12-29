@@ -23,7 +23,7 @@ namespace {
     enum Section { HILLS, GROUNDS, THINGS, BUILDINGS, SHAPE, DATA, SECTIONS };
     enum Tool { UP, DOWN, SMOOTH, LEVEL, TOOLS };
     enum Id { TOOL = 1, SIZE = 10, FORCE, UNDO = v8::editor::kUndo, WHICH, TEXTURE, SLOW, SLIPPERY, ADD, REMOVE, STEEP, FILL, KIND, TURN, DELETE_ONE, DELETE_ALL,
-        WIDTH, HEIGHT, RANDOM, FLAT, TALLER, ROTATE, MODEL, NAME, PLACE, BASE, EDGE, WALL, WEAPONS, POWERS, PHOTO,
+        WIDTH, HEIGHT, RANDOM, FLAT, TALLER, ROTATE, MODEL, NAME, PLACE, BASE, EDGE, WALL, WEAPONS, POWERS, PHOTO, LOADING,
         OBJECT_NEW = v8::editor::kObject, OBJECT, OBJECT_SIZE, OBJECT_LIFE, OBJECT_SOLID, OBJECT_TURN, OBJECT_UP, OBJECT_DELETE, OBJECT_CLEAR };
     constexpr float kCell = 4.0f;     // Metres
     constexpr float kHighest = 150.0f, kSteep = 2.0f;
@@ -73,6 +73,7 @@ namespace {
         std::vector<std::string> written;
         std::vector<Thing> automatic; // Where the game will put what the track doesn't say
         bool fresh = false;           // They are the ones of what there is now
+        Image loading;                // What will be seen while it loads. Empty: something has changed
 
         int tool = UP, kind = 0, thing = v8::track::ANY, chosen = -1;
         int building = 0, object = -1; // Of the models, counting the ones that the editor brings, and of the objects
@@ -87,7 +88,7 @@ namespace {
     };
     State g;
     std::mutex g_mutex;
-    float g_yaw = 0.0f, g_pitch = 52.0f, g_zoom = 1.0f, g_x = 0.0f, g_y = 0.0f; // The camera looks at that place of the map
+    float g_yaw = 0.0f, g_pitch = 52.0f, g_zoom = 1.0f, g_x = 0.0f, g_y = 0.0f, g_shape = 1.4f; // The camera looks at that place of the map. g_shape: width of the view for each unit of its height
 
     std::string text_of(const char* key) { const auto it = g.now.settings.find(key); return it != g.now.settings.end() && it->is_string() ? it->get<std::string>() : std::string(); }
     double number_of(const char* key, double other) { const auto it = g.now.settings.find(key); return it != g.now.settings.end() && it->is_number() ? it->get<double>() : other; }
@@ -103,7 +104,7 @@ namespace {
         g.before.push_back(g.now);
         if (g.before.size() > kMostSteps) g.before.pop_front();
     }
-    std::string touch() { g.changed = true; g.fresh = false; return {}; }
+    std::string touch() { g.changed = true; g.fresh = false; g.loading = {}; return {}; }
 
     // ---------- Textures ----------
 
@@ -659,6 +660,10 @@ namespace {
     Track track_of(const Land& s) {
         Track track;
         track.id = g.id;
+        track.base = 0;
+        for (int i = 0; i < int(std::size(v8::track::kBases)); i++) if (lower(text_of("base")) == v8::track::kBases[i]) track.base = i;
+        track.wall = int(number_of("wall", -1));
+        if (track.wall >= int(s.kinds.size())) track.wall = -1;
         track.width = s.width;
         track.height = s.height;
         track.edge = float(number_of("edge", 12.0));
@@ -671,6 +676,14 @@ namespace {
         for (const Building& building : s.buildings) track.models.push_back(*building.ready);
         track.objects = s.objects;
         return track;
+    }
+
+    // Each one has another name in the memory, so that an undo brings back the one that there was.
+    void keep_picture(const std::string& own, const std::string& data) {
+        std::string name;
+        for (int i = 1; name.empty(); i++) if (const std::string wanted = own + "*" + std::to_string(i); g.textures.count(wanted) == 0) name = wanted;
+        g.textures[name] = data;
+        g.now.settings[own] = name;
     }
 
     void take_track(const Track& track, const Files& files) {
@@ -706,7 +719,10 @@ namespace {
         count_memory();
         s.settings["wall"] = track.wall;
         for (const char* key : { "height", "ground", "hills", "smooth", "grounds", "things", "models", "objects" }) s.settings.erase(key);
-        for (const char* name : { "photo.png", "photo.jpg" }) if (const auto it = files.find(name); it != files.end()) { g.textures["photo.png"] = it->second; s.settings["photo"] = true; break; }
+        for (const std::string own : { "photo", "loading" }) {
+            s.settings.erase(own);
+            for (const char* kind : { ".jpg", ".png" }) if (const auto it = files.find(own + kind); it != files.end()) keep_picture(own, it->second);
+        }
     }
 
     std::string read_folder(Source& source) {
@@ -772,8 +788,10 @@ namespace {
             if (object.up != 0.0f) entry["up"] = std::round(object.up * 10.0) / 10.0;
             out["objects"].push_back(std::move(entry));
         }
-        if (s.settings.contains("photo")) files["photo.png"] = g.textures["photo.png"];
-        out.erase("photo");
+        for (const std::string own : { "photo", "loading" }) {
+            if (s.settings.contains(own)) files[own + ".png"] = g.textures[text_of(own.c_str())];
+            out.erase(own);
+        }
         files["track.json"] = out.dump(1, ' ', false, json::error_handler_t::replace) + "\n";
         return files;
     }
@@ -923,6 +941,24 @@ namespace {
     }
 
     // What the game shows, with the brush over it. Without a section, only the ground.
+    // How the loading screen of the track will be, in a corner of the view
+    void draw_loading(uint32_t* pixels, int width, int height) {
+        if (g.loading.pixels.empty()) {
+            Track track = track_of(g.now);
+            if (Image image; g.now.settings.contains("loading") && read_image(g.textures[text_of("loading")], image)) track.loading = v8::track::fit_picture(image, v8::track::kLoadingWidth, v8::track::kLoadingHeight);
+            g.loading = v8::track::loading_picture(track);
+        }
+        const Image& image = g.loading;
+        const int wide = std::min(std::max(160, width * 2 / 5), width - 16), tall = wide * image.height / image.width, margin = std::max(4, width / 60), left = width - wide - margin, top = height - tall - margin;
+        if (top < margin || left < 0) return;
+        for (int y = -2; y < tall + 2; y++) for (int x = -2; x < wide + 2; x++) {
+            uint32_t& pixel = pixels[size_t(top + y) * width + left + x];
+            if (x < 0 || y < 0 || x >= wide || y >= tall) { pixel = Canvas::paint({ 255, 181, 71 }); continue; }
+            const auto c = average(image.pixels.data(), image.width, image.height, x * image.width / wide, y * image.height / tall, (x + 1) * image.width / wide, (y + 1) * image.height / tall);
+            pixel = Canvas::paint({ float(c[0]), float(c[1]), float(c[2]) });
+        }
+    }
+
     void draw_track(uint32_t* pixels, int width, int height, int section) {
         for (int y = 0; y < height; y++) {
             const float t = float(y) / float(height);
@@ -988,6 +1024,7 @@ namespace {
         const float size = float(std::max(s.width, s.height)) * kCell * 0.022f, middle = s.width * kCell / 2, border = kCell * 2 + size;
         const float over = high_at(s, s.width / 2.0f, 0);
         canvas.flat({ middle, -over, border + size }, { middle - size * 0.7f, -over, border - size }, { middle + size * 0.7f, -over, border - size }, { 255, 181, 71 }, { 0, 1, 0 });
+        if (section == DATA) draw_loading(pixels, width, height);
         if (section != THINGS) return;
         if (!g.fresh && !g.stroke) { g.automatic = v8::track::filled(track_of(s)); g.fresh = true; }
         const float box = std::clamp(5.0f * canvas.distance / canvas.focus, 1.2f, 14.0f);
@@ -1196,7 +1233,9 @@ namespace {
                 add(WALL, STEP, label("Suelo del muro", "Ground of the wall"), wall >= 0 && wall < int(s.kinds.size()) ? name_of(s.kinds[wall]) : label("El que tenga al lado", "The one next to it"));
                 add(WEAPONS, STEP, label("Armas a la vez", "Weapons at the same time"), amount("weapons"));
                 add(POWERS, STEP, label("Ayudas a la vez", "Power-ups at the same time"), amount("powers"));
-                add(PHOTO, PRESS | OPEN, label("Foto del menú", "Photo of the menu"), s.settings.contains("photo") ? label("Propia. Toca para quitarla", "Its own. Tap to remove it") : label("Automática. Toca para usar esta vista", "Automatic. Tap to use this view"));
+                const auto picture = [&](const char* key) { return s.settings.contains(key) ? label("Propia. Toca para quitarla", "Its own. Tap to remove it") : label("Automática. Toca para usar esta vista", "Automatic. Tap to use this view"); };
+                add(PHOTO, PRESS | OPEN, label("Foto del menú", "Photo of the menu"), picture("photo"));
+                add(LOADING, PRESS | OPEN, label("Pantalla de carga", "Loading screen"), picture("loading"));
             }
         }
         return list;
@@ -1438,15 +1477,18 @@ namespace v8::track_editor {
             count_memory();
             return touch();
         }
-        if (row == PHOTO) {
-            if (s.settings.contains("photo")) { s.settings.erase("photo"); return touch(); }
-            constexpr int width = v8::track::kSignWidth * 2, height = v8::track::kSignHeight * 2, fine = 3;
-            std::vector<uint32_t> picture(size_t(width * fine) * (height * fine));
-            draw_track(picture.data(), width * fine, height * fine, -1);
-            Image image{ width * fine, height * fine, {} };
+        if (row == PHOTO || row == LOADING) {
+            const std::string own = row == PHOTO ? "photo" : "loading";
+            keep();
+            if (s.settings.contains(own)) { s.settings.erase(own); return touch(); }
+            // The middle of what is seen now, with the shape of the picture
+            const int width = row == PHOTO ? v8::track::kSignWidth * 2 : v8::track::kLoadingWidth, height = row == PHOTO ? v8::track::kSignHeight * 2 : v8::track::kLoadingHeight;
+            const int across = width * 3, down = std::max(height * 3, int(across / g_shape));
+            std::vector<uint32_t> picture(size_t(across) * down);
+            draw_track(picture.data(), across, down, -1);
+            Image image{ across, down, {} };
             for (const uint32_t c : picture) for (int shift = 16; shift >= 0; shift -= 8) image.pixels.push_back(uint8_t(c >> shift));
-            g.textures["photo.png"] = png(smaller(image, width, height), width, height);
-            s.settings["photo"] = true;
+            keep_picture(own, png(v8::track::fit_picture(image, width, height).pixels, width, height));
             return touch();
         }
         if (row != DELETE_ALL && row != FILL && row != STEEP && row != RANDOM && row != FLAT && row != ROTATE) return {};
@@ -1588,15 +1630,15 @@ namespace v8::track_editor {
             for (auto& [made, content] : files) g.textures[made] = std::move(content);
             return add_building(std::move(building));
         }
-        if (!g.open || (row != TEXTURE && row != PHOTO)) return {};
+        if (!g.open || (row != TEXTURE && row != PHOTO && row != LOADING)) return {};
         Image image;
         if (!read_image(data, image)) return label("No se puede leer la imagen. Vale PNG, JPG, TGA o BMP, de hasta 4096 píxeles.", "The image can't be read. PNG, JPG, TGA or BMP, up to 4096 pixels.");
         keep();
-        if (row == PHOTO) {
-            const float part = std::max(1.0f, float(std::max(image.width, image.height)) / 256.0f);
+        if (row == PHOTO || row == LOADING) {
+            const std::string own = row == PHOTO ? "photo" : "loading";
+            const float part = std::max(1.0f, float(std::max(image.width, image.height)) / (row == PHOTO ? 256.0f : 640.0f));
             const int width = std::max(1, int(image.width / part)), height = std::max(1, int(image.height / part));
-            g.textures["photo.png"] = png(smaller(image, width, height), width, height);
-            g.now.settings["photo"] = true;
+            keep_picture(own, png(smaller(image, width, height), width, height));
             return touch();
         }
         Kind& kind = g.now.kinds[g.kind];
@@ -1611,7 +1653,9 @@ namespace v8::track_editor {
 
     void draw(uint32_t* pixels, int width, int height, int section) {
         const Lock lock(g_mutex);
-        if (width > 0 && height > 0) draw_track(pixels, width, height, section);
+        if (width <= 0 || height <= 0) return;
+        g_shape = std::clamp(float(width) / float(height), 0.5f, 4.0f);
+        draw_track(pixels, width, height, section);
     }
 
     void turn(float across, float down) {
