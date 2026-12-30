@@ -1258,7 +1258,7 @@ bool read(uint32_t step, Pad pads[kMaxPlayers]) {
 
 void set_paused(int player) {
     std::lock_guard<std::mutex> lock(s.mutex);
-    if (player >= s.players) return;
+    if (player >= s.players || player == s.paused_by) return; // The second game says it on every frame
     s.paused_by = player;
     s.paused_step = s.used;
     if (player >= 0 && (s.config.host || s.alone)) add_message(Message::Kind::Paused, player);

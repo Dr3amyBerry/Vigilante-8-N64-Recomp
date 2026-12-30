@@ -36,6 +36,8 @@
 !/include/v8_notices.h
 !/include/v8_save.h
 !/include/v8_script.h
+!/include/v8_hud.h
+!/include/v8_steps.h
 !/include/v8_texts.h
 !/include/v8_track.h
 !/include/v8_model.h
@@ -61,6 +63,8 @@
 !/src/v8_save.cpp
 !/src/v8_script.cpp
 !/src/v8_special.cpp
+!/src/v8_hud.cpp
+!/src/v8_steps.cpp
 !/src/v8_track.cpp
 !/src/v8_model.cpp
 !/src/v8_objects.cpp

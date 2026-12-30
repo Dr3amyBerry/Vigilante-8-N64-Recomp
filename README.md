@@ -60,6 +60,7 @@ La segunda parte usa el mismo motor y ya se juega en Windows (las ocho arenas en
 | `src/v8_track_editor.cpp` | Editor de pistas de los dos launchers |
 | `src/v8_script.cpp` y `src/v8_special.cpp` | Armas especiales en Lua: el script encerrado y su unión con el juego |
 | `src/v82_hooks.cpp` | Unión con el juego de 2nd Offense |
+| `src/v8_steps.cpp`, `src/v8_hud.cpp` | Partidas en red y nombres sobre los coches, comunes a los dos juegos |
 | `src/rt64_render_context.cpp` | Configuración gráfica y presentación de cuadros |
 | `patches/` | Cambios propios sobre N64Recomp, N64ModernRuntime, RT64, plume y zstd |
 | `tools/preparar_libs.py` | Descarga las librerías en su revisión base y aplica los parches |

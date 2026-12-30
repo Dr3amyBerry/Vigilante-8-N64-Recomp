@@ -72,6 +72,8 @@ set(V8_COMMON_SOURCES
     src/v8_mods.cpp
     src/v8_net.cpp
     src/v8_save.cpp
+    src/v8_steps.cpp
+    src/v8_hud.cpp
     src/v8_script.cpp
     src/v8_special.cpp
     src/v8_model.cpp
@@ -186,6 +188,10 @@ if((WIN32 OR ANDROID) AND RECOMP2_C_SOURCES)
         src/v82_hooks.cpp
         src/v82_texts.cpp
         src/v8_save.cpp
+        src/v8_steps.cpp
+        src/v8_hud.cpp
+        src/v8_net.cpp
+        $<$<BOOL:${WIN32}>:src/v8_notices_win.cpp>
         src/v8_i18n.cpp
         src/n_aspMain_rsp.cpp
         "${V82_FUNCS}/lookup.cpp"
@@ -197,7 +203,7 @@ if((WIN32 OR ANDROID) AND RECOMP2_C_SOURCES)
     else()
         set(V82_TARGET Vigilante82Recomp)
         add_executable(${V82_TARGET} src/main.cpp ${V82_SOURCES})
-        target_link_libraries(${V82_TARGET} PRIVATE SDL2 dwmapi d3dcompiler winmm)
+        target_link_libraries(${V82_TARGET} PRIVATE SDL2 dwmapi d3dcompiler winmm ws2_32 gdiplus)
         target_compile_options(${V82_TARGET} PRIVATE $<$<COMPILE_LANGUAGE:CXX>:/utf-8>)
         target_link_options(${V82_TARGET} PRIVATE /SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup)
     endif()

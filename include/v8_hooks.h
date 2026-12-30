@@ -17,6 +17,7 @@ void v8_hook_fatal(uint8_t* rdram, recomp_context* ctx); // Only in 2nd Offense
 gpr v8_hook_wait_tick(uint8_t* rdram, gpr elapsed);
 gpr v8_hook_clock(uint8_t* rdram, gpr next);
 void v8_hook_wait_screen(uint8_t* rdram);
+void v8_hook_song_stopped(uint8_t* rdram, recomp_context* ctx);
 void v8_hook_path(recomp_context* ctx);
 void v8_hook_sound_seed(uint8_t* rdram, int begin);
 void v8_hook_pause(int player);

@@ -145,6 +145,7 @@ Orden acordado: partida de dos, launcher para conectarse (Android y Windows), ha
 ### Cómo funciona
 
 - Cada aparato ejecuta el juego entero, menús incluidos, y **solo viajan los botones** ([v8_net.cpp](../src/v8_net.cpp), UDP, puerto 27864). El servidor reparte la semilla y **decide los botones de todos en cada paso**. Los demás solo usan lo que vuelve del servidor, incluso sus propios botones.
+- Los pasos, el reloj, la huella y la vista única están en [v8_steps.cpp](../src/v8_steps.cpp), común a los dos juegos. Las direcciones que siguen son las del primero.
 - El juego avanza un paso cada vez que lee los mandos, y espera hasta tener los botones de todos para ese paso. Cada botón se usa 2 pasos después de pulsarlo (33 ms), que es el margen para que llegue.
 - El reloj del juego (`0x80181740`) deja de contar refrescos de pantalla y avanza con los pasos.
 - Vista única: se fuerza una sola vista (`0x80181530`) y se elige el coche del jugador local (`0x8012C714`).
@@ -190,7 +191,7 @@ Orden acordado: partida de dos, launcher para conectarse (Android y Windows), ha
 
 ### Nombres encima de los coches
 
-- Se dibujan con el texto del propio juego, al final de cada vista (`draw_names` en [v8_hooks.cpp](../src/v8_hooks.cpp)), con un color por jugador. En pantalla ancha usan el mismo sistema que las piezas del HUD.
+- Se dibujan con el texto del propio juego, al final de cada vista (`draw_names` en [v8_hud.cpp](../src/v8_hud.cpp), común a los dos juegos), con un color por jugador. En pantalla ancha usan el mismo sistema que las piezas del HUD.
 - La posición sale de `func_8012ECD4` con la matriz de la vista (`0x80198210`) y el coche en `+0x24`, donde se dibuja. `+0x48` es la de apuntar y queda desplazada. La pantalla 4:3 cubre x/z = 160/256 e y/z = 120/256.
 - La letra del juego no tiene acentos: «Íñigo» sale «Inigo». Sin letras que se puedan dibujar, sale «P2».
 - No se ocultan detrás de montañas ni edificios.
@@ -208,6 +209,7 @@ Orden acordado: partida de dos, launcher para conectarse (Android y Windows), ha
 
 - **Casino City y Wild West se separaban siempre.** Cada sonido con posición cambia un poco de tono al azar (`func_8015C168`), y cada aparato solo reproduce los que están cerca de su coche. El que sonaba en uno y no en otro gastaba un número del azar de la partida. En red, el sonido ya no lo gasta (`v8_hook_sound_seed`).
 - **Partida parada para siempre.** El menú de pausa solo obedece a quien lo abrió. Si ese jugador se desconectaba, nadie podía cerrarlo. Ahora se pulsa START por él, en cuanto se le da por ausente.
+- **Cierre al ponerse al día.** Al cambiar de música, el juego espera dos cuadros a que el sonido suelte la canción y carga otra encima. Quien se pone al día no espera los cuadros. Ahora se espera al sonido (`v8_hook_song_stopped`). Se vio en 2nd Offense; el primero tiene el mismo código.
 - **Sin explicar:** una partida de Casino City se separó hacia el paso 7.000 en una tanda de diez copias, cuando Windows se quedó sin memoria. No se ha repetido en las 19 siguientes de esa arena.
 
 Cuando dos partidas se separan, el registro guarda en líneas `[D]` los coches de esa comprobación. Comparando las de los dos aparatos se ve qué dato cambió.

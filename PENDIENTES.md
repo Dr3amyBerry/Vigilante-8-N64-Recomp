@@ -36,7 +36,8 @@ Se juega en Windows y arranca en Android, con un launcher común a los dos juego
 3. ~~Guardar la partida~~: hecho en los dos juegos, automático. Falta probarlo en el TECNO.
 4. ~~Traducción~~: hecha. Faltan por ver en pantalla los finales y varios avisos de la partida.
 5. En el TECNO: siete arenas, los demás modos y el sonido. Y repasar Vigilante 8 a pantalla partida, que cambió en RT64.
-6. HUD, combos y red.
+6. **Red:** hecha entre copias en el PC (duelo, cooperativo, misión para dos y tres jugadores). Falta la sala común en el launcher, y probar entre el TECNO y el PC, con cuatro jugadores, y los modos Equipos y *Smear*.
+7. HUD movible, combos, y coches y pistas propias.
 
 ## Para después (sin prioridad)
 

@@ -8,6 +8,7 @@
 #include "v8_mods.h"
 #include "v8_net.h"
 #include "v8_notices.h"
+#include "v8_steps.h"
 #include "librecomp/overlays.hpp"
 #include "ultramodern/ultramodern.hpp"
 
@@ -95,7 +96,9 @@ extern "C" gpr v8_hook_arena_path(uint8_t* rdram, gpr path) {
     std::string name = read_text(rdram, static_cast<uint32_t>(path));
     fprintf(stderr, "[V8] Arena \"%s\"\n", name.c_str());
     const size_t slash = name.find('\\');
-    if (arena == nullptr || slash == std::string::npos) return path;
+    const int mode = MEM_B(0, (gpr)(int32_t)0x8018F0D9);
+    const bool quest = mode == 0 || mode == 7; // Its objectives only exist in the arena of each mission
+    if (arena == nullptr || quest || slash == std::string::npos) return path;
     const size_t dot = name.find('.');
     name = name.substr(0, slash + 1) + arena + (dot == std::string::npos ? "" : name.substr(dot));
     constexpr uint32_t kPath = 0x80FC0000; // Free memory above the 8 MB of the console
@@ -139,6 +142,12 @@ void v8_save_step(uint8_t* rdram);
 
 extern "C" void v8_hook_poll_yield(uint8_t* rdram) {
     v8_save_step(rdram);
+    if (v8::steps::active()) {
+        // Nothing may run between writing the sample and the game reading it: a read of the local controller would slip in.
+        ultramodern::check_running_queue(rdram);
+        v8::steps::next(rdram);
+        return;
+    }
     constexpr gpr kWritten = (gpr)(int32_t)0x8019F760, kRead = (gpr)(int32_t)0x8019FF90;
     if (MEM_BU(0, kWritten) == MEM_BU(0, kRead)) yield_self_1ms(rdram);
     else ultramodern::check_running_queue(rdram);
@@ -162,7 +171,6 @@ void v8_set_initial_resolution(int mode) {
     if (mode >= 0 && mode <= 2) g_resolution = mode;
 }
 
-bool v8_catching_up() { return false; }
 
 // The combos aren't here yet.
 int v8_combo_state() { return 0; }
@@ -389,6 +397,7 @@ extern "C" void v8_hook_sky_panels(uint8_t* rdram, recomp_context* ctx) {
 extern "C" gpr v8_hook_wait_tick(uint8_t* rdram, gpr elapsed) {
     if (MEM_W(0, kDemo) != 0) return elapsed;
     g_match_time.store(now_ms(), std::memory_order_relaxed);
+    if (v8::steps::active()) return v8::steps::wait_tick(rdram);
     for (int i = 0; elapsed == 0 && i < 60; i++) {
         yield_self_1ms(rdram);
         elapsed = SUB32(MEM_W(0, kRefreshes), MEM_W(0, kClock));
@@ -404,26 +413,6 @@ namespace v8 {
         void use(const std::vector<uint64_t>&) {}
         void offer(const std::filesystem::path&) {}
     }
-    namespace net {
-        bool parse(const std::string&, Config&) { return false; }
-        bool start(const Config&) { return false; }
-        bool wait_ready(int) { return false; }
-        void stop() {}
-        bool active() { return false; }
-        bool ready() { return false; }
-        int players() { return 1; }
-        std::vector<uint64_t> items() { return {}; }
-        void capture(uint16_t, float, float) {}
-#ifndef _WIN32
-        bool search(const std::string&) { return false; }
-        bool begin_match() { return false; }
-        std::vector<std::string> local_addresses() { return {}; }
-        std::string describe() { return {}; }
-        std::string describe_match(size_t) { return "-1"; }
-        void say(const std::string&) {}
-        void set_suspended(bool) {}
-#endif
-    }
 #ifdef _WIN32
     namespace launcher {
         // The real one is in the program of the first game, which opens this one. This is for when it isn't there.
@@ -433,14 +422,6 @@ namespace v8 {
             settings.window = 1;
             return true;
         }
-    }
-    namespace notices {
-        void update(void*) {}
-        bool writing() { return false; }
-        void write(bool) {}
-        void type(const std::string&) {}
-        void erase() {}
-        void send() {}
     }
 #endif
 }
