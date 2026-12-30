@@ -98,7 +98,7 @@ public final class LauncherActivity extends Activity implements InputManager.Inp
         working = style.progress(style.left);
         play = style.button(style.left, true, v -> launch(game.screen));
         ((LinearLayout.LayoutParams) play.getLayoutParams()).topMargin = 0;
-        multiplayer = style.button(style.left, false, v -> launch(LobbyActivity.class));
+        multiplayer = style.button(style.left, false, v -> launch(game.lobby));
         mods = style.button(style.left, false, v -> {
             Intent intent = new Intent(this, ModsActivity.class);
             intent.putExtra(GameActivity.EXTRA_LANG, prefs.getLanguage());
@@ -161,14 +161,13 @@ public final class LauncherActivity extends Activity implements InputManager.Inp
         status.setText(busy ? label("Verificando ROM…", "Checking ROM…")
                 : !ready ? label("Elige tu ROM de ", "Choose your ") + game.name + label(" (USA) en formato .z64.", " (USA) ROM in .z64 format.")
                 : first ? label("Vigilante 8 (USA) · ROM verificada", "Vigilante 8 (USA) · ROM verified")
-                : label("ROM verificada. Este juego todavía no tiene multijugador en red, mods ni combos.",
-                        "ROM verified. This game doesn't have network multiplayer, mods or combos yet."));
+                : label("ROM verificada. Este juego todavía no tiene mods ni combos.",
+                        "ROM verified. This game doesn't have mods or combos yet."));
         working.setIndeterminate(busy);
         working.setVisibility(busy ? View.VISIBLE : View.INVISIBLE);
         play.setEnabled(!busy);
         play.setText(ready ? label("Jugar", "Play") : label("Seleccionar ROM", "Select ROM"));
         multiplayer.setEnabled(!busy && ready);
-        multiplayer.setVisibility(first ? View.VISIBLE : View.GONE);
         mods.setVisibility(first ? View.VISIBLE : View.GONE);
         multiplayer.setText(label("Multijugador", "Multiplayer"));
         String screen = prefs.isWidescreen() ? label("Completa", "Full") : "4:3";

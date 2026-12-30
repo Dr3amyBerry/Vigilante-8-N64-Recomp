@@ -105,6 +105,7 @@ else()
         src/main.cpp
         $<$<BOOL:${WIN32}>:src/v8_launcher_win.cpp>
         $<$<BOOL:${WIN32}>:src/v8_notices_win.cpp>
+        $<$<BOOL:${WIN32}>:src/v8_room_win.cpp>
         ${V8_COMMON_SOURCES}
     )
     set(V8_TARGET Vigilante8Recomp)
@@ -192,6 +193,7 @@ if((WIN32 OR ANDROID) AND RECOMP2_C_SOURCES)
         src/v8_hud.cpp
         src/v8_net.cpp
         $<$<BOOL:${WIN32}>:src/v8_notices_win.cpp>
+        $<$<BOOL:${WIN32}>:src/v8_room_win.cpp>
         src/v8_i18n.cpp
         src/n_aspMain_rsp.cpp
         "${V82_FUNCS}/lookup.cpp"

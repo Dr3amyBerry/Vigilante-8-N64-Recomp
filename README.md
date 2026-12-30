@@ -42,7 +42,7 @@ En **Mods → Pistas** se pinta una pista nueva (terreno, suelo, salidas, armas 
 
 ## Vigilante 8: 2nd Offense
 
-La segunda parte usa el mismo motor y ya se juega en Windows (las ocho arenas en modo arcade, a 60 FPS y en pantalla ancha) y arranca en Android, donde se ha probado poco. Se elige en el mismo launcher, arriba. Está empezada: no tiene multijugador en red, mods ni combos. Está en español e inglés. Ver [2nd Offense](docs/SEGUNDA_OFENSA.md).
+La segunda parte usa el mismo motor y ya se juega en Windows (las ocho arenas y la campaña, a 60 FPS y en pantalla ancha, y en red local hasta cuatro) y arranca en Android, donde se ha probado poco. Se elige en el mismo launcher, arriba. Todavía no tiene mods ni combos. Está en español e inglés. Ver [2nd Offense](docs/SEGUNDA_OFENSA.md).
 
 ## Integración
 
@@ -60,6 +60,7 @@ La segunda parte usa el mismo motor y ya se juega en Windows (las ocho arenas en
 | `src/v8_track_editor.cpp` | Editor de pistas de los dos launchers |
 | `src/v8_script.cpp` y `src/v8_special.cpp` | Armas especiales en Lua: el script encerrado y su unión con el juego |
 | `src/v82_hooks.cpp` | Unión con el juego de 2nd Offense |
+| `src/v8_room_win.cpp` | Sala de 2nd Offense en Windows: el launcher y el juego hablan por una tubería |
 | `src/v8_steps.cpp`, `src/v8_hud.cpp` | Partidas en red y nombres sobre los coches, comunes a los dos juegos |
 | `src/rt64_render_context.cpp` | Configuración gráfica y presentación de cuadros |
 | `patches/` | Cambios propios sobre N64Recomp, N64ModernRuntime, RT64, plume y zstd |

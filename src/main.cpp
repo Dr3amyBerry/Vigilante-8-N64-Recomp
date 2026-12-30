@@ -37,6 +37,7 @@
 #include <io.h>
 #include <shellapi.h>
 #include "v8_launcher.h"
+#include "v8_room.h"
 #include "v8_notices.h"
 #endif
 #include "v8_mods.h"
@@ -756,7 +757,12 @@ int main(int argc, char** argv) {
     std::filesystem::create_directories(log_dir, log_error);
     FILE* log = nullptr;
     if (_get_osfhandle(_fileno(stderr)) < 0) {
-        _wfreopen_s(&log, (log_dir / "log.txt").c_str(), L"w", stderr);
+#ifdef V8_SECOND
+        const wchar_t* const name = L"log_2nd.txt"; // The launcher may still have the other one open
+#else
+        const wchar_t* const name = L"log.txt";
+#endif
+        _wfreopen_s(&log, (log_dir / name).c_str(), L"w", stderr);
     }
 #endif
     fprintf(stderr, "=== " V8_GAME_NAME " (USA) N64 Static Recompilation ===\n");
@@ -776,7 +782,7 @@ int main(int argc, char** argv) {
         settings.rom[0] = rom_path;
         settings.rom[1] = find_file(V8_SECOND_ROM, V8_SECOND_FOLDER);
 #endif
-        if (!v8::launcher::run(log_dir, !other.empty(), second, settings)) return 0;
+        if (!v8::launcher::run(log_dir, other, second, settings)) return 0;
         rom_path = settings.rom[settings.second];
         v8::set_language(settings.spanish ? v8::Language::Spanish : v8::Language::English);
         v8::g_widescreen = settings.widescreen;
@@ -786,14 +792,8 @@ int main(int argc, char** argv) {
         v8::g_window_width = settings.widescreen ? (height * 16 + 8) / 9 / 2 * 2 : height * 4 / 3;
 #ifndef V8_SECOND
         if (settings.second) {
-            std::wstring options = L"\"" + rom_path.wstring() + L"\" --size " + std::to_wstring(v8::g_window_width) + L"x" + std::to_wstring(height)
-                + L" --display " + std::to_wstring(settings.display + 1) + L" --detail " + std::to_wstring(settings.detail);
-            if (settings.window == v8::launcher::kFullscreen) options += L" --fullscreen";
-            if (!settings.widescreen) options += L" --4:3";
-            if (settings.classic) options += L" --classic";
-            if (!settings.spanish) options += L" --english";
-            if (log != nullptr) fclose(log); // The other one writes in the same file
-            return open_program(other, options) ? 0 : 1;
+            if (settings.playing) return 0; // It has been open since the room
+            return open_program(other, v8::launcher::second_options(settings)) ? 0 : 1;
         }
 #endif
         // The mode is part of the game's state, so it has to be the same for everybody in a network match.
@@ -911,6 +911,10 @@ int main(int argc, char** argv) {
         fprintf(stderr, "ERROR: could not open the network match.\n");
         return 1;
     }
+#if defined(_WIN32) && defined(V8_SECOND)
+    // The launcher opened it to keep the room, and the match goes on with the same connection.
+    for (int i = 1; i < argc; i++) if (std::strcmp(argv[i], "--room") == 0 && !v8::room::serve()) return 0;
+#endif
     if (v8::net::ready()) v8::mods::use(v8::net::items());
 
     recomp::Configuration cfg{};

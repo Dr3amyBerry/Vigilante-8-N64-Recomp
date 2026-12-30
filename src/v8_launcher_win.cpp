@@ -2,6 +2,7 @@
 #include "v8_editor.h"
 #include "v8_mods.h"
 #include "v8_net.h"
+#include "v8_room.h"
 #include "v8_save.h"
 
 #include <winsock2.h>
@@ -44,6 +45,7 @@ namespace {
     struct Rom { uintmax_t size; uint64_t hash; const wchar_t* title; const wchar_t* name; };
     constexpr Rom kRoms[2] = { { 8 * 1024 * 1024, 0x43C254629928B027, L"VIGILANTE 8", L"Vigilante 8 (USA)" },
                                { 12 * 1024 * 1024, 0x2B8C3EFB65731C4F, L"2ND OFFENSE", L"Vigilante 8: 2nd Offense (USA)" } };
+    const std::wstring kGames[2] = { L"Vigilante 8", L"2nd Offense" };
     constexpr float kWidth = 960.0f, kHeight = 540.0f; // Everything is placed on this size and then scaled
     // The two sides of a screen, and the stripe that goes between them. The editor has the view and a panel.
     constexpr float kLeft = 48.0f, kLeftWidth = 292.0f, kRight = 428.0f, kRightWidth = 480.0f, kBottom = 504.0f, kStripe = 384.0f, kSlope = 0.075f;
@@ -88,6 +90,8 @@ namespace {
         Edit edit = Edit::None;
         std::wstring typed, notice, last;
         bool both = false, rom_ready[2] = {}, host = false, play = false, done = false;
+        std::filesystem::path other;  // The program of the second game
+        std::string address;          // Of the room that is open
         std::vector<Item> items;
         float scale = 1.0f, left = 0.0f, top = 0.0f;
         SDL_GameController* pad = nullptr;
@@ -209,14 +213,30 @@ namespace {
         g.done = true;
     }
 
-    void show_search() {
+    // The room of the second game is in its own program. See v8_room.h.
+    net::State room_state() { return room::is_open() ? room::look().state : net::state(); }
+    net::Reason room_reason() { return room::is_open() ? room::look().reason : net::reason(); }
+    net::Sharing room_sharing() { return room::is_open() ? room::look().sharing : net::sharing(); }
+    std::vector<net::Player> room_players() { return room::is_open() ? room::look().players : net::roster(); }
+    std::string room_text() { return room::is_open() ? room::look().text : net::describe(); }
+
+    void close_room() {
+        room::close();
         net::stop();
+    }
+
+    void show_search() {
+        close_room();
         go(Screen::Search, CREATE);
         if (!net::search(g.settings->name)) g.notice = label(L"No se pudo usar la red.", L"The network could not be used.");
     }
 
+    std::wstring room_not_created() {
+        return label(L"No se pudo crear la sala. ¿Hay otra abierta en este equipo?", L"The room could not be created. Is there another one open on this computer?");
+    }
+
     void open_room(const std::string& address) {
-        net::stop();
+        close_room();
         net::Config config;
         config.room = true;
         config.host = address.empty();
@@ -224,7 +244,17 @@ namespace {
         config.name = g.settings->name;
         config.players = net::kMaxPlayers;
         g.host = config.host;
+        g.address = address;
         g.notice.clear();
+        if (g.settings->second) {
+            if (room::open(g.other, second_options(*g.settings), address, config.name)) {
+                go(Screen::Room, LEAVE);
+                return;
+            }
+            show_search();
+            g.notice = label(L"No se pudo abrir 2nd Offense.", L"2nd Offense could not be opened.");
+            return;
+        }
         save::open(g.folder);
         mods::offer(g.folder);
         if (net::start(config)) {
@@ -232,8 +262,18 @@ namespace {
             return;
         }
         show_search();
-        g.notice = config.host ? label(L"No se pudo crear la sala. ¿Hay otra abierta en este equipo?", L"The room could not be created. Is there another one open on this computer?")
+        g.notice = config.host ? room_not_created()
                                : label(L"Esa dirección no es válida.", L"That address isn't valid.");
+    }
+
+    // Goes to the room of the game that it plays, whichever is chosen now.
+    void join_room(const std::string& address, int game) {
+        if (!g.rom_ready[game]) {
+            g.notice = label(L"En esa sala se juega a ", L"That room plays ") + kRoms[game].name + label(L". Falta su ROM.", L". Its ROM is missing.");
+            return;
+        }
+        g.settings->second = game == 1;
+        open_room(address);
     }
 
     // Empty if the user doesn't choose any. For tests, V8_LAUNCHER_PICK has the answer.
@@ -409,6 +449,7 @@ namespace {
             case net::Reason::OtherVersion: return label(L"Las versiones del juego son distintas.", L"The versions of the game are different.");
             case net::Reason::Closed: return label(L"La sala se cerró o se perdió la conexión.", L"The room was closed or the connection was lost.");
             case net::Reason::Return: return label(L"Volver a la partida", L"Go back to the match");
+            case net::Reason::OtherGame: return label(L"En esa sala se juega al otro Vigilante 8, y falta aquí.", L"That room plays the other Vigilante 8, which is missing here.");
             default: return {};
         }
     }
@@ -555,11 +596,11 @@ namespace {
             if (ready) finish(true);
             else pick_rom();
         });
+        left.button(MULTI, label(L"Multijugador", L"Multiplayer"), [] {
+            g.notice.clear();
+            show_search();
+        }).enabled = ready;
         if (!s.second) {
-            left.button(MULTI, label(L"Multijugador", L"Multiplayer"), [] {
-                g.notice.clear();
-                show_search();
-            }).enabled = ready;
             left.button(MODS, L"Mods", [] {
                 g.notice.clear();
                 show_garage();
@@ -567,7 +608,7 @@ namespace {
         }
         left.text(!g.notice.empty() ? g.notice : ready ? game.name + label(L" · ROM verificada", L" · ROM verified")
             : label(L"Elige tu ROM de ", L"Choose your ") + game.name + label(L" en formato .z64.", L" ROM in .z64 format."), 14.0f, g.notice.empty() ? kGray : kAmber, 16.0f);
-        if (s.second) left_bottom(label(L"Este juego todavía no tiene multijugador en red, mods ni combos.", L"This game doesn't have network multiplayer, mods or combos yet."), kDim, 13.0f);
+        if (s.second) left_bottom(label(L"Este juego todavía no tiene mods ni combos.", L"This game doesn't have mods or combos yet."), kDim, 13.0f);
 
         Column right = start_list(label(L"Configuración", L"Settings"));
         const std::wstring sizes[] = { L"320 × 240", L"640 × 480", L"HD 2×" };
@@ -603,7 +644,7 @@ namespace {
     }
 
     void build_search() {
-        Column left = left_side(label(L"MULTIJUGADOR", L"MULTIPLAYER"), 46.0f, label(L"Red local o zona Wi-Fi", L"Local network or hotspot"));
+        Column left = left_side(label(L"MULTIJUGADOR", L"MULTIPLAYER"), 46.0f, g.settings->second ? L"2nd Offense" : L"Vigilante 8");
         left.primary(CREATE, label(L"Crear sala", L"Create room"), [] { open_room({}); });
         const bool naming = g.edit == Edit::Name, addressing = g.edit == Edit::Address;
         Item& name = left.card(NAME, naming ? g.typed + L"|" : wide(g.settings->name), label(L"Tu nombre", L"Your name"), [] { begin_edit(Edit::Name); });
@@ -622,9 +663,10 @@ namespace {
         const std::vector<net::Room> rooms = net::rooms();
         for (size_t i = 0; i < std::min<size_t>(rooms.size(), CARS - ROOMS); i++) {
             const net::Room& room = rooms[i];
-            Item& item = right.card(ROOMS + int(i), wide(room.name), problem(room.problem), [address = room.address] { open_room(address); });
+            Item& item = right.card(ROOMS + int(i), wide(room.name), g.both ? kGames[room.game] + (room.problem == net::Reason::None ? std::wstring() : L"  ·  " + problem(room.problem)) : problem(room.problem),
+                [address = room.address, game = room.game] { join_room(address, game); });
             item.value = std::to_wstring(room.players) + L" / " + std::to_wstring(room.limit);
-            item.enabled = room.problem == net::Reason::None || room.problem == net::Reason::Return;
+            item.enabled = (room.problem == net::Reason::None || room.problem == net::Reason::Return) && (room.game == 0 || g.both);
         }
         if (rooms.empty()) right.text(label(L"Buscando… Todos tienen que estar en la misma red. Sin router, activa la zona Wi-Fi de un teléfono y conecta los demás a ella.",
             L"Searching… Everybody has to be in the same network. Without a router, turn on the hotspot of a phone and connect the others to it."), 14.0f, kGray, 10.0f);
@@ -632,16 +674,20 @@ namespace {
     }
 
     void build_room() {
-        const std::vector<net::Player> players = net::roster();
-        const net::Sharing cars = net::sharing();
+        const std::vector<net::Player> players = room_players();
+        const net::Sharing cars = room_sharing();
         const bool sharing = cars.percent < 100 && players.size() > 1, enough = players.size() > 1;
         std::wstring addresses;
         if (g.host) for (const std::string& address : net::local_addresses()) addresses += (addresses.empty() ? L"" : L"  ·  ") + wide(address);
-        Column left = left_side(g.host ? label(L"TU SALA", L"YOUR ROOM") : label(L"SALA", L"ROOM"), 46.0f, g.host ? label(L"Dirección: ", L"Address: ") + addresses : std::wstring());
-        if (g.host) left.primary(BEGIN, label(L"Empezar partida", L"Start match"), [] { net::begin_match(); }).enabled = enough && !sharing;
+        Column left = left_side(g.host ? label(L"TU SALA", L"YOUR ROOM") : label(L"SALA", L"ROOM"), 46.0f, g.settings->second ? L"2nd Offense" : L"Vigilante 8");
+        if (g.host) left.primary(BEGIN, label(L"Empezar partida", L"Start match"), [] {
+            if (room::is_open()) room::begin();
+            else net::begin_match();
+        }).enabled = enough && !sharing;
         left.button(LEAVE, g.host ? label(L"Cerrar sala", L"Close room") : label(L"Salir de la sala", L"Leave room"), show_search);
         left.text(sharing ? label(L"Compartiendo coches y pistas…", L"Sharing cars and tracks…") : g.host ? (enough ? label(L"Empieza cuando estén todos.", L"Start when everybody is here.") : label(L"Esperando jugadores…", L"Waiting for players…"))
-            : net::state() == net::State::Joining ? label(L"Conectando…", L"Connecting…") : label(L"Empieza el dueño de la sala.", L"The owner of the room starts the match."), 14.0f, kWhite, 16.0f);
+            : room_state() == net::State::Joining ? label(L"Conectando…", L"Connecting…") : label(L"Empieza el dueño de la sala.", L"The owner of the room starts the match."), 14.0f, kWhite, 16.0f);
+        if (g.host) left.text(label(L"Dirección: ", L"Address: ") + addresses, 14.0f, kGray, 6.0f);
         if (sharing) {
             Item& bar = left.add(NONE, 20.0f, 0.0f, L"");
             bar.flat = true;
@@ -1279,23 +1325,29 @@ namespace {
         // A button that changes a value repeats while it's held.
         if (g.held != NONE && !g.busy && std::chrono::steady_clock::now() - g.held_since > std::chrono::milliseconds(450)) press(g.held);
         if (g.screen != Screen::Search && g.screen != Screen::Room) return;
-        const net::State state = net::state();
+        const net::State state = room_state();
         if (state == net::State::Ready) {
             finish(true);
             return;
         }
         if (state == net::State::Failed) {
-            const std::wstring reason = problem(net::reason());
+            const net::Reason reason = room_reason();
+            const int other = g.settings->second ? 0 : 1;
+            if (reason == net::Reason::OtherGame && (other == 0 || g.both) && g.rom_ready[other]) {
+                join_room(std::string(g.address), other); // That address has a room of the other game
+                return;
+            }
+            const std::wstring text = reason == net::Reason::None ? room_not_created() : problem(reason);
             show_search();
-            g.notice = reason;
+            g.notice = text;
         }
-        const std::wstring text = wide(net::describe());
+        const std::wstring text = wide(room_text());
         if (text == g.last && state != net::State::Failed) return;
         g.last = text;
         refresh();
         // With somebody in the room, the owner only has to press the button.
-        const size_t now = net::roster().size();
-        const bool ready = now >= 2 && net::sharing().percent >= 100;
+        const size_t now = room_players().size();
+        const bool ready = now >= 2 && room_sharing().percent >= 100;
         static bool before = false;
         if (g.host && ready && !before) g.focus = BEGIN;
         before = ready;
@@ -1465,7 +1517,20 @@ namespace {
     }
 }
 
-bool run(const std::filesystem::path& folder, bool both, bool second, Settings& settings) {
+std::wstring second_options(const Settings& settings) {
+    const int height = kWindowHeights[settings.window == kFullscreen ? 0 : settings.window];
+    const int width = settings.widescreen ? (height * 16 + 8) / 9 / 2 * 2 : height * 4 / 3;
+    std::wstring options = L"\"" + settings.rom[1].wstring() + L"\" --size " + std::to_wstring(width) + L"x" + std::to_wstring(height)
+        + L" --display " + std::to_wstring(settings.display + 1) + L" --detail " + std::to_wstring(settings.detail);
+    if (settings.window == kFullscreen) options += L" --fullscreen";
+    if (!settings.widescreen) options += L" --4:3";
+    if (settings.classic) options += L" --classic";
+    if (!settings.spanish) options += L" --english";
+    return options;
+}
+
+bool run(const std::filesystem::path& folder, const std::filesystem::path& other, bool second, Settings& settings) {
+    const bool both = !other.empty();
     const std::filesystem::path before_rom[2] = { settings.rom[0], settings.rom[1] };
     const std::filesystem::path file = folder / "launcher.txt";
     load(file, settings);
@@ -1478,6 +1543,7 @@ bool run(const std::filesystem::path& folder, bool both, bool second, Settings& 
     g.settings = &settings;
     g.folder = folder;
     g.both = both;
+    g.other = other;
     settings.second = both && (settings.second || second);
     for (int game = 0; game <= int(both); game++) {
         if (check_rom(settings.rom[game]) != game) settings.rom[game] = before_rom[game];
@@ -1536,6 +1602,8 @@ bool run(const std::filesystem::path& folder, bool both, bool second, Settings& 
     if (g.pad != nullptr) SDL_GameControllerClose(g.pad);
     SDL_QuitSubSystem(SDL_INIT_GAMECONTROLLER);
     DestroyWindow(g.window);
+    settings.playing = room::is_open() && room::look().state == net::State::Ready;
+    room::close();
     if (!net::ready()) net::stop();
     g.fonts.clear();
     if (g.back != nullptr) DeleteObject(g.back);

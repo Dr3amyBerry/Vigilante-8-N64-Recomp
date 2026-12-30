@@ -30,11 +30,13 @@ namespace v8::net {
 
     enum class State { Off, Searching, Joining, Waiting, Ready, Failed };
     // Return: already playing, but it keeps the place of this player.
-    enum class Reason { None, NoAnswer, Full, Playing, OtherVersion, Closed, Return };
+    // OtherGame: that room plays the other one of the two games.
+    enum class Reason { None, NoAnswer, Full, Playing, OtherVersion, Closed, Return, OtherGame };
     struct Room {
         std::string name, address;    // Name of the host
         int players = 0, limit = 0;
         Reason problem = Reason::None; // Why it isn't possible to join
+        int game = 0;                 // 0: Vigilante 8. 1: 2nd Offense.
     };
     struct Player {
         int number;                   // From 0. The host is always 0.
@@ -49,7 +51,7 @@ namespace v8::net {
     bool wait_ready(int seconds);
     void stop();
 
-    // Looks for the rooms of the local network until stop is called.
+    // Looks for the rooms of the local network, of the two games, until stop is called.
     bool search(const std::string& name);
     std::vector<Room> rooms();
     State state();

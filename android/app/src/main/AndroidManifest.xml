@@ -78,6 +78,13 @@
             android:configChanges="orientation|screenSize|keyboardHidden|keyboard|navigation" />
 
         <activity
+            android:name=".SecondLobbyActivity"
+            android:exported="false"
+            android:process=":game2"
+            android:screenOrientation="sensorLandscape"
+            android:configChanges="orientation|screenSize|keyboardHidden|keyboard|navigation" />
+
+        <activity
             android:name=".GameActivity"
             android:theme="@android:style/Theme.Material.NoActionBar"
             android:exported="false"

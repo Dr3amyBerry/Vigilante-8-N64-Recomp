@@ -14,7 +14,7 @@ Comprobado con partidas automáticas:
 
 - Avisos, logotipos, título, menús, selección de piloto y de rivales, pantalla de carga y demostración.
 - Partida arcade en las ocho arenas, a 60 FPS en el PC de pruebas y sin cierres.
-- Todos los modos hasta entrar en la partida: arcade, misión y supervivencia; versus, cooperativo y misión de dos; y pelea de cuatro, también a 60 FPS. Equipos y *Smear*, los otros dos modos de tres o cuatro jugadores, no se han probado.
+- Todos los modos hasta entrar en la partida: arcade, misión y supervivencia; versus, cooperativo y misión de dos; y pelea de cuatro, también a 60 FPS. Equipos y Acoso (*Smear*) se han probado en red, con tres copias.
 - **La campaña entera**, con dos pilotos: las ocho misiones seguidas, la ruta en el mapa y el final de cada uno con sus imágenes y su texto. Se ganó con el interruptor `V8_WIN`, que destruye a los rivales; nadie la ha ganado jugando.
 - Perder, repetir y volver al menú; los resultados de arcade y supervivencia; y una partida de siete minutos en Harbor, siempre a 60 FPS y sin cortes de sonido.
 - **La partida se guarda sola**, con las misiones, las mejoras de los coches y las opciones. Es común a los dos juegos: ver [ESTADO](ESTADO.md#guardado-automático).
@@ -24,13 +24,13 @@ Comprobado con partidas automáticas:
 
 **Está en español**, como el primero: menús, opciones, consejos, objetivos, avisos de la partida, las 120 historias de los pilotos y los finales. Los créditos y los nombres de coches y pilotos quedan igual. Comprobado en Windows en los menús, casi todas las páginas de opciones, la misión de uno y de dos, la pausa, la carga, los resultados y dos finales. Los demás finales y muchos avisos de la partida no se han visto en pantalla. Los consejos que enseñan combos solo están en las copias locales.
 
-**Se juega en red** entre varias copias en el PC desde el 30 de diciembre, con el mismo sistema que el primero ([ESTADO](ESTADO.md#multijugador-en-red-local)): duelo en las ocho arenas, cooperativo en cuatro, la misión para dos y multijugador con tres. Se compararon hasta 22.000 pasos por partida (6 minutos de juego), varias partidas seguidas, la pausa abierta por cada jugador y un corte de señal de 6 segundos, sin una sola diferencia. Cada uno ve su coche a pantalla completa y los nombres de los demás. **Sin probar:** entre el teléfono y el PC, cuatro jugadores, y los modos Equipos y *Smear*. La sala del launcher todavía es solo del primer juego: aquí se entra con `V8_NET`.
+**Se juega en red** entre varias copias en el PC desde el 30 de diciembre, con el mismo sistema que el primero ([ESTADO](ESTADO.md#multijugador-en-red-local)): duelo en las ocho arenas, cooperativo en cuatro, la misión para dos, y los tres modos de varios jugadores (pelea con cuatro; equipos y acoso con tres). Se compararon hasta 22.000 pasos por partida (6 minutos de juego), varias partidas seguidas, la pausa abierta por cada jugador y un corte de señal de 6 segundos, sin una sola diferencia. Cada uno ve su coche a pantalla completa y los nombres de los demás. La sala del launcher es la misma para los dos juegos ([ESTADO](ESTADO.md#la-sala)). **Sin probar:** en el teléfono, nada de la red del segundo juego; y en Windows, los avisos y el chat de la partida vistos en pantalla.
 
 Falta o no está comprobado:
 
 - **Fallos visuales.** Arreglados el agua cortada a los lados, las rayas del marcador, el fondo pixelado de la carita, los destellos a toda la pantalla y la cámara que se metía bajo el suelo al terminar. Puede haber más. Queda una rendija de un píxel entre dos paredes de la central nuclear: el hueco está en el modelo original.
 - El sonido salía hecho un caos hasta el 29 de diciembre: el juego fabricaba casi el doble de audio y se tiraba el sobrante varias veces por segundo. Ahora no sobra ni falta nada en un minuto de partida, pero falta escucharlo.
-- Sala, coches y pistas propias, HUD movible y combos: `src/v82_hooks.cpp` los deja vacíos.
+- Coches y pistas propias, HUD movible y combos: `src/v82_hooks.cpp` los deja vacíos.
 - En Android: siete arenas, los demás modos, el sonido de oído, y cómo quedan los botones táctiles sobre los menús.
 
 Lo que se sabe del juego:
@@ -244,6 +244,7 @@ Lo que conviene comprobar pronto, por orden:
 55. **No dar por bueno un campo por parecido.** En el coche casi todo está desplazado 4 bytes, pero no siempre: el canal del motor pasó de `+5` a `+0x18`, y la matriz de `+0x10` a `+0x20`. El aviso de partidas distintas salió en dos arenas de ocho por eso. Para saber qué es un byte, buscar quién lo escribe: aquí, el resultado de la función que reparte canales (`func_801377F4`).
 56. **«Esperar dos cuadros» puede ser una espera para otro hilo.** Al cambiar de canción, el juego la detiene, espera dos cuadros y carga la nueva encima. Un aparato que se está poniendo al día no espera los cuadros, y el hilo del sonido seguía leyendo la canción vieja: el juego se cerraba. Ahora se espera a que el sonido la suelte (`v8_hook_song_stopped`), en los dos juegos.
 57. **La pausa es un estado, no una llamada.** En el primero, el menú de pausa es una función con su propio bucle. Aquí se llama en cada cuadro, y quién lo abrió está en los tres bits bajos del estado (jugador + 1; 0 es el menú del final).
+58. **La conexión de la sala tiene que ser la de la partida.** Cerrar la del launcher y abrir otra al empezar parece más fácil, pero los demás la ven como una caída, y si quien se va es el servidor se acaba todo. Por eso la sala vive siempre en el proceso del juego que se va a jugar.
 
 **Menús con coches.** Lo aprendido en la selección de piloto:
 

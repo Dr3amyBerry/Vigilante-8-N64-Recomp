@@ -416,7 +416,7 @@ namespace v8 {
 #ifdef _WIN32
     namespace launcher {
         // The real one is in the program of the first game, which opens this one. This is for when it isn't there.
-        bool run(const std::filesystem::path&, bool, bool, Settings& settings) {
+        bool run(const std::filesystem::path&, const std::filesystem::path&, bool, Settings& settings) {
             settings.second = true;
             settings.spanish = false;
             settings.window = 1;

@@ -39,7 +39,12 @@ void convert_to_n64_range(float x, float y, int8_t& stick_x, int8_t& stick_y);
 namespace v8::net {
 namespace {
     // Raise it when the packets or the game hooks change: two different versions wouldn't compute the same match.
-    constexpr uint32_t kVersion = 15;
+    constexpr uint32_t kVersion = 16;
+#ifdef V8_SECOND
+    constexpr uint8_t kGame = 1;
+#else
+    constexpr uint8_t kGame = 0;
+#endif
     constexpr uint32_t kMagic = 0x5638'4E50; // "V8NP"
     constexpr uint32_t kHistory = 512;       // Own steps that the host may not have yet, a power of two
     constexpr uint32_t kMaxSteps = 48;       // Steps of one player in a packet
@@ -516,6 +521,7 @@ namespace {
         w.u8(uint8_t(s.config.players));
         w.u8(!s.ready ? 0 : place_to_return(name) != 0 ? 2 : 1);
         w.text(s.config.name);
+        w.u8(kGame); // At the end: other versions read the rest
         send_to(to, w);
     }
 
@@ -527,6 +533,7 @@ namespace {
         const int playing = r.u8();
         found.room.name = clean_name(r.text());
         if (!r.good) return;
+        if (version == kVersion) found.room.game = std::min<int>(r.u8(), 1);
         found.room.address = address_text(from);
         if (found.room.name.empty()) found.room.name = found.room.address;
         found.room.problem = version != kVersion ? Reason::OtherVersion : playing == 2 ? Reason::Return : playing ? Reason::Playing
@@ -562,6 +569,10 @@ namespace {
         if (!s.config.host) return;
         if (r.u32() != kVersion) {
             refuse(from, Reason::OtherVersion);
+            return;
+        }
+        if (r.u8() != kGame) {
+            refuse(from, Reason::OtherGame);
             return;
         }
         const std::string name = clean_name(r.text());
@@ -859,6 +870,7 @@ namespace {
             s.sent = now;
             Writer w = packet(HELLO);
             w.u32(kVersion);
+            w.u8(kGame);
             w.text(s.config.name);
             write_items(w, s.library.own);
             w.u32(s.peers[0].present && list_here() ? mark_of(s.list) : 0);
@@ -1160,7 +1172,7 @@ std::string describe() {
     for (const Player& player : roster()) text += "P\t" + std::to_string(player.number) + "\t" + (player.local ? "1" : "0") + "\t" + player.name + "\n";
     for (const Room& room : rooms()) {
         text += "R\t" + room.address + "\t" + std::to_string(room.players) + "\t" + std::to_string(room.limit) + "\t"
-            + std::to_string(int(room.problem)) + "\t" + room.name + "\n";
+            + std::to_string(int(room.problem)) + "\t" + std::to_string(room.game) + "\t" + room.name + "\n";
     }
     return text;
 }

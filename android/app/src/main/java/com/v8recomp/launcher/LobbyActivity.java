@@ -28,20 +28,23 @@ import java.util.List;
  * Creates or joins a match of the local network. It runs in the process of the game, so that the connection
  * made here is the one that the game uses.
  */
-public final class LobbyActivity extends Activity {
+public class LobbyActivity extends Activity {
+    /** Address of a room to enter right away, which comes from the rooms of the other game. */
+    private static final String EXTRA_ROOM = "room";
     private static final int REFRESH_MS = 250;
     private static final int SEATS = 4;
     // Values of State and Reason in v8_net.h
     private static final int SEARCHING = 1, JOINING = 2, WAITING = 3, READY = 4, FAILED = 5;
-    private static final int NO_ANSWER = 1, FULL = 2, PLAYING = 3, OTHER_VERSION = 4, CLOSED = 5, RETURN = 6;
+    private static final int NO_ANSWER = 1, FULL = 2, PLAYING = 3, OTHER_VERSION = 4, CLOSED = 5, RETURN = 6, OTHER_GAME = 7;
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable update = this::update;
+    private final Game game = this instanceof SecondLobbyActivity ? Game.SECOND : Game.FIRST;
     private LauncherStyle style;
     private SharedPreferences prefs;
     private WifiManager.MulticastLock broadcasts;
     private String name;
-    private String notice = "";
+    private String notice = "", address = ""; // Of the room that is open
     private String shown = "";   // What the list has now, to touch it only when something changes
     private boolean inRoom, host, playing;
     private LinearLayout list;
@@ -76,7 +79,10 @@ public final class LobbyActivity extends Activity {
             broadcasts.setReferenceCounted(false);
             broadcasts.acquire();
         }
-        showSearch();
+        String room = getIntent().getStringExtra(EXTRA_ROOM);
+        getIntent().removeExtra(EXTRA_ROOM);
+        if (room == null) showSearch();
+        else open(room);
     }
 
     @Override
@@ -121,7 +127,7 @@ public final class LobbyActivity extends Activity {
         shown = listed = "";
         style.screen();
         style.title(style.left, label("MULTIJUGADOR", "MULTIPLAYER"), 32);
-        style.text(style.left, label("Red local o zona Wi-Fi", "Local network or hotspot"), 13, LauncherStyle.AMBER, 0)
+        style.text(style.left, shortName(game), 13, LauncherStyle.AMBER, 0)
                 .setPadding(0, 0, 0, style.dp(4));
         Button create = style.button(style.left, true, v -> open(""));
         create.setText(label("Crear sala", "Create room"));
@@ -168,6 +174,7 @@ public final class LobbyActivity extends Activity {
 
     private void open(String address) {
         notice = "";
+        this.address = address;
         host = address.isEmpty();
         if (!NativeBridge.nativeRoomOpen(address, name)) {
             notice = host ? label("No se pudo crear la sala. ¿Hay otra abierta en este teléfono?",
@@ -180,10 +187,9 @@ public final class LobbyActivity extends Activity {
         shown = listed = "";
         style.screen();
         style.title(style.left, host ? label("TU SALA", "YOUR ROOM") : label("SALA", "ROOM"), 32);
+        style.text(style.left, shortName(game), 13, LauncherStyle.AMBER, 0).setPadding(0, 0, 0, style.dp(4));
         start = null;
         if (host) {
-            style.text(style.left, label("Dirección: ", "Address: ") + NativeBridge.nativeRoomAddresses(), 13, LauncherStyle.AMBER, 0)
-                    .setPadding(0, 0, 0, style.dp(4));
             start = style.button(style.left, true, v -> NativeBridge.nativeRoomBegin());
             start.setText(label("Empezar partida", "Start match"));
             start.setEnabled(false);
@@ -191,6 +197,7 @@ public final class LobbyActivity extends Activity {
         Button leave = style.button(style.left, false, v -> showSearch());
         leave.setText(host ? label("Cerrar sala", "Close room") : label("Salir de la sala", "Leave room"));
         message = style.text(style.left, "", 13, LauncherStyle.WHITE, 12);
+        if (host) style.text(style.left, label("Dirección: ", "Address: ") + NativeBridge.nativeRoomAddresses(), 13, LauncherStyle.GRAY, 4);
         sharing = style.progress(style.left);
         heading = style.heading("");
         list = style.vertical();
@@ -207,6 +214,7 @@ public final class LobbyActivity extends Activity {
             case OTHER_VERSION: return label("Las versiones del juego son distintas.", "You have different versions of the game.");
             case CLOSED: return label("La sala se cerró o se perdió la conexión.", "The room was closed or the connection was lost.");
             case RETURN: return label("Volver a la partida", "Go back to the match");
+            case OTHER_GAME: return label("En esa sala se juega al otro Vigilante 8, y falta su ROM.", "That room plays the other Vigilante 8, and its ROM is missing.");
             default: return "";
         }
     }
@@ -224,7 +232,9 @@ public final class LobbyActivity extends Activity {
             return;
         }
         if (state == FAILED) {
-            notice = problem(Integer.parseInt(first[1]));
+            int reason = Integer.parseInt(first[1]);
+            if (reason == OTHER_GAME && enter(other(), address)) return;
+            notice = problem(reason);
             showSearch();
             return;
         }
@@ -260,10 +270,14 @@ public final class LobbyActivity extends Activity {
         String chosen = focus == null ? "" : (String) focus.getTag();
         list.removeAllViews();
         for (String[] room : rows) {
-            if (room.length < 6) continue;
+            if (room.length < 7) continue;
             int reason = Integer.parseInt(room[4]);
-            LauncherStyle.Row view = style.new Row(list, false, v -> open(room[1]));
-            view.set(room[5], problem(reason), room[2] + " / " + room[3]);
+            Game its = room[5].equals("0") ? Game.FIRST : Game.SECOND;
+            LauncherStyle.Row view = style.new Row(list, false, v -> {
+                if (its == game) open(room[1]);
+                else if (!enter(its, room[1])) notice = problem(OTHER_GAME);
+            });
+            view.set(room[6], shortName(its) + (reason == 0 ? "" : "  ·  " + problem(reason)), room[2] + " / " + room[3]);
             view.setEnabled(reason == 0 || reason == RETURN);
             view.setTag(room[1]);
             if (chosen.equals(room[1])) view.requestFocus();
@@ -327,9 +341,30 @@ public final class LobbyActivity extends Activity {
         if (!about.isEmpty()) style.text(list, about, 13, LauncherStyle.GRAY, 10);
     }
 
+    private static String shortName(Game game) {
+        return game == Game.FIRST ? "Vigilante 8" : "2nd Offense";
+    }
+
+    private Game other() {
+        return game == Game.FIRST ? Game.SECOND : Game.FIRST;
+    }
+
+    /** The room of the other game is in its own process. False without its ROM. */
+    private boolean enter(Game its, String address) {
+        if (!its.rom(this).isFile()) return false;
+        NativeBridge.nativeRoomLeave();
+        Intent intent = new Intent(this, its.lobby);
+        intent.putExtras(getIntent());
+        intent.putExtra(GameActivity.EXTRA_ROM_PATH, its.rom(this).getAbsolutePath());
+        intent.putExtra(EXTRA_ROOM, address);
+        startActivity(intent);
+        finish();
+        return true;
+    }
+
     private void play() {
         playing = true;
-        Intent intent = new Intent(this, GameActivity.class);
+        Intent intent = new Intent(this, game.screen);
         intent.putExtras(getIntent());
         startActivity(intent);
         finish();

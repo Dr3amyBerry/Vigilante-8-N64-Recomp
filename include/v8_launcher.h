@@ -16,12 +16,14 @@ namespace v8::launcher {
         std::string address;    // Last one that was typed
         std::filesystem::path rom[2];   // Of Vigilante 8 and of 2nd Offense
         bool second = false;    // The game that is chosen
+        bool playing = false;   // 2nd Offense is already open, with a match of the local network
     };
     constexpr int kWindowHeights[] = { 480, 720, 900 };
     constexpr int kFullscreen = 3;
 
     // Returns false if the user closed it. If they joined a match, v8::net is ready when it returns.
     // The settings are read from the folder and saved there again. What they have before is used when the file doesn't say it.
-    // With both, 2nd Offense can be chosen; with second, it starts there.
-    bool run(const std::filesystem::path& folder, bool both, bool second, Settings& settings);
+    // With other, the program of 2nd Offense, that game can be chosen; with second, it starts there.
+    bool run(const std::filesystem::path& folder, const std::filesystem::path& other, bool second, Settings& settings);
+    std::wstring second_options(const Settings& settings); // To open 2nd Offense with them
 }

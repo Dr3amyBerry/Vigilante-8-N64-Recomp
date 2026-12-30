@@ -32,11 +32,11 @@ El detalle técnico de cada punto está en [docs/ESTADO.md](docs/ESTADO.md).
 Se juega en Windows y arranca en Android, con un launcher común a los dos juegos. El estado completo está en [docs/SEGUNDA_OFENSA.md](docs/SEGUNDA_OFENSA.md).
 
 1. **Fallos visuales** que ve el usuario al jugar. Hechos: agua cortada a los lados, rendija en el horizonte, rayas del marcador, fondo de la carita, destellos y cámara bajo el suelo al terminar. Escuchar el sonido, ya sin desbordes.
-2. ~~Partidas largas y campaña~~: hecha con dos pilotos hasta el final. Faltan los demás pilotos, la misión de dos hasta el final, y los modos Equipos y *Smear*.
+2. ~~Partidas largas y campaña~~: hecha con dos pilotos hasta el final. Faltan los demás pilotos, y la misión de dos hasta el final.
 3. ~~Guardar la partida~~: hecho en los dos juegos, automático. Falta probarlo en el TECNO.
 4. ~~Traducción~~: hecha. Faltan por ver en pantalla los finales y varios avisos de la partida.
 5. En el TECNO: siete arenas, los demás modos y el sonido. Y repasar Vigilante 8 a pantalla partida, que cambió en RT64.
-6. **Red:** hecha entre copias en el PC (duelo, cooperativo, misión para dos y tres jugadores). Falta la sala común en el launcher, y probar entre el TECNO y el PC, con cuatro jugadores, y los modos Equipos y *Smear*.
+6. **Red:** hecha en todos los modos, hasta cuatro copias en el PC, con una sala común a los dos juegos en el launcher. Falta probarla en el TECNO (la sala, la partida contra el PC y los avisos).
 7. HUD movible, combos, y coches y pistas propias.
 
 ## Para después (sin prioridad)
