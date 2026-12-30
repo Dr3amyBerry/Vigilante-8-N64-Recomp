@@ -36,7 +36,8 @@ public final class TouchControlsView extends View {
     // Combos of the selected weapon: only shown when it has them
     private static final int BTN_COMBO_1 = 10;
     private static final int BTN_COMBO_2 = 11;
-    private static final int NUM_BUTTONS = 12;
+    private static final int BTN_COMBO_3 = 12;
+    private static final int NUM_BUTTONS = 13;
 
     private static final int COMBO_POLL_MS = 100;
 
@@ -44,9 +45,11 @@ public final class TouchControlsView extends View {
     private static final int ITEM_STICK = 0;
     private static final int ITEM_C = 7;
     private static final int ITEM_HUD = 10;
+    private static final int ITEM_COMBO_3 = 14; // The last one, so that the places that were saved before are still good
     private static final int[] ITEM_BUTTON = {
-            ROLE_NONE, BTN_A, BTN_B, BTN_Z, BTN_L, BTN_R, BTN_START, ROLE_NONE, BTN_COMBO_1, BTN_COMBO_2};
-    public static final int NUM_ITEMS = 14;
+            ROLE_NONE, BTN_A, BTN_B, BTN_Z, BTN_L, BTN_R, BTN_START, ROLE_NONE, BTN_COMBO_1, BTN_COMBO_2,
+            ROLE_NONE, ROLE_NONE, ROLE_NONE, ROLE_NONE, BTN_COMBO_3};
+    public static final int NUM_ITEMS = 15;
 
     // Radar, weapon, armor and target: left, top, right and bottom in a 640x480 screen, as in src/v8_hooks.cpp
     private static final int[][] HUD_BOUNDS = {{56, 38, 168, 152}, {208, 36, 356, 108}, {496, 38, 580, 142}, {56, 396, 150, 444}};
@@ -211,6 +214,7 @@ public final class TouchControlsView extends View {
         btnLabel[BTN_C_RIGHT] = "C\u25BA";
         btnLabel[BTN_COMBO_1] = "C1";
         btnLabel[BTN_COMBO_2] = "C2";
+        btnLabel[BTN_COMBO_3] = "C3";
     }
 
     public void resetInput() {
@@ -246,7 +250,22 @@ public final class TouchControlsView extends View {
         return button >= BTN_COMBO_1;
     }
 
+    private boolean isHidden(int button) {
+        int count = editing ? (threeCombos ? 3 : 2) : comboState >> NativeBridge.COMBO_COUNT_SHIFT;
+        return button - BTN_COMBO_1 >= count;
+    }
+
+    private static boolean isHud(int item) {
+        return item >= ITEM_HUD && item < ITEM_COMBO_3;
+    }
+
+    // The HUD only moves in full screen, and the third combo is only in 2nd Offense.
+    private boolean isMovable(int item) {
+        return isHud(item) ? !useSideMargins : item != ITEM_COMBO_3 || threeCombos;
+    }
+
     boolean useSideMargins;
+    boolean threeCombos;
 
     @Override
     protected void onSizeChanged(int w, int h, int oldw, int oldh) {
@@ -328,13 +347,15 @@ public final class TouchControlsView extends View {
         btnY[BTN_C_RIGHT] = cCenterY;
         btnR[BTN_C_RIGHT] = smallR;
 
-        // Combo buttons: side by side above Z
+        // Combo buttons: side by side above Z, and the third one over them
         paintComboLabel.setTextSize(unit * 0.045f);
         paintComboLabelOff.setTextSize(unit * 0.045f);
-        btnR[BTN_COMBO_1] = btnR[BTN_COMBO_2] = medR;
+        btnR[BTN_COMBO_1] = btnR[BTN_COMBO_2] = btnR[BTN_COMBO_3] = medR;
         btnX[BTN_COMBO_1] = btnX[BTN_Z] - medR * 1.15f;
         btnX[BTN_COMBO_2] = btnX[BTN_Z] + medR * 1.15f;
         btnY[BTN_COMBO_1] = btnY[BTN_COMBO_2] = btnY[BTN_Z] - btnR[BTN_Z] - medR * 1.2f;
+        btnX[BTN_COMBO_3] = btnX[BTN_Z];
+        btnY[BTN_COMBO_3] = btnY[BTN_COMBO_1] - medR * 1.95f;
 
         // On wide phones, use the space outside the original 4:3 frame.
         float gutter = (w - h * 4f / 3f) / 2f;
@@ -360,7 +381,13 @@ public final class TouchControlsView extends View {
             btnY[BTN_C_DOWN] = cCenterY + cDist;
             btnX[BTN_COMBO_1] = center - medR * 1.15f;
             btnX[BTN_COMBO_2] = center + medR * 1.15f;
-            btnY[BTN_COMBO_1] = btnY[BTN_COMBO_2] = (btnY[BTN_START] + btnR[BTN_START] + stickBaseY - stickOuterR) / 2f;
+            if (threeCombos) { // In a row, as there is no room over them
+                btnR[BTN_COMBO_1] = btnR[BTN_COMBO_2] = btnR[BTN_COMBO_3] = medR * 0.85f;
+                btnX[BTN_COMBO_1] = center - medR * 1.85f;
+                btnX[BTN_COMBO_2] = center;
+            }
+            btnX[BTN_COMBO_3] = center + medR * 1.85f;
+            btnY[BTN_COMBO_1] = btnY[BTN_COMBO_2] = btnY[BTN_COMBO_3] = (btnY[BTN_START] + btnR[BTN_START] + stickBaseY - stickOuterR) / 2f;
         }
 
         // The HUD goes to the sides of the screen, right next to the buttons of the corners.
@@ -384,8 +411,8 @@ public final class TouchControlsView extends View {
     // ---------- Layout picked by the player ----------
 
     public void setLayout(float[] saved) {
-        if (saved != null && saved.length == layout.length) {
-            System.arraycopy(saved, 0, layout, 0, layout.length);
+        if (saved != null && saved.length <= layout.length) {
+            System.arraycopy(saved, 0, layout, 0, saved.length);
         }
     }
 
@@ -396,7 +423,7 @@ public final class TouchControlsView extends View {
     public void setEditing() {
         editing = true;
         removeCallbacks(comboPoll);
-        comboState = NativeBridge.COMBO_READY | 1;
+        comboState = NativeBridge.COMBO_READY * 7 | 1; // All of them ready
     }
 
     public void resetLayout() {
@@ -421,33 +448,28 @@ public final class TouchControlsView extends View {
         }
     }
 
-    // The HUD only moves in full screen.
-    private int itemCount() {
-        return useSideMargins ? ITEM_HUD : NUM_ITEMS;
-    }
-
     private float itemX(int item) {
         if (item == ITEM_STICK) return stickBaseX;
         if (item == ITEM_C) return cCenterX;
-        return item >= ITEM_HUD ? hudX[item - ITEM_HUD] : btnX[ITEM_BUTTON[item]];
+        return isHud(item) ? hudX[item - ITEM_HUD] : btnX[ITEM_BUTTON[item]];
     }
 
     private float itemY(int item) {
         if (item == ITEM_STICK) return stickBaseY;
         if (item == ITEM_C) return cCenterY;
-        return item >= ITEM_HUD ? hudY[item - ITEM_HUD] : btnY[ITEM_BUTTON[item]];
+        return isHud(item) ? hudY[item - ITEM_HUD] : btnY[ITEM_BUTTON[item]];
     }
 
     private float itemHalfWidth(int item) {
         if (item == ITEM_STICK) return stickOuterR;
         if (item == ITEM_C) return cDist + btnR[BTN_C_UP];
-        if (item < ITEM_HUD) return btnR[ITEM_BUTTON[item]];
+        if (!isHud(item)) return btnR[ITEM_BUTTON[item]];
         int[] bounds = HUD_BOUNDS[item - ITEM_HUD];
         return (bounds[2] - bounds[0]) * 0.5f * getHeight() / 480f;
     }
 
     private float itemHalfHeight(int item) {
-        if (item < ITEM_HUD) return itemHalfWidth(item);
+        if (!isHud(item)) return itemHalfWidth(item);
         int[] bounds = HUD_BOUNDS[item - ITEM_HUD];
         return (bounds[3] - bounds[1]) * 0.5f * getHeight() / 480f;
     }
@@ -467,7 +489,7 @@ public final class TouchControlsView extends View {
             }
             cCenterX = x;
             cCenterY = y;
-        } else if (item >= ITEM_HUD) {
+        } else if (isHud(item)) {
             hudX[item - ITEM_HUD] = x;
             hudY[item - ITEM_HUD] = y;
         } else {
@@ -480,7 +502,8 @@ public final class TouchControlsView extends View {
     private int itemAt(float x, float y) {
         int best = ROLE_NONE;
         float bestDist = 1.2f;
-        for (int i = 0; i < itemCount(); i++) {
+        for (int i = 0; i < NUM_ITEMS; i++) {
+            if (!isMovable(i)) continue;
             float dist = Math.max(Math.abs(x - itemX(i)) / itemHalfWidth(i), Math.abs(y - itemY(i)) / itemHalfHeight(i));
             if (dist < bestDist) {
                 bestDist = dist;
@@ -520,7 +543,7 @@ public final class TouchControlsView extends View {
     }
 
     private void drawHudPieces(Canvas canvas) {
-        for (int item = ITEM_HUD; item < itemCount(); item++) {
+        for (int item = ITEM_HUD; item < ITEM_COMBO_3 && isMovable(item); item++) {
             float x = itemX(item), y = itemY(item), halfW = itemHalfWidth(item), halfH = itemHalfHeight(item);
             float corner = Math.min(halfW, halfH) * 0.25f;
             canvas.drawRoundRect(x - halfW, y - halfH, x + halfW, y + halfH, corner, corner, item == dragged ? paintBtnPressed : paintAccentFill);
@@ -549,8 +572,8 @@ public final class TouchControlsView extends View {
             float cy = btnY[i];
             float r = btnR[i];
             boolean combo = isCombo(i);
-            if (combo && comboState == 0) continue;
-            boolean comboReady = combo && (comboState & NativeBridge.COMBO_READY) != 0;
+            if (isHidden(i)) continue;
+            boolean comboReady = combo && (comboState & NativeBridge.COMBO_READY << (i - BTN_COMBO_1)) != 0;
             Paint fill;
             if (btnAccent[i] || comboReady) {
                 fill = btnPressed[i] ? paintAccentPressed : paintAccentFill;
@@ -583,7 +606,7 @@ public final class TouchControlsView extends View {
     private float relativeDistSq(int button, float x, float y) {
         float dx = x - btnX[button];
         float dy = y - btnY[button];
-        if (isCombo(button) && comboState == 0) return Float.MAX_VALUE;
+        if (isHidden(button)) return Float.MAX_VALUE;
         return (dx * dx + dy * dy) / (btnR[button] * btnR[button]);
     }
 

@@ -28,11 +28,13 @@ Comprobado con partidas automáticas:
 
 **Los coches propios funcionan** en Windows desde el 30 de diciembre: los mismos que en el primero, con su modelo, su foto, su física, sus sonidos y su arma especial, prestada o en Lua. Se han probado en el selector (uno, dos y cuatro jugadores), en arcade y en tres misiones seguidas, con turbinas, hélices, esquís y el coche mejorado del todo, y en red (duelo de 24.000 pasos y cooperativo de 22.200), donde se reparten solos y no hubo ninguna diferencia. Ver [COCHES_PROPIOS](COCHES_PROPIOS.md#en-2nd-offense).
 
+**Los combos tienen botón**, como en el primero, pero aquí son tres por arma y seis armas: 18. Cada uno pide su munición, y el botón solo se enciende si la hay. Comprobados los 18 en Windows, también en red (19.200 pasos sin diferencias) y con las teclas de verdad. Falta probarlos con un mando de verdad y en la pantalla táctil del teléfono. Ver [ESTADO](ESTADO.md#cómo-probar).
+
 Falta o no está comprobado:
 
 - **Fallos visuales.** Arreglados el agua cortada a los lados, las rayas del marcador, el fondo pixelado de la carita, los destellos a toda la pantalla y la cámara que se metía bajo el suelo al terminar. Puede haber más. Queda una rendija de un píxel entre dos paredes de la central nuclear: el hueco está en el modelo original.
 - El sonido salía hecho un caos hasta el 29 de diciembre: el juego fabricaba casi el doble de audio y se tiraba el sobrante varias veces por segundo. Ahora no sobra ni falta nada en un minuto de partida, pero falta escucharlo.
-- Pistas propias, HUD movible y combos: `src/v82_hooks.cpp` los deja vacíos.
+- Pistas propias y HUD movible: `src/v82_hooks.cpp` los deja vacíos.
 - En Android: siete arenas, los demás modos, el sonido de oído, y cómo quedan los botones táctiles sobre los menús.
 
 Lo que se sabe del juego:
@@ -133,6 +135,8 @@ Localizado en 2nd Offense y comprobado en marcha:
 | Un objeto | Función `+0`, marcas `+4`, clase `+8`, número `+0xA`, vida `+0x1C`, ejes `+0x20`, posición `+0x34`, radio `+0x58`, modelo `+0x5C`, cajas de choque `+0x60`. Los disparos son de clase 8 |
 | En un coche | Tipo de ruedas `+0xAC` (0 normales, 1 turbinas, 2 hélices, 3 esquís), que cambia `0x80154888`; piloto `+0xDC` |
 | Coches de los jugadores | `0x801F6B70` |
+| Lo que hace el jugador en cada paso | `0x80151E28`: acciones en `$s4`, coche en `$s3`, mando en `$s7`, con las últimas direcciones en `+4` |
+| Armas del coche | Los tres huecos en `+0x120`, el elegido en `+0xAE`, la recarga en `+0xB6`. En el arma, la munición es `+0x1C` |
 | Colocar, crear, añadir y quitar un objeto | `0x801429AC`, `0x80141E44`, `0x80146B88` (calcula el radio), `0x80146F00` |
 | Reparar, dañar y empujar un coche; explosión | `0x80151344`, `0x801512AC`, `0x80141070`, `0x80163480` |
 | Sonido: canal libre, sonar en un sitio, empezar | `0x801377F4`, `0x801381BC`, `0x8016A8F8` |
@@ -181,7 +185,7 @@ El terreno no necesita el arreglo de las esquinas del primer juego: aquí ya cal
 - **Llevar un mapa de la memoria que se añade** (está en `docs/ESTADO.md`). Dos piezas propias llegaron a compartir el mismo sitio.
 - **No todo es un fallo.** El coche aplastado con las ruedas torcidas es del juego original. Conviene mirar la consola o un vídeo antes de arreglar.
 
-- **Los combos ya tienen botón en el primer juego.** Para llevarlo hay que localizar estas piezas: la función que lee las acciones del jugador (`func_80147210`), el número de arma seleccionada (coche `+0xB3`), los tres huecos de armas (coche `+0x110`), la munición (arma `+0xC`), la función de cada arma (arma `+0x64`), la recarga (coche `+0xAE`) y las últimas direcciones (mando `+4`). La función que da las armas iniciales (`func_80146ACC`) sirve para probar sin tener que recogerlas.
+- **Los combos ya tienen botón en el primer juego.** Para llevarlo hay que localizar estas piezas: la función que lee las acciones del jugador (`func_80147210`), el número de arma seleccionada (coche `+0xB3`), los tres huecos de armas (coche `+0x110`), la munición (arma `+0xC`), la función de cada arma (arma `+0x64`), la recarga (coche `+0xAE`) y las últimas direcciones (mando `+4`). La función que da las armas iniciales (`func_80146ACC`) sirve para probar sin tener que recogerlas. Ya está en los dos juegos: [v8_combos.cpp](../src/v8_combos.cpp) es común y tiene una tabla de posiciones para cada uno.
 
 - **El HUD se mueve sin tocar el juego.** Buscar la función que lo dibuja (tiene muchas órdenes `0xE4`), registrar qué rectángulos salen entre dos puntos de ella y añadir un `SetRectAlign` al empezar cada pieza. Hay que usar los orígenes de RT64 y poner `extAspectRatio` en `Expand`. Las posiciones de los paneles estaban en una tabla (`0x80186C00`), con una fila por tipo de pantalla dividida.
 

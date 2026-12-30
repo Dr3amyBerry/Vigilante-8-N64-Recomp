@@ -372,8 +372,10 @@ namespace {
 #endif
         uint16_t btns = 0;
         float sx = 0.0f, sy = 0.0f;
+        int combo = 0; // Of the selected weapon: 1, 2 and 3 in the keyboard; the two sticks and BACK in the controller
 
         if (ks) {
+            for (int i = 0; i < 3; i++) if (ks[SDL_SCANCODE_1 + i]) combo = i + 1;
             if (ks[SDL_SCANCODE_LEFT]  || ks[SDL_SCANCODE_A]) sx -= 1.0f;
             if (ks[SDL_SCANCODE_RIGHT] || ks[SDL_SCANCODE_D]) sx += 1.0f;
             if (ks[SDL_SCANCODE_UP]    || ks[SDL_SCANCODE_W]) sy += 1.0f;
@@ -414,6 +416,8 @@ namespace {
             if (SDL_GameControllerGetButton(g_pad, SDL_CONTROLLER_BUTTON_DPAD_DOWN))     btns |= N64_D_DOWN;
             if (SDL_GameControllerGetButton(g_pad, SDL_CONTROLLER_BUTTON_DPAD_LEFT))     btns |= N64_D_LEFT;
             if (SDL_GameControllerGetButton(g_pad, SDL_CONTROLLER_BUTTON_DPAD_RIGHT))    btns |= N64_D_RIGHT;
+            constexpr SDL_GameControllerButton combos[] = { SDL_CONTROLLER_BUTTON_LEFTSTICK, SDL_CONTROLLER_BUTTON_RIGHTSTICK, SDL_CONTROLLER_BUTTON_BACK };
+            for (int i = 0; i < 3; i++) if (SDL_GameControllerGetButton(g_pad, combos[i])) combo = i + 1;
             float rx = axis(SDL_CONTROLLER_AXIS_RIGHTX);
             float ry = axis(SDL_CONTROLLER_AXIS_RIGHTY);
             if (rx > 0.5f)  btns |= N64_C_RIGHT;
@@ -421,6 +425,9 @@ namespace {
             if (ry > 0.5f)  btns |= N64_C_DOWN;
             if (ry < -0.5f) btns |= N64_C_UP;
         }
+        static int held_combo = 0;
+        if (combo != held_combo && combo != 0) v8_request_combo(combo);
+        held_combo = combo;
 
         std::lock_guard<std::mutex> lock(g_input_mutex);
         g_p1_buttons = btns;
@@ -511,7 +518,7 @@ namespace {
             V8_GAME_NAME ": Recompiled (N64)",
             SDL_WINDOWPOS_CENTERED_DISPLAY(display), SDL_WINDOWPOS_CENTERED_DISPLAY(display),
             v8::g_window_width > 0 ? v8::g_window_width : (v8::g_widescreen ? 854 : 640), v8::g_window_height,
-            SDL_WINDOW_RESIZABLE | (std::getenv("V8_DEMO_CAPTURE") ? SDL_WINDOW_HIDDEN : SDL_WINDOW_SHOWN)
+            SDL_WINDOW_RESIZABLE | (std::getenv("V8_DEMO_CAPTURE") || std::getenv("V8_HIDDEN") ? SDL_WINDOW_HIDDEN : SDL_WINDOW_SHOWN)
         );
         if (!g_window) {
             fprintf(stderr, "[SDL] CreateWindow failed: %s\n", SDL_GetError());

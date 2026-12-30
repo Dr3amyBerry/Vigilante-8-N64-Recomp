@@ -32,6 +32,18 @@ Hasta cuatro jugadores, cada uno en su teléfono o PC y con su propia pantalla. 
 
 Si alguien pierde la señal o se le cierra el juego, la partida sigue y puede volver a su coche. Hay chat (botón CHAT en Android, tecla T en Windows) y cada coche lleva encima el nombre de su jugador.
 
+## Combos con un botón
+
+Los botones C1 y C2 lanzan los dos combos del arma elegida, sin hacer la secuencia. En 2nd Offense hay un tercero, C3. Se iluminan cuando hay munición para lanzarlos.
+
+| | C1 | C2 | C3 |
+| --- | --- | --- | --- |
+| Pantalla táctil | C1 | C2 | C3 |
+| Mando | L3 | R3 | SELECT |
+| Teclado (Windows) | 1 | 2 | 3 |
+
+En Android se pueden cambiar los del mando en «Configurar controles». La tabla de secuencias no se publica: una copia compilada sin ella no tiene estos botones.
+
 ## Coches propios
 
 En **Mods**, dentro del launcher, se importa un modelo `.glb`, `.fbx`, `.obj` o `.zip`, se coloca viéndolo en 3D, se le reducen los polígonos y se le pone nombre, foto, arma especial, sonidos y física. Quien sepa programar un poco puede hacer un arma especial nueva en Lua. Sale en el selector como un coche más, y en red se comparte solo con los demás jugadores. Ver [Coches propios](docs/COCHES_PROPIOS.md) y [Programa tu arma especial](docs/ESPECIALES_LUA.md).
@@ -42,7 +54,7 @@ En **Mods → Pistas** se pinta una pista nueva (terreno, suelo, salidas, armas 
 
 ## Vigilante 8: 2nd Offense
 
-La segunda parte usa el mismo motor y ya se juega en Windows (las ocho arenas y la campaña, a 60 FPS y en pantalla ancha, y en red local hasta cuatro) y arranca en Android, donde se ha probado poco. Se elige en el mismo launcher, arriba. Los coches propios valen para los dos juegos. Todavía no tiene pistas propias ni combos. Está en español e inglés. Ver [2nd Offense](docs/SEGUNDA_OFENSA.md).
+La segunda parte usa el mismo motor y ya se juega en Windows (las ocho arenas y la campaña, a 60 FPS y en pantalla ancha, y en red local hasta cuatro) y arranca en Android, donde se ha probado poco. Se elige en el mismo launcher, arriba. Los coches propios valen para los dos juegos. Todavía no tiene pistas propias. Está en español e inglés. Ver [2nd Offense](docs/SEGUNDA_OFENSA.md).
 
 ## Integración
 
@@ -60,6 +72,7 @@ La segunda parte usa el mismo motor y ya se juega en Windows (las ocho arenas y 
 | `src/v8_track_editor.cpp` | Editor de pistas de los dos launchers |
 | `src/v8_script.cpp` y `src/v8_special.cpp` | Armas especiales en Lua: el script encerrado y su unión con el juego |
 | `src/v82_hooks.cpp` y `src/v82_cars.cpp` | Unión con el juego de 2nd Offense, y sus coches propios |
+| `src/v8_combos.cpp` | Botones de combos de los dos juegos |
 | `src/v8_selector.cpp` | Coches propios en el selector de los dos juegos |
 | `src/v8_room_win.cpp` | Sala de 2nd Offense en Windows: el launcher y el juego hablan por una tubería |
 | `src/v8_steps.cpp`, `src/v8_hud.cpp` | Partidas en red y nombres sobre los coches, comunes a los dos juegos |

@@ -75,6 +75,7 @@ set(V8_COMMON_SOURCES
     src/v8_steps.cpp
     src/v8_hud.cpp
     src/v8_script.cpp
+    src/v8_combos.cpp
     src/v8_selector.cpp
     src/v8_special.cpp
     src/v8_model.cpp
@@ -195,6 +196,7 @@ if((WIN32 OR ANDROID) AND RECOMP2_C_SOURCES)
         src/v8_mods.cpp
         src/v8_objects.cpp
         src/v8_script.cpp
+        src/v8_combos.cpp
         src/v8_selector.cpp
         src/v8_special.cpp
         src/v8_track.cpp

@@ -28,6 +28,7 @@ public final class LayoutActivity extends Activity {
         view = new TouchControlsView(this);
         view.setEditing();
         view.useSideMargins = !widescreen;
+        view.threeCombos = prefs.getGame() == Game.SECOND;
         view.setSpanishLabels(spanish);
         view.setLayout(state != null ? state.getFloatArray("layout") : prefs.getLayout(widescreen));
         root.addView(view, new FrameLayout.LayoutParams(-1, -1));

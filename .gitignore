@@ -66,6 +66,7 @@
 !/src/v8_save.cpp
 !/src/v8_script.cpp
 !/src/v8_selector.cpp
+!/src/v8_combos.cpp
 !/src/v8_special.cpp
 !/src/v8_hud.cpp
 !/src/v8_room_win.cpp

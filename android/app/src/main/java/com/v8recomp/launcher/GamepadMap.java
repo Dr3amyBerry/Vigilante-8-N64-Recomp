@@ -9,17 +9,18 @@ public final class GamepadMap {
     public static final int NONE = 0;
     public static final int COMBO_1 = 11;
     public static final int COMBO_2 = 12;
-    public static final int NUM_ACTIONS = 13;
+    public static final int COMBO_3 = 13; // Only 2nd Offense has it
+    public static final int NUM_ACTIONS = 14;
     private static final int[] MASKS = {
             0, NativeBridge.N64_A, NativeBridge.N64_B, NativeBridge.N64_Z, NativeBridge.N64_L, NativeBridge.N64_R,
             NativeBridge.N64_START, NativeBridge.N64_C_UP, NativeBridge.N64_C_DOWN, NativeBridge.N64_C_LEFT,
-            NativeBridge.N64_C_RIGHT, 0, 0};
+            NativeBridge.N64_C_RIGHT, 0, 0, 0};
     private static final String[] ACTIONS_ES = {
             "", "A · Acelerar", "B · Freno de mano", "Z · Disparar", "L", "R", "START · Pausa", "C▲ · Mirar atrás",
-            "C▼ · Elegir rival", "C◄", "C►", "Combo C1", "Combo C2"};
+            "C▼ · Elegir rival", "C◄", "C►", "Combo C1", "Combo C2", "Combo C3 · Solo 2nd Offense"};
     private static final String[] ACTIONS_EN = {
             "", "A · Gas", "B · Hand-brake", "Z · Fire", "L", "R", "START · Pause", "C▲ · Look back",
-            "C▼ · Select target", "C◄", "C►", "Combo C1", "Combo C2"};
+            "C▼ · Select target", "C◄", "C►", "Combo C1", "Combo C2", "Combo C3 · Only 2nd Offense"};
 
     // Inputs: the ones below by position, and then the numbered buttons of the pads that Android doesn't recognize.
     private static final int INPUT_L2 = 6;
@@ -34,7 +35,7 @@ public final class GamepadMap {
             KeyEvent.KEYCODE_BUTTON_SELECT, KeyEvent.KEYCODE_BUTTON_C, KeyEvent.KEYCODE_BUTTON_Z};
     private static final String[] INPUT_NAMES = {
             "A", "B", "X", "Y", "L1", "R1", "L2", "R2", "L3", "R3", "START", "SELECT", "C", "Z", "RS ◄", "RS ►", "RS ▲", "RS ▼"};
-    private static final int[] DEFAULTS = {1, 2, 2, 3, 4, 5, 3, 3, COMBO_1, COMBO_2, 6, 0, 0, 0, 9, 10, 7, 8};
+    private static final int[] DEFAULTS = {1, 2, 2, 3, 4, 5, 3, 3, COMBO_1, COMBO_2, 6, COMBO_3, 0, 0, 9, 10, 7, 8};
 
     private GamepadMap() {}
 

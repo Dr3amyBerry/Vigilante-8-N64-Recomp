@@ -14,8 +14,9 @@ namespace v8::net {
     struct Pad {
         uint16_t buttons = 0;
         int8_t x = 0, y = 0;
-        // Bits that the N64 controller doesn't use carry the combo buttons.
-        static constexpr uint16_t kCombo1 = 0x0040, kCombo2 = 0x0080;
+        // The two bits that the N64 controller doesn't use carry the number of a combo, from 1 to 3.
+        static constexpr uint16_t kCombos = 0x00C0;
+        static constexpr int kComboShift = 6;
     };
 
     struct Config {

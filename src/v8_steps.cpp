@@ -148,6 +148,14 @@ namespace {
                 uint16_t buttons = 0;
                 float x = 0.0f;
                 v8::autopilot(950 + static_cast<int>(step), buttons, x);
+#ifdef V8_SECOND
+                // Test switch: every combo of every weapon that it has, by turns.
+                static const int combos = v8_test_number("V8_COMBO", "debug.v8.combo");
+                if (combos != 0) {
+                    if (step % 360 < 4) buttons |= 0x0001; // Next weapon
+                    if (step % 120 == 60) v8_request_combo(1 + static_cast<int>(step) / 120 % 3);
+                }
+#endif
                 v8::net::capture(buttons, x, 0.0f);
             } else if (drive == 2 && step > 1700) {
                 v8::net::capture(step % 60 < 6 ? 0x8000 : 0, 0.0f, 0.0f);
@@ -164,7 +172,7 @@ namespace {
         const int players = sync_test() ? 1 : v8::net::players();
         for (int i = 0; i < 4; i++) {
             const v8::net::Pad pad = i < players ? g_pads[i] : v8::net::Pad{};
-            MEM_H(i * 6, sample) = static_cast<int16_t>(pad.buttons & ~(v8::net::Pad::kCombo1 | v8::net::Pad::kCombo2));
+            MEM_H(i * 6, sample) = static_cast<int16_t>(pad.buttons & ~v8::net::Pad::kCombos);
             MEM_B(i * 6 + 2, sample) = pad.x;
             MEM_B(i * 6 + 3, sample) = pad.y;
             MEM_B(i * 6 + 4, sample) = i < players ? 0 : 8;

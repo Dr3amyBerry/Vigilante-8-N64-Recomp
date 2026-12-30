@@ -606,7 +606,7 @@ namespace {
         });
         left.text(!g.notice.empty() ? g.notice : ready ? game.name + label(L" · ROM verificada", L" · ROM verified")
             : label(L"Elige tu ROM de ", L"Choose your ") + game.name + label(L" en formato .z64.", L" ROM in .z64 format."), 14.0f, g.notice.empty() ? kGray : kAmber, 16.0f);
-        if (s.second) left_bottom(label(L"En este juego los mods son los coches. Todavía no hay pistas ni combos.", L"In this game the mods are the cars. No tracks or combos yet."), kDim, 13.0f);
+        if (s.second) left_bottom(label(L"En este juego los mods son los coches. Todavía no hay pistas.", L"In this game the mods are the cars. No tracks yet."), kDim, 13.0f);
 
         Column right = start_list(label(L"Configuración", L"Settings"));
         const std::wstring sizes[] = { L"320 × 240", L"640 × 480", L"HD 2×" };

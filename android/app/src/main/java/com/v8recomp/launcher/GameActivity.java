@@ -114,6 +114,7 @@ public class GameActivity extends Activity
 
         touchControls = new TouchControlsView(this);
         touchControls.useSideMargins = !widescreen;
+        touchControls.threeCombos = this instanceof SecondGameActivity;
         touchControls.setSpanishLabels(langCode == NativeBridge.LANG_ES);
         touchControls.setLayout(getIntent().getFloatArrayExtra(EXTRA_LAYOUT));
         touchControls.setAlpha(getIntent().getIntExtra(LauncherPrefs.TOUCH_OPACITY, 100) / 100.0f);

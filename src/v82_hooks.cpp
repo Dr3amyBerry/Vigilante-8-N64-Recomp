@@ -172,9 +172,6 @@ void v8_set_initial_resolution(int mode) {
 }
 
 
-// The combos aren't here yet.
-int v8_combo_state() { return 0; }
-void v8_request_combo(int) {}
 
 // Same engine as the first game, so these do the same as the ones with the same name in v8_hooks.cpp. Only the addresses change.
 namespace {

@@ -161,8 +161,8 @@ public final class LauncherActivity extends Activity implements InputManager.Inp
         status.setText(busy ? label("Verificando ROM…", "Checking ROM…")
                 : !ready ? label("Elige tu ROM de ", "Choose your ") + game.name + label(" (USA) en formato .z64.", " (USA) ROM in .z64 format.")
                 : first ? label("Vigilante 8 (USA) · ROM verificada", "Vigilante 8 (USA) · ROM verified")
-                : label("ROM verificada. Aquí los mods son los coches. Todavía no hay pistas ni combos.",
-                        "ROM verified. Here the mods are the cars. No tracks or combos yet."));
+                : label("ROM verificada. Aquí los mods son los coches. Todavía no hay pistas.",
+                        "ROM verified. Here the mods are the cars. No tracks yet."));
         working.setIndeterminate(busy);
         working.setVisibility(busy ? View.VISIBLE : View.INVISIBLE);
         play.setEnabled(!busy);

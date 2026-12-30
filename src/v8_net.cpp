@@ -39,7 +39,7 @@ void convert_to_n64_range(float x, float y, int8_t& stick_x, int8_t& stick_y);
 namespace v8::net {
 namespace {
     // Raise it when the packets or the game hooks change: two different versions wouldn't compute the same match.
-    constexpr uint32_t kVersion = 17;
+    constexpr uint32_t kVersion = 18;
 #ifdef V8_SECOND
     constexpr uint8_t kGame = 1;
 #else
@@ -138,6 +138,7 @@ namespace {
         bool dirty = false;
 
         std::atomic<uint32_t> held{ 0 }, pressed{ 0 };
+        std::atomic<int> combo{ 0 };
         std::atomic<int> stick{ 0 };
     };
     Session s;
@@ -1005,6 +1006,7 @@ namespace {
         std::fill(std::begin(s.check_value), std::end(s.check_value), 0u);
         s.dirty = false;
         s.held = s.pressed = 0;
+        s.combo = 0;
         s.stick = 0;
         s.sent = 0;
         s.started = now_ms();
@@ -1233,12 +1235,12 @@ void capture(uint16_t buttons, float x, float y) {
 }
 
 void capture_combo(int combo) {
-    s.pressed.fetch_or(combo == 1 ? Pad::kCombo1 : Pad::kCombo2);
+    s.combo = combo;
 }
 
 void push_local(uint32_t step) {
     Pad pad;
-    pad.buttons = uint16_t(s.pressed.exchange(0) | s.held);
+    pad.buttons = uint16_t(s.pressed.exchange(0) | s.held | uint32_t(s.combo.exchange(0)) << Pad::kComboShift);
     const int stick = s.stick;
     pad.x = int8_t(stick >> 8);
     pad.y = int8_t(stick);

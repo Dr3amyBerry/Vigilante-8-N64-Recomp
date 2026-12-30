@@ -91,7 +91,7 @@ public final class LauncherPrefs {
         float[] layout = new float[TouchControlsView.NUM_ITEMS * 2];
         java.util.Arrays.fill(layout, -1.0f);
         String[] saved = prefs.getString(widescreen ? KEY_LAYOUT_WIDE : KEY_LAYOUT_CLASSIC, "").split(",");
-        if (saved.length != layout.length) return layout;
+        if (saved.length != layout.length && saved.length != layout.length - 2) return layout; // It didn't have the third combo
         try {
             for (int i = 0; i < saved.length; i++) layout[i] = Float.parseFloat(saved[i]);
         } catch (NumberFormatException error) {

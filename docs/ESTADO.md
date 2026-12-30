@@ -20,7 +20,7 @@ Los escenarios y menús de Vigilante 8 son 13 módulos DLL comprimidos que el ju
 - Arranque, menús, demos y audio en Windows y Android.
 - Launcher en Android y en Windows, con selección de ROM verificada, multijugador y la configuración plegada en tres partes (Gráficos, Controles y General).
 - Controles táctiles y mandos. C▲ mira hacia atrás mientras se mantiene, como en el original. Un dedo que se desliza desde otro botón ya no lo activa. Traducción completa al español, con tildes y eñes.
-- Configuración de los controles en Android, con «Configurar controles» en el launcher: sensibilidad de la palanca táctil y de la del mando, zona muerta, visibilidad de los botones táctiles y qué botón del mando hace cada acción. Los combos están en L3 y R3 de fábrica. Al asignar un botón que ya se usaba, la otra acción lo pierde y se ve como «sin asignar».
+- Configuración de los controles en Android, con «Configurar controles» en el launcher: sensibilidad de la palanca táctil y de la del mando, zona muerta, visibilidad de los botones táctiles y qué botón del mando hace cada acción. Los combos están en L3 y R3 de fábrica, y el tercero de 2nd Offense, en SELECT. Al asignar un botón que ya se usaba, la otra acción lo pierde y se ve como «sin asignar».
 - Un toque más corto que un cuadro ya no se pierde en Android: se guarda hasta que el juego lee los botones.
 - Modos 60 FPS y Clásico. En Windows se alternan con `F10`; en Android, desde el launcher.
 - Detección del Expansion Pak (ver más abajo).
@@ -537,9 +537,9 @@ Con `V8_DEMO_CAPTURE=primero:largo:paso` la ventana queda oculta y se guardan im
 
 **Elegir arena.** `V8_ARENA` en Windows, o `adb shell setprop debug.v8.arena` en Android, abre esa arena en modo Arcade en lugar de la elegida en el menú. Nombres: `AirGrave`, `CanynLnd`, `CasnoCty`, `DreamLnd`, `HoovrDam`, `OilField`, `SandFact`, `ScrtBase`, `SkiResrt`, `VallyFrm` y `WildWest`. No sirve en modo Misión, porque cada misión coloca objetivos que solo existen en su arena.
 
-**Combos.** `v8_hook_combo` lee el arma seleccionada en cada paso del juego y publica cuál es y si puede disparar. La pantalla táctil lo consulta diez veces por segundo. Al pulsar un botón, el gancho escribe la secuencia de esa arma y activa el botón de la ametralladora solo para esa comprobación, así que el juego valida la munición y la recarga como siempre. La tabla de combos es un archivo local, `include/v8_combos.h`: sin él todo compila, pero no salen los botones. Probados los diez combos en Windows, y los botones en el TECNO en pantalla ancha y 4:3.
+**Combos.** Están en [v8_combos.cpp](../src/v8_combos.cpp), común a los dos juegos. En red, el número del combo viaja en los dos bits que el mando de N64 no usa. `v8_hook_combo` lee el arma seleccionada en cada paso del juego y publica cuál es y si puede disparar. La pantalla táctil lo consulta diez veces por segundo. Al pulsar un botón, el gancho escribe la secuencia de esa arma y activa el botón de la ametralladora solo para esa comprobación, así que el juego valida la munición y la recarga como siempre. La tabla de combos es un archivo local, `include/v8_combos.h`: sin él todo compila, pero no salen los botones. Probados los diez combos en Windows, y los botones en el TECNO en pantalla ancha y 4:3.
 
-Para probarlos, `V8_WEAPONS` o `debug.v8.weapons` indica con qué armas se empieza: suma 1 (ametralladora) y hasta tres de 2, 4, 8, 16 y 32. Por ejemplo, 15. `V8_COMBO=1` o `debug.v8.combo` los dispara todos por turnos y anota la munición; con 2, solo el segundo de cada arma.
+Para probarlos, `V8_WEAPONS` o `debug.v8.weapons` indica con qué armas se empieza: suma 1 (ametralladora) y hasta tres de 2, 4, 8, 16 y 32. Por ejemplo, 15. `V8_COMBO=1` o `debug.v8.combo` los dispara todos por turnos y anota la munición; con 2 o 3, solo ese de cada arma. En red los lanza el piloto automático. `V8_HIDDEN=1` esconde la ventana de Windows sin quitarle el teclado.
 
 **Demos.** Deja el título sin tocar unos 15 segundos. Van rotando de arena y permiten revisar la imagen siempre en las mismas condiciones.
 

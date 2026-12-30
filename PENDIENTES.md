@@ -13,7 +13,7 @@ El detalle técnico de cada punto está en [docs/ESTADO.md](docs/ESTADO.md).
 7. **Configurar los controles en Windows**: el teclado y el mando tienen los botones fijos, y no hay pantalla para cambiarlos ni para mover el HUD. En Android ya se puede desde el launcher.
 8. **Modo «High» del menú de pausa** en pantalla ancha: la imagen solo ocupa tres cuartos del ancho.
 9. ~~**Menú de elegir piloto**~~: hecho, con uno y con dos jugadores. En el TECNO va a 60 también mientras caen los coches, y ya no acumula memoria. Falta medirlo con tres y cuatro. Falta medir el menú de elegir escenario.
-10. **Combos con mando y teclado en Windows**: los botones de combo solo existen en Android, en la pantalla táctil y en el mando (L3 y R3).
+10. ~~**Combos con mando y teclado en Windows**~~: hecho en los dos juegos, con L3, R3 y SELECT o las teclas 1, 2 y 3. Falta probar el mando de verdad.
 
 ## Pruebas que faltan
 
@@ -39,7 +39,8 @@ Se juega en Windows y arranca en Android, con un launcher común a los dos juego
 6. **Red:** hecha en todos los modos, hasta cuatro copias en el PC, con una sala común a los dos juegos en el launcher. Falta probarla en el TECNO (la sala, la partida contra el PC y los avisos).
 7. ~~Coches propios~~: hechos en Windows, también en red. Son los mismos del primero. Falta probarlos en el TECNO.
 8. Coches de Vigilante 8 en 2nd Offense, sacados de la ROM de cada jugador.
-9. Pistas propias, HUD movible y combos.
+9. ~~Combos~~: hechos, con tres botones. Falta probarlos en el TECNO y con un mando de verdad.
+10. Pistas propias y HUD movible.
 
 ## Para después (sin prioridad)
 

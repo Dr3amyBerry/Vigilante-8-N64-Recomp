@@ -114,8 +114,9 @@ void v8_hook_hud(uint8_t* rdram, recomp_context* ctx, int piece);
 #ifdef __cplusplus
 }
 
-// Combo buttons. The state is 0 outside a match or if the selected weapon has no combos; otherwise the weapon (1 to 5) plus
-// 0x100 when it can fire. A request (1 or 2) only ever fires the selected weapon.
+// Combo buttons. The state is 0 outside a match or if the selected weapon has no combos; otherwise the weapon (from 1),
+// plus 0x100, 0x200 and 0x400 when each combo can fire, and how many it has from 0x1000. A request (from 1) only ever fires the
+// selected weapon.
 int v8_combo_state();
 // True during a match, but not in the demos, which run at 30 FPS on purpose.
 bool v8_match_running();

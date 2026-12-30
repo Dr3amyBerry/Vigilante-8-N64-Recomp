@@ -8,9 +8,6 @@
 #include "v8_net.h"
 #include "v8_steps.h"
 #include "v8_track.h"
-#if __has_include("v8_combos.h")
-#include "v8_combos.h"
-#endif
 #include "librecomp/game.hpp"
 #include "librecomp/overlays.hpp"
 #include "ultramodern/ultramodern.hpp"
@@ -799,121 +796,6 @@ bool v8::chase_input(uint16_t& buttons, float& stick_x) {
     buttons = uint16_t(value);
     stick_x = float(int((value >> 16) & 0xFF) - 100) / 100.0f;
     return true;
-}
-
-// ---------- Combo buttons ----------
-// The original game fires a combo when the last directions match and the machine gun button is pressed, and it asks the three
-// weapons the car carries. Each sequence belongs to a single weapon, so writing the selected weapon's own sequence is enough
-// to fire that one and nothing else.
-namespace {
-    struct WeaponCombos {
-        uint32_t handler;
-        int32_t sequence[2]; // One direction per hex digit: 1 left, 2 down, 3 right, 4 up.
-    };
-    // The table is a local file, like the generator. Without it there are no combo buttons.
-    constexpr WeaponCombos weapon_combos[] = {
-#ifdef V8_COMBOS_TABLE
-        V8_COMBOS_TABLE
-#endif
-        { 0, { 0, 0 } },
-    };
-    constexpr int num_weapon_combos = static_cast<int>(std::size(weapon_combos)) - 1;
-    constexpr int combo_min_ammo = 2;
-    constexpr int64_t combo_state_ms = 300;   // The state is stale (menus, pause) after this long without updates.
-    constexpr int64_t combo_request_ms = 500; // How long a request waits for the previous shot to reload.
-
-    std::atomic<int> g_combo_state{ 0 };
-    std::atomic<int64_t> g_combo_state_time{ 0 };
-    std::atomic<int> g_combo_request{ 0 };
-    std::atomic<int64_t> g_combo_request_time{ 0 };
-}
-
-int v8_combo_state() {
-    if (now_ms() - g_combo_state_time.load(std::memory_order_relaxed) > combo_state_ms) return 0;
-    return g_combo_state.load(std::memory_order_relaxed);
-}
-
-void v8_request_combo(int combo) {
-    if (combo < 1 || combo > 2) return;
-    if (v8::net::active()) {
-        v8::net::capture_combo(combo); // It comes back to every device as one more button
-        return;
-    }
-    g_combo_request_time.store(now_ms(), std::memory_order_relaxed);
-    g_combo_request.store(combo, std::memory_order_release);
-}
-
-extern "C" void v8_hook_combo(uint8_t* rdram, recomp_context* ctx) {
-    const gpr car = ctx->r19;
-    const int player = -1 - MEM_H(6, car); // The rivals of the machine have positive numbers
-    const bool net = v8::net::active();
-    if (net ? player < 0 || player >= v8::net::players() : player != 0) return;
-
-    const uint32_t slot = MEM_BU(0xB3, car);
-    const gpr weapon = slot < 3 ? MEM_W(0x110 + slot * 4, car) : 0;
-    int type = 0;
-    int ammo = 0;
-    if (weapon != 0) {
-        const uint32_t handler = static_cast<uint32_t>(MEM_W(0x64, weapon));
-        for (int i = 0; i < num_weapon_combos; i++) {
-            if (weapon_combos[i].handler == handler) type = i + 1;
-        }
-        ammo = MEM_HU(0xC, weapon);
-    }
-    const bool reloading = MEM_HU(0xAE, car) != 0;
-    const int64_t now = now_ms();
-    if (!net || player == v8::net::local_player()) {
-        g_combo_state.store(type == 0 ? 0 : type | (ammo >= combo_min_ammo && !reloading ? 0x100 : 0), std::memory_order_relaxed);
-        g_combo_state_time.store(now, std::memory_order_relaxed);
-    }
-    if (net) {
-        // Every device fires it at the same step, so the time is counted in steps.
-        static struct { int combo; uint32_t limit; } requests[v8::net::kMaxPlayers];
-        auto& request = requests[player];
-        const uint16_t buttons = v8::steps::pad(player).buttons;
-        if (buttons & (v8::net::Pad::kCombo1 | v8::net::Pad::kCombo2)) request = { buttons & v8::net::Pad::kCombo1 ? 1 : 2, v8::steps::number() + 30 };
-        if (request.combo == 0) return;
-        if (type == 0 || v8::steps::number() > request.limit) {
-            request.combo = 0;
-        } else if (!reloading) {
-            MEM_W(4, ctx->r23) = weapon_combos[type - 1].sequence[request.combo - 1];
-            ctx->r21 |= 0x20000;
-            static const bool log = v8_test_number("V8_COMBO", "debug.v8.combo") != 0;
-            if (log) fprintf(stderr, "[Combo] step %u player %d weapon %d combo %d ammo %d\n", v8::steps::number(), player + 1, type, request.combo, ammo);
-            request.combo = 0;
-        }
-        return;
-    }
-
-    // Test switch: 1 fires every combo of every weapon in turn, 2 only the second one.
-    static const int test = v8_test_number("V8_COMBO", "debug.v8.combo");
-    if (test != 0) {
-        static int tick = 0;
-        static int fired_ammo = -1;
-        if (fired_ammo >= 0) {
-            printf("[Combo] ammo %d -> %d, reload %d\n", fired_ammo, ammo, static_cast<int>(MEM_HU(0xAE, car)));
-            fflush(stdout);
-            fired_ammo = -1;
-        }
-        const int step = tick++ % 480;
-        if (step == 0) ctx->r21 |= 0x80000; // Next weapon
-        if ((step == 60 && test == 1) || step == 270) v8_request_combo(step == 60 ? 1 : 2);
-        if (g_combo_request.load() != 0 && !reloading) {
-            printf("[Combo] slot %u weapon %d combo %d\n", slot, type, g_combo_request.load());
-            fired_ammo = ammo;
-        }
-    }
-
-    const int combo = g_combo_request.load(std::memory_order_acquire);
-    if (combo == 0) return;
-    if (type == 0 || now - g_combo_request_time.load(std::memory_order_relaxed) > combo_request_ms) {
-        g_combo_request.store(0, std::memory_order_relaxed);
-        return;
-    }
-    if (reloading) return;
-    g_combo_request.store(0, std::memory_order_relaxed);
-    MEM_W(4, ctx->r23) = weapon_combos[type - 1].sequence[combo - 1];
-    ctx->r21 |= 0x20000; // Machine gun button just pressed, only for this call
 }
 
 extern "C" void v8_hook_start_weapons(uint8_t* rdram, recomp_context* ctx) {

@@ -51,8 +51,9 @@ public final class NativeBridge {
     /** Folder with the cars of the user. Has to be called before the game starts. */
     public static native void nativeSetCars(String folder);
 
-    /** 0 without combos; otherwise the selected weapon (1 to 5) plus COMBO_READY when it can fire. */
+    /** 0 without combos; otherwise the selected weapon, COMBO_READY moved one bit for each one that can fire, and how many there are. */
     public static final int COMBO_READY = 0x100;
+    public static final int COMBO_COUNT_SHIFT = 12;
     public static native int nativeGetComboState();
 
     /** Center of the radar, weapon, armor or target (0 to 3), from 0 to 1 across the screen. Negative: next to the border. */
@@ -75,6 +76,6 @@ public final class NativeBridge {
     public static native String nativeMatchState(int from);
     public static native void nativeMatchSay(String text);
 
-    /** Fires combo 1 or 2 of the selected weapon. */
+    /** Fires a combo of the selected weapon, from 1. */
     public static native void nativeRequestCombo(int combo);
 }
