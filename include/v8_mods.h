@@ -12,6 +12,8 @@ namespace v8::mods {
     enum Trait { SPEED, ARMOR, ACCELERATION, STEERING, WEIGHT, SUSPENSION, DRIVE, TRAITS };
     enum { FRONT_DRIVE = 1, REAR_DRIVE, ALL_DRIVE };
 
+    enum Owner { BASE, SPECIAL, VOICE_OF }; // What comes from a driver of 2nd Offense, that has the same engine for everybody
+
     struct Car {
         std::string id;               // Name of its folder
         std::string name;
@@ -19,6 +21,8 @@ namespace v8::mods {
         int base = 0;                 // Driver of the game that gives everything else
         int special = 0;              // Drivers of the game whose special weapon, engine and voice it has
         int engine = 0, voice = 0;
+        int second[3] = {};           // The ones of 2nd Offense, by Owner. That game copies them to the ones above.
+        bool in_second = false;
         bool sounds[3] = {};          // Its own ones, by Sound
         bool script = false;          // A special weapon with its own special.lua
         bool gun = false, shot = false; // With their own shape
@@ -52,7 +56,9 @@ namespace v8::mods {
     // place: which of the four places for cars above the memory of the game.
     uint32_t build_car(uint8_t* rdram, int car, int place, uint64_t model);
 
-    // The data of the car (36 bytes, the ones of its base) with its own traits. Returns the address to use.
+    int place_of(uint32_t model); // The place of a model of build_car, or -1
+
+    // The data of the car (36 bytes, or 48 in 2nd Offense: the ones of its base) with its own traits. Returns the address to use.
     uint32_t build_data(uint8_t* rdram, int car, int place, uint64_t data);
 
     // Piece of the model of build_car with the own shape of its shots, or -1

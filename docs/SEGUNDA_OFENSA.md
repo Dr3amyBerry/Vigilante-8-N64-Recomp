@@ -26,11 +26,13 @@ Comprobado con partidas automáticas:
 
 **Se juega en red** entre varias copias en el PC desde el 30 de diciembre, con el mismo sistema que el primero ([ESTADO](ESTADO.md#multijugador-en-red-local)): duelo en las ocho arenas, cooperativo en cuatro, la misión para dos, y los tres modos de varios jugadores (pelea con cuatro; equipos y acoso con tres). Se compararon hasta 22.000 pasos por partida (6 minutos de juego), varias partidas seguidas, la pausa abierta por cada jugador y un corte de señal de 6 segundos, sin una sola diferencia. Cada uno ve su coche a pantalla completa y los nombres de los demás. La sala del launcher es la misma para los dos juegos ([ESTADO](ESTADO.md#la-sala)). **Sin probar:** en el teléfono, nada de la red del segundo juego; y en Windows, los avisos y el chat de la partida vistos en pantalla.
 
+**Los coches propios funcionan** en Windows desde el 30 de diciembre: los mismos que en el primero, con su modelo, su foto, su física, sus sonidos y su arma especial, prestada o en Lua. Se han probado en el selector (uno, dos y cuatro jugadores), en arcade y en tres misiones seguidas, con turbinas, hélices, esquís y el coche mejorado del todo, y en red (duelo de 24.000 pasos y cooperativo de 22.200), donde se reparten solos y no hubo ninguna diferencia. Ver [COCHES_PROPIOS](COCHES_PROPIOS.md#en-2nd-offense).
+
 Falta o no está comprobado:
 
 - **Fallos visuales.** Arreglados el agua cortada a los lados, las rayas del marcador, el fondo pixelado de la carita, los destellos a toda la pantalla y la cámara que se metía bajo el suelo al terminar. Puede haber más. Queda una rendija de un píxel entre dos paredes de la central nuclear: el hueco está en el modelo original.
 - El sonido salía hecho un caos hasta el 29 de diciembre: el juego fabricaba casi el doble de audio y se tiraba el sobrante varias veces por segundo. Ahora no sobra ni falta nada en un minuto de partida, pero falta escucharlo.
-- Coches y pistas propias, HUD movible y combos: `src/v82_hooks.cpp` los deja vacíos.
+- Pistas propias, HUD movible y combos: `src/v82_hooks.cpp` los deja vacíos.
 - En Android: siete arenas, los demás modos, el sonido de oído, y cómo quedan los botones táctiles sobre los menús.
 
 Lo que se sabe del juego:
@@ -128,6 +130,14 @@ Localizado en 2nd Offense y comprobado en marcha:
 | En los menús | `0x8018F0DC` |
 | Resultados y cuenta del final | `0x80128F54`, `0x801982F4` |
 | Cámara: su paso, y la altura del suelo en un punto | `0x80160880`, `0x80133204` |
+| Un objeto | Función `+0`, marcas `+4`, clase `+8`, número `+0xA`, vida `+0x1C`, ejes `+0x20`, posición `+0x34`, radio `+0x58`, modelo `+0x5C`, cajas de choque `+0x60`. Los disparos son de clase 8 |
+| En un coche | Tipo de ruedas `+0xAC` (0 normales, 1 turbinas, 2 hélices, 3 esquís), que cambia `0x80154888`; piloto `+0xDC` |
+| Coches de los jugadores | `0x801F6B70` |
+| Colocar, crear, añadir y quitar un objeto | `0x801429AC`, `0x80141E44`, `0x80146B88` (calcula el radio), `0x80146F00` |
+| Reparar, dañar y empujar un coche; explosión | `0x80151344`, `0x801512AC`, `0x80141070`, `0x80163480` |
+| Sonido: canal libre, sonar en un sitio, empezar | `0x801377F4`, `0x801381BC`, `0x8016A8F8` |
+| Aviso en pantalla, azar y vibración | `0x80127AD0`, `0x80140964`, `0x8012D088` |
+| Piloto con las cuatro mejoras completas | `0x8014C7E0`; el coche mejorado es el modelo 21 puestos más allá |
 | Color del destello a toda la pantalla | `0x80198870`; se dibuja en `0x8012B498` |
 
 El terreno no necesita el arreglo de las esquinas del primer juego: aquí ya calcula bien qué parte del suelo entra en la vista. Los vértices y las listas se mueven a los mismos sitios altos que en el primero.
@@ -245,6 +255,8 @@ Lo que conviene comprobar pronto, por orden:
 56. **«Esperar dos cuadros» puede ser una espera para otro hilo.** Al cambiar de canción, el juego la detiene, espera dos cuadros y carga la nueva encima. Un aparato que se está poniendo al día no espera los cuadros, y el hilo del sonido seguía leyendo la canción vieja: el juego se cerraba. Ahora se espera a que el sonido la suelte (`v8_hook_song_stopped`), en los dos juegos.
 57. **La pausa es un estado, no una llamada.** En el primero, el menú de pausa es una función con su propio bucle. Aquí se llama en cada cuadro, y quién lo abrió está en los tres bits bajos del estado (jugador + 1; 0 es el menú del final).
 58. **La conexión de la sala tiene que ser la de la partida.** Cerrar la del launcher y abrir otra al empezar parece más fácil, pero los demás la ven como una caída, y si quien se va es el servidor se acaba todo. Por eso la sala vive siempre en el proceso del juego que se va a jugar.
+59. **Un límite puesto para un juego puede romper el otro.** Los disparos en Lua no se veían: se borraban al nacer, porque pasaban de 5.000 metros. Los mapas de aquí son más grandes.
+60. **Si algo no suena, mirar primero si hay canales libres.** El coche de prueba hacía 48 explosiones a la vez y la voz no tenía sitio. La función que empieza el sonido devuelve 0 en ese caso. Para comprobarlo de oído ajeno sirve un tono puro y buscarlo en la grabación de `V8_AUDIO`.
 
 **Menús con coches.** Lo aprendido en la selección de piloto:
 

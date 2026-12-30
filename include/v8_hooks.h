@@ -67,6 +67,25 @@ void v8_hook_water_tiles(uint8_t* rdram, recomp_context* ctx);
 void v8_hook_match_step(uint8_t* rdram, recomp_context* ctx);
 gpr v8_hook_camera_ground(uint8_t* rdram, gpr camera, gpr target, gpr ground);
 gpr v8_hook_arena_path(uint8_t* rdram, gpr path); // 2nd Offense
+// The cars of the users there
+void v8_hook_own_cars(uint8_t* rdram);
+gpr v8_hook_own_model(uint8_t* rdram, gpr model, gpr place, gpr vehicle);
+gpr v8_hook_own_data(uint8_t* rdram, gpr model, gpr row);
+gpr v8_hook_own_improved(uint8_t* rdram, gpr car, gpr row);
+gpr v8_hook_own_loaded(gpr drivers);
+gpr v8_hook_selector_model(uint8_t* rdram, int player, gpr vehicle, gpr model);
+gpr v8_hook_selector_free(int player, gpr model);
+int v8_hook_selector_own(int player);
+gpr v8_hook_selector_models(gpr drivers);
+gpr v8_hook_own_weapons(uint8_t* rdram, gpr car, gpr weapons);
+gpr v8_hook_own_special(uint8_t* rdram, gpr car, gpr driver);
+void v8_hook_own_special_model(uint8_t* rdram, gpr car, gpr* model, gpr* part);
+gpr v8_hook_own_engine(uint8_t* rdram, gpr car, gpr sound);
+gpr v8_hook_own_voice(uint8_t* rdram, gpr car, gpr sound);
+void v8_hook_own_shot(uint8_t* rdram, gpr car, gpr weapon);
+void v8_hook_own_shot_end(void);
+void v8_hook_own_sound(uint8_t* rdram, recomp_context* ctx);
+void v8_hook_own_sound_end(void);
 gpr v8_hook_terrain_width(uint8_t* rdram, gpr width, gpr depth); // 2nd Offense
 gpr v8_hook_flare_x(uint8_t* rdram, gpr x);
 gpr v8_hook_flare_depth_x(uint8_t* rdram, gpr x);

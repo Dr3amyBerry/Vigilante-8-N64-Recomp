@@ -2,7 +2,7 @@
 
 Un coche propio puede traer un arma especial que no existía en el juego. Se escribe en [Lua](https://www.lua.org/manual/5.4/), un lenguaje pequeño y fácil de aprender. No hace falta compilar nada: es un archivo de texto que se llama `special.lua` y va en la carpeta del coche, junto a su modelo.
 
-Cómo se hace el resto del coche está en [COCHES_PROPIOS.md](COCHES_PROPIOS.md).
+El mismo script funciona en Vigilante 8 y en 2nd Offense. Cómo se hace el resto del coche está en [COCHES_PROPIOS.md](COCHES_PROPIOS.md).
 
 ## La primera
 
@@ -140,7 +140,7 @@ Un coche puede tener 48 disparos a la vez. Si ya están todos en el aire, `shoot
 ## Explosiones, sonido y texto
 
 - **`explode{ x=, y=, z=, radius=8, damage=0, push=0, look= }`**: una explosión. Hace todo el daño en el centro y la mitad en el borde. A tu coche no le hace nada. `look` es el aspecto: `"blast"` (grande), `"fire"`, `"smoke"`, `"dust"`, `"ice"` o `"hit"`. Si no se pone, es `"blast"` desde 8 metros de radio y `"fire"` por debajo.
-- **`sound(nombre)`** o **`sound(nombre, sitio)`**: `"shot"`, `"missile"`, `"rocket"`, `"cannon"`, `"explosion"`, `"blast"`, `"hit"`, `"shield"`, `"repair"`, `"bonus"` o `"weapon"`. También vale el número de un sonido del juego, de 0 a 166. `"shot"` es el `shot.wav` de tu coche, si lo trae. Si `fire()` no hace ningún ruido, suena ese.
+- **`sound(nombre)`** o **`sound(nombre, sitio)`**: `"shot"`, `"missile"`, `"rocket"`, `"cannon"`, `"explosion"`, `"blast"`, `"hit"`, `"shield"`, `"repair"`, `"bonus"` o `"weapon"`. También vale el número de un sonido del juego, de 0 a 166, pero **los números no son los mismos en los dos juegos**: con los nombres suena lo equivalente en cada uno. `"shot"` es el `shot.wav` de tu coche, si lo trae. Si `fire()` no hace ningún ruido, suena ese.
 - **`say(texto)`**: un aviso en la pantalla de quien lleva el coche. Hasta 24 letras, sin acentos ni eñes.
 - **`print(...)`**: escribe en el registro del juego. Es la forma de ver qué está pasando.
 
@@ -178,3 +178,4 @@ Para quien quiera tocar el juego y no solo hacer armas:
 - **Choques.** El juego llama a la función de los dos objetos, y primero a la del más antiguo de la lista. Por eso el disparo lleva daño 0 hasta que el script ha visto el choque; entonces se avisa al otro objeto con el daño de verdad. Así cada coche lo recibe una sola vez, en cualquier orden.
 - **`hurt` espera al paso siguiente.** Destruir un coche cambia las listas que el juego puede estar recorriendo en ese momento.
 - La comprobación de las partidas en red incluye el estado de los scripts.
+- **2nd Offense** usa los mismos archivos, con otra tabla de direcciones al principio de `v8_special.cpp`. Sus mapas pasan de 5.000 metros, así que un disparo puede llegar a 20.000. Los disparos de las armas especiales llevan allí las marcas `0x60000000`: sin `0x40000000` quitan vida, pero no pueden acabar con un coche.

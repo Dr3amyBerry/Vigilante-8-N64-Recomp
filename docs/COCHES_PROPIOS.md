@@ -2,7 +2,7 @@
 
 Un coche propio se hace desde el launcher, en **Mods**: se importa un modelo, se coloca y se guarda. Por dentro es una carpeta con un `.obj`, y también se puede hacer a mano. Funciona igual en Windows y en Android.
 
-**Estado (28 de diciembre de 2026):** los coches se importan y se editan en el launcher, se eligen en el selector y se juegan. Pueden llevar el arma especial de cualquier piloto o una nueva, programada en Lua,, sus propios sonidos y su propia física. Ver [Falta](#falta).
+**Estado (30 de diciembre de 2026):** los coches se importan y se editan en el launcher, se eligen en el selector y se juegan. Pueden llevar el arma especial de cualquier piloto o una nueva, programada en Lua, sus propios sonidos y su propia física. **El mismo coche sirve para los dos juegos**: ver [En 2nd Offense](#en-2nd-offense) y [Falta](#falta).
 
 ## El editor
 
@@ -104,6 +104,33 @@ Los coches propios salen en el selector después del último piloto: desde Chass
 Dos jugadores no pueden llevar el mismo coche, igual que en el juego. Sí pueden llevar dos coches distintos con la misma base, o uno propio y el de su base.
 
 Para probar sin pasar por el menú: `V8_CAR=carpeta,carpeta` en Windows y `debug.v8.car` en Android, un nombre por jugador.
+
+## En 2nd Offense
+
+No hay que hacer nada: los dos juegos leen la misma carpeta y el coche sale en los dos selectores. Lo que tome de un piloto del primero se cambia por el equivalente del segundo:
+
+| Vigilante 8 | 2nd Offense |
+| --- | --- |
+| Chassey, Clyde, Sheila, Torque, Dave, Convoy, Houston, Boogie y Molo | Los mismos |
+| Loki | Nina |
+| Beezwax | Dusty |
+| Sid | Dallas |
+
+Para elegir otro, en el editor están **Coche base en 2nd Offense** (Datos), **Arma especial en 2nd Offense** (Armas) y **Voz en 2nd Offense** (Sonidos, si el coche no trae su `voice.wav`). En `car.json`:
+
+```json
+{ "base": "chassey", "second": { "base": "houston", "special": "obake", "voice": "dusty" } }
+```
+
+Valen `sheila`, `torque`, `trio`, `houston`, `convoy`, `dave`, `dallas`, `nina`, `molo`, `clyde`, `obake`, `boogie`, `bobo`, `garbage`, `chase`, `chassey`, `padre` y `dusty`. Trio y Obake prestan el arma y la voz, pero no sirven de base.
+
+Lo que cambia respecto al primero:
+
+- **La foto** es una persona recortada sobre un marco. Un PNG con fondo transparente queda igual que las del juego. Una foto entera se ajusta al marco.
+- **Turbinas, hélices y esquís** se ponen en el sitio de las ruedas del coche. Con todas las mejoras completas, las ruedas son las del coche mejorado de la base y la carrocería sigue siendo la tuya.
+- **La voz** suena en 2nd Offense cuando acabas con un rival o encadenas golpes.
+- **La campaña** se juega entera con el coche. Si se cierra el juego y se continúa después una misión guardada, saldrá el coche base, porque el guardado del juego solo apunta el piloto.
+- El motor propio suena sobre ruedas. En el agua, la nieve o el aire suena el del juego.
 
 ## Cuánto aguanta el teléfono
 
@@ -235,6 +262,23 @@ En los archivos que se importan en el editor se hace lo mismo: 192 MB y 600.000 
 
 Se probaron unos 580 coches estropeados a propósito, y un jugador falso que ofrecía 31 paquetes tramposos (rutas hacia fuera, ejecutables, tamaños falsos, datos a medias) mientras enviaba basura. El juego no se cerró y no se escribió nada fuera de la caché.
 
+## Dónde se engancha en 2nd Offense
+
+La lectura, el modelo, los sonidos, el selector y las armas en Lua son los mismos archivos. `src/v82_cars.cpp` tiene los enganches de la partida, y `src/v8_selector.cpp`, el selector de los dos juegos.
+
+| Qué | Dónde |
+| --- | --- |
+| Poner la base como piloto y cargar también el modelo de quien presta el arma | `0x80129CCC` |
+| Modelo del coche, normal o mejorado | `0x8014CE14` |
+| Fila de datos, y otra vez al aplicar las mejoras | `0x801534AC`, `0x801539C4` |
+| Arma especial al crear el coche | `0x80160754` |
+| Arma especial en Lua: su función, y un paso del mundo | `0x80160754`, `0x801478A4`, `0x80149638` |
+| Motor, voz y disparo | `0x8014F738`, `0x80151DDC`, `0x80151824` |
+| Empezar un sonido; banco del siguiente | `0x801378F8` y `0x80137988`; `0x802063CC` |
+| Selector de uno, dos y tres o cuatro jugadores | `dll_shell_07A98`, `dll_shell_08D80`, `dll_shell_09C44` |
+
+**Prioridad de los sonidos.** Los efectos del juego que se han mirado tienen prioridad 100, y con los canales llenos uno nuevo de la misma prioridad no suena. Por eso la voz propia lleva 101 en los dos juegos: con 48 explosiones a la vez no se oía.
+
 ## Datos (`VEHICLES.BIN`)
 
 13 filas de 36 bytes, en el orden de los pilotos. También están en `0x80186CCC`, de donde los toma la partida. `func_8014839C` los copia al coche al crearlo, así que basta con darle otra fila. La de un coche propio se escribe en `0x80FF1000` (`build_data`).
@@ -263,3 +307,4 @@ Lo que manda es el empuje **que llega al suelo**. Cada eje da como mucho el peso
 
 - `V8_CAR` no vale para la campaña: los rivales dependen del piloto que se elige en el menú, y cambiarlo al salir cierra el juego. Eligiendo el coche en el selector sí funciona.
 - Escuchar en el launcher los sonidos del juego.
+- En 2nd Offense, sin comprobar: nada de esto en el teléfono, recuperar de una caja el arma especial propia, y que las demostraciones del menú vuelvan a usar los coches del juego después de jugar con uno propio.

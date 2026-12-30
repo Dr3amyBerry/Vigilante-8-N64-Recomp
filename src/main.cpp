@@ -432,7 +432,7 @@ namespace {
         *buttons = 0;
         *x = *y = 0.0f;
         // The buttons of the other players come from the network, but the game has to see their controllers.
-        // Tests: with V8_PADS=2 there are two controllers, and the second one repeats the buttons of the first.
+        // Tests: with V8_PADS=2 there are two controllers, and the second one repeats the buttons of the first. With 2x, left is right.
         static const char* pads = std::getenv("V8_PADS");
         const bool repeated = pads != nullptr && controller_num < pads[0] - '0';
         if (controller_num != 0 && !repeated) return controller_num < v8::net::players();
@@ -440,6 +440,7 @@ namespace {
         *buttons = g_p1_buttons;
         *x = g_p1_x;
         *y = g_p1_y;
+        if (repeated && pads[1] == 'x' && (controller_num & 1) != 0) *buttons = (*buttons & ~0x300) | (*buttons & 0x200) >> 1 | (*buttons & 0x100) << 1;
         if (v8::net::active()) v8::net::capture(*buttons, *x, *y);
         return true;
     }

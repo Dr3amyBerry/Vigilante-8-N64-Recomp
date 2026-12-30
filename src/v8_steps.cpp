@@ -70,11 +70,9 @@ namespace {
         add(MEM_W(0, kSeed));
         add(MEM_W(0, kClock));
         if (!match) return value;
-#ifndef V8_SECOND
         const uint64_t scripts = v8::special::mark();
         add(static_cast<uint32_t>(scripts));
         add(static_cast<uint32_t>(scripts >> 32));
-#endif
         for (int i = 0; i < 4; i++) {
             const gpr car = v8::steps::car(rdram, i);
             if (car == 0) continue;
@@ -132,6 +130,15 @@ namespace {
             uint16_t buttons = 0;
             float x = 0.0f;
             v8::autopilot(static_cast<int>(step), buttons, x);
+            // With V8_DRIVE=3 it drives straight and turns from time to time, to measure how the cars run. 4: and tries all the buttons.
+            static const int straight = v8_test_number("V8_DRIVE", "debug.v8.drive");
+            if (straight >= 3 && step >= 950) {
+                const uint32_t part = (step - 950) % 480;
+                buttons = part % 240 < 234 ? 0x8000 : 0;
+                x = part < 60 ? 0.85f : 0.0f;
+                constexpr uint16_t kOthers[] = { 0x2000, 0x4000, 0x0010, 0x0002, 0x0004, 0x0001 };
+                if (straight == 4 && part % 15 < 5) buttons |= kOthers[part / 15 % 6];
+            }
             g_pads[0] = { buttons, static_cast<int8_t>(x * 80.0f), 0 };
         } else {
             // Test switch: this player drives alone during the match, and the menus are left to the real controls.

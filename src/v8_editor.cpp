@@ -241,7 +241,7 @@ namespace {
     using nlohmann::json;
 
     enum Id { TURN = 1, TILT, YAW, PITCH, ROLL, SIZE, HEIGHT, FORWARD, WHEEL_MODE, FRONT_AXLE, BACK_AXLE, FRONT_WIDTH, BACK_WIDTH,
-        SPECIAL, SCRIPT, GUNS_HEIGHT, GUNS_FORWARD, SPECIAL_HEIGHT, SPECIAL_FORWARD, SPECIAL_SIDE, TRIANGLES, SIDES, NAME, DRIVER, PHOTO, BASE, ENGINE_SOUND, VOICE_SOUND, SHOT_SOUND, LIKE_BASE,
+        SPECIAL, SCRIPT, GUNS_HEIGHT, GUNS_FORWARD, SPECIAL_HEIGHT, SPECIAL_FORWARD, SPECIAL_SIDE, TRIANGLES, SIDES, NAME, DRIVER, PHOTO, BASE, ENGINE_SOUND, VOICE_SOUND, SHOT_SOUND, LIKE_BASE, SECOND_BASE, SECOND_SPECIAL, SECOND_VOICE,
         FIRST_TRAIT = 100, FIRST_PART = 1000 };
     enum Role { BODY, WHEEL, HIDDEN, GUN, BULLET }; // The last two, only with a script
     constexpr size_t kGunFaces = 1000, kShotFaces = 300;
@@ -830,6 +830,35 @@ namespace {
         if (next < 0) g.car.erase(key); else g.car[key] = kBases[next];
         return {};
     }
+
+    // The same in 2nd Offense, that has other drivers. Without its own choice, it comes from the one of the first game.
+    constexpr const char* kSecondKeys[] = { "base", "special", "voice" };
+    constexpr const char* kSecondNames[] = { "Sheila", "Torque", "Trio", "Houston", "Convoy", "Dave", "Dallas", "Nina", "Molo", "Clyde", "Obake", "Boogie", "Bob O.", "Garbage Man", "Chase", "Chassey", "Padre", "Dusty" };
+    static_assert(std::size(kSecondNames) == kSecondCount);
+    int second_driver(int owner) { // -1: the one that comes from the first game
+        const auto all = g.car.find("second");
+        if (all == g.car.end() || !all->is_object()) return -1;
+        const auto it = all->find(kSecondKeys[owner]);
+        const std::string name = it != all->end() && it->is_string() ? lower(it->get<std::string>()) : std::string();
+        for (int i = 0; i < kSecondCount; i++) if (name == kSecondBases[i]) return i;
+        return -1;
+    }
+    std::string second_name(int owner) {
+        const std::string name = kSecondNames[g.ready.info.second[owner]];
+        return second_driver(owner) < 0 ? label("Automático", "Automatic") + " (" + name + ")" : name;
+    }
+    void next_second(int owner, int amount) {
+        int next = second_driver(owner);
+        for (int left = std::abs(amount); left > 0;) {
+            next += amount > 0 ? 1 : -1;
+            if (next < -1) next = kSecondCount - 1;
+            if (next >= kSecondCount) next = -1;
+            if (owner != v8::mods::BASE || next < 0 || second_base(next)) left--;
+        }
+        if (!g.car["second"].is_object()) g.car["second"] = json::object();
+        if (next < 0) g.car["second"].erase(kSecondKeys[owner]); else g.car["second"][kSecondKeys[owner]] = kSecondBases[next];
+        if (g.car["second"].empty()) g.car.erase("second");
+    }
 }
 
 namespace v8::editor {
@@ -1046,6 +1075,7 @@ namespace v8::editor {
             case WEAPONS: {
                 const bool own = g.extra.count("special.lua") != 0, has_gun = std::find(g.role.begin(), g.role.end(), int(GUN)) != g.role.end();
                 add(SPECIAL, own && has_gun ? 0 : STEP, label("Arma especial", "Special weapon"), !own ? lent("special") : has_gun ? label("Es la del modelo", "The one of the model") : label("Con la forma de: ", "With the shape of: ") + proper(driver_of("special", base())));
+                add(SECOND_SPECIAL, own && has_gun ? 0 : STEP, label("Arma especial en 2nd Offense", "Special weapon in 2nd Offense"), own && has_gun ? label("Es la del modelo", "The one of the model") : (own ? label("Con la forma de: ", "With the shape of: ") : std::string()) + second_name(mods::SPECIAL));
                 add(SCRIPT, OPEN | (g.extra.count("special.lua") != 0 ? PRESS : 0), label("Programa propio (Lua)", "Its own program (Lua)"),
                     g.extra.count("special.lua") != 0 ? label("Puesto. Toca para quitarlo", "Added. Press to remove it") : label("Ninguno. Abre un special.lua", "None. Open a special.lua"));
                 add(GUNS_HEIGHT, STEP, label("Armas · Altura", "Weapons · Height"), percent(place_of("weapons", 1)));
@@ -1094,6 +1124,7 @@ namespace v8::editor {
                 add(DRIVER, TYPE, label("Piloto", "Driver"), text_of("driver").empty() ? label("El de la base", "From the base") + " (" + proper(base()) + ")" : text_of("driver"));
                 add(PHOTO, PRESS | OPEN, label("Foto", "Photo"), g.extra.count("photo.png") != 0 ? label("Propia. Toca para quitarla", "Its own. Press to remove it") : label("La de la base. Toca para usar esta vista", "From the base. Press to use this view"));
                 add(BASE, STEP, label("Coche base", "Base car"), proper(base()));
+                add(SECOND_BASE, STEP, label("Coche base en 2nd Offense", "Base car in 2nd Offense"), second_name(mods::BASE));
                 break;
             default: {
                 const auto sound = [&](int id, const char* key, const char* file, const std::string& name, bool lend) {
@@ -1102,6 +1133,7 @@ namespace v8::editor {
                 };
                 sound(ENGINE_SOUND, "engine", "engine.wav", label("Motor", "Engine"), true);
                 sound(VOICE_SOUND, "voice", "voice.wav", label("Voz", "Voice"), true);
+                if (g.extra.count("voice.wav") == 0) add(SECOND_VOICE, STEP, label("Voz en 2nd Offense", "Voice in 2nd Offense"), second_name(mods::VOICE_OF));
                 sound(SHOT_SOUND, "shot", "shot.wav", label("Disparo especial", "Special shot"), false);
                 break;
             }
@@ -1186,6 +1218,9 @@ namespace v8::editor {
             case SIDES: g.sides = ((g.sides + amount) % 3 + 3) % 3; return touch(PIECES);
             case BASE: g.car["base"] = kBases[((base() + amount) % kBaseCount + kBaseCount) % kBaseCount]; break;
             case SPECIAL: next_driver("special", nullptr, amount); break;
+            case SECOND_BASE: next_second(mods::BASE, amount); break;
+            case SECOND_SPECIAL: next_second(mods::SPECIAL, amount); break;
+            case SECOND_VOICE: next_second(mods::VOICE_OF, amount); break;
             case ENGINE_SOUND: next_driver("engine", "engine.wav", amount); break;
             case VOICE_SOUND: next_driver("voice", "voice.wav", amount); break;
             default: return {};

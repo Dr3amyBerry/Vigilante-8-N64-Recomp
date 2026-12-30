@@ -86,8 +86,15 @@ namespace {
 
     // From here on, the model for the game. Its memory only has 8 MB and is full, so the cars go above.
     constexpr uint32_t kSounds = 0x808A0000;
-    constexpr uint32_t kData = 0x80FF1000; // After the names of the selector
+#ifdef V8_SECOND
+    constexpr uint32_t kData = 0x80A01000; // After the names of the selector
+    constexpr int kFile = 4, kAnimations = 8, kSound = 12, kDrawings = 16, kColors = 20; // Where each thing is in a model that is already loaded
+#else
+    constexpr uint32_t kData = 0x80FF1000;
+    constexpr int kFile = 0, kAnimations = 4, kSound = 8;
+#endif
     constexpr uint32_t kRoom = 0x80B00000, kRoomSize = 0x130000; // For each player
+    constexpr uint32_t kHead = 32; // Before the model: where its things are
     constexpr float kUnit = 256.0f; // The places of the pieces have 8 bits more than the points
 
     int g_shot_piece[4] = { -1, -1, -1, -1 };
@@ -96,7 +103,7 @@ namespace {
 
     // The car of the base with another body. Everything that isn't the body stays: the wheels, the places of the weapons and the special one.
     bool build(uint8_t* rdram, const Loaded& car, uint32_t room, gpr model) {
-        const gpr file = MEM_W(0, model);
+        const gpr file = MEM_W(kFile, model);
         const int models = MEM_W(0, file), pieces = MEM_W(0x18, file);
         if (models <= 0 || models > 500 || pieces <= 0 || pieces > 500) return false;
         constexpr int kSize = 28;
@@ -109,7 +116,7 @@ namespace {
         // What each piece draws now: -1, the same.
         std::vector<int> other(pieces, -1);
         Vec low{ 1e9f, 1e9f, 1e9f }, high{ -1e9f, -1e9f, -1e9f };
-        int front_piece = -1, anchors[4] = { -1, -1, -1, -1 };
+        int front_piece = -1, anchors[6] = { -1, -1, -1, -1, -1, -1 }; // Some cars of 2nd Offense have six wheels
         const auto where = [&](int i) { return Vec{ MEM_W(4, piece(i)) / kUnit, MEM_W(8, piece(i)) / kUnit, MEM_W(12, piece(i)) / kUnit }; };
         const auto measure = [&](int i) {
             const int number = kind(i) & 0x7FF;
@@ -136,23 +143,28 @@ namespace {
         int limit = pieces;
         for (int i = child(0); i >= 0 && limit-- > 0; i = next(i)) {
             const int type = kind(i) >> 12, id = MEM_HU(0x16, piece(i));
-            if (kind(i) >= 0x8000 && kind(i) <= 0x8003 && anchors[kind(i) & 3] < 0) anchors[kind(i) & 3] = i;
+            if (kind(i) >= 0x8000 && kind(i) <= 0x8005 && anchors[kind(i) & 7] < 0) anchors[kind(i) & 7] = i;
             if (type == 0xC) other[i] = kBody;  // Seen from far away
             if (type == 0xF) other[i] = kBurnt; // What is left of it, with the places where its pieces jump
             if (menu && kind(i) < models) other[i] = kEmpty;
-            if (menu || type != 0 || id > 2 || (kind(i) & 0x7FF) >= models) continue;
+#ifdef V8_SECOND
+            const bool part = id <= 2 || id == 0xAAAA || id >> 8 == 1; // The last ones only appear with the improvements of the car
+#else
+            const bool part = id <= 2;
+#endif
+            if (menu || type != 0 || !part) continue;
             // One of the three parts of the body: all of ours goes in the first one.
-            measure(i);
+            if (id <= 2) measure(i);
             const bool first = id == 0 && front_piece < 0;
             if (first) front_piece = i;
-            other[i] = first ? kBody : kEmpty;
+            if ((kind(i) & 0x7FF) < models) other[i] = first ? kBody : kEmpty;
             std::vector<int> below;
             if (child(i) >= 0) below.push_back(child(i));
             for (int turns = 0; !below.empty() && turns < pieces; turns++) {
                 const int k = below.back();
                 below.pop_back();
                 const int below_type = kind(k) >> 12;
-                if (below_type == 0 || below_type == 0xF) other[k] = first && below_type == 0xF ? kDamaged : kEmpty;
+                if ((kind(k) & 0x7FF) < models && (below_type == 0 || below_type == 0xF)) other[k] = first && below_type == 0xF ? kDamaged : kEmpty;
                 if (next(k) >= 0) below.push_back(next(k));
                 if (child(k) >= 0) below.push_back(child(k));
             }
@@ -167,9 +179,9 @@ namespace {
         for (int i = child(0); i >= 0 && limit-- > 0; i = next(i)) if (mount(i) >= 0) base.mount[mount(i)] = where(i);
         const Placement placed = place(shape, base);
 
-        Builder out(room + 16);
+        Builder out(room + kHead);
         for (int i = 0; i < 0x1C + pieces * kSize; i += 4) out.word(uint32_t(MEM_W(i, file)));
-        const uint32_t start = room + 16;
+        const uint32_t start = room + kHead;
         // Two more pieces: the special weapon with its own shape, that takes the place of the one of the base, and its shot
         const bool more = !menu && (car.info.gun || car.info.shot);
         const int kGun = pieces, kShot = pieces + 1, kGunShape = kEmpty + 1, kShotShape = kEmpty + 2;
@@ -199,6 +211,11 @@ namespace {
             out.set(at + 12, uint32_t(int32_t(p.z * kUnit)));
         };
         for (int k = 0; k < 4; k++) if (anchors[k] >= 0) put(anchors[k], placed.wheel[k]);
+        // The ones in the middle keep the same distance to the other two of their side.
+        for (int k = 4; k < 6; k++) if (anchors[k] >= 0 && base.wheel[k - 4].z != base.wheel[k - 2].z) {
+            const float far = (where(anchors[k]).z - base.wheel[k - 2].z) / (base.wheel[k - 4].z - base.wheel[k - 2].z);
+            put(anchors[k], placed.wheel[k - 2] + (placed.wheel[k - 4] - placed.wheel[k - 2]) * far);
+        }
         limit = pieces;
         for (int i = child(0); i >= 0 && limit-- > 0; i = next(i)) if (mount(i) >= 0) {
             put(i, placed.mount[mount(i)]);
@@ -209,7 +226,12 @@ namespace {
             out.set(at + 24, uint32_t(MEM_HU(0x18, piece(i))) << 16 | uint32_t(kGun));
         }
         const uint32_t table = out.here();
-        for (int i = 0; i < models; i++) out.word(uint32_t(MEM_W(i * 4, MEM_W(4, file))));
+#ifdef V8_SECOND
+        const gpr drawings = menu ? MEM_W(4, file) : MEM_W(kDrawings, model); // The cars of the players have a copy with their paint
+#else
+        const gpr drawings = MEM_W(4, file);
+#endif
+        for (int i = 0; i < models; i++) out.word(uint32_t(MEM_W(i * 4, drawings)));
         const int shapes = more ? kShotShape + 1 : kEmpty + 1;
         for (int i = models; i < shapes; i++) out.word(0);
         out.set(start, uint32_t(shapes));
@@ -235,13 +257,13 @@ namespace {
         for (int i = 0; i < 3; i++) out.set(table + (models + i) * 4, bodies[i]);
         out.set(table + kEmpty * 4, build_model(out, {}, {}, { {} }, 1.0f, {})[0]);
         // The animations are found by the number of the piece, so the new ones need a place in that table too.
-        uint32_t animations = uint32_t(MEM_W(4, model));
+        uint32_t animations = uint32_t(MEM_W(kAnimations, model));
         if (more) {
             const std::vector<std::vector<uint32_t>> as_new = { colors[0] };
             out.set(table + kGunShape * 4, build_model(out, shape.gun, pixels, as_new, placed.scale, shape.gun_at * -placed.scale)[0]);
             out.set(table + kShotShape * 4, build_model(out, shape.shot, pixels, as_new, placed.scale, shape.shot_at * -placed.scale)[0]);
             if (animations != 0) {
-                const gpr old = MEM_W(4, model);
+                const gpr old = MEM_W(kAnimations, model);
                 const uint32_t made = out.here();
                 out.word(uint32_t(MEM_W(0, old)));
                 for (int i = 0; i < pieces; i++) { const uint32_t entry = uint32_t(MEM_W(4 + i * 4, old)); out.word(entry != 0 ? animations + entry - made : 0); }
@@ -250,14 +272,20 @@ namespace {
                 animations = made;
             }
         }
-        if (out.bytes.size() + 16 > kRoomSize) return false;
+        if (out.bytes.size() + kHead > kRoomSize) return false;
 
         for (size_t i = 0; i < out.bytes.size(); i++) MEM_B(i, place(start)) = int8_t(out.bytes[i]);
         // The animations and the sound of the base
-        MEM_W(0, place(room)) = int32_t(start);
-        MEM_W(4, place(room)) = int32_t(animations);
+        MEM_W(0, place(room)) = 0;
+        MEM_W(kFile, place(room)) = int32_t(start);
+        MEM_W(kAnimations, place(room)) = int32_t(animations);
+#ifdef V8_SECOND
+        MEM_W(kDrawings, place(room)) = int32_t(table);
+        // The menu frees the copies with paint of each car that it stops showing, and this model stays
+        MEM_W(kColors, place(room)) = menu ? MEM_W(MEM_W(0x10, file) * 4 - 4, MEM_W(0x14, file)) : MEM_W(kColors, model);
+#endif
         g_shot_piece[(room - kRoom) / kRoomSize] = more && car.info.shot ? kShot : -1;
-        MEM_W(8, place(room)) = MEM_W(8, model);
+        MEM_W(kSound, place(room)) = MEM_W(kSound, model);
         return true;
     }
 }
@@ -286,6 +314,15 @@ namespace v8::mods {
         try {
             if (!plain_name(id)) return "the name of the folder isn't valid";
             if (const std::string problem = is_track ? track::read_track(source, *track) : read_car(source, *car); !problem.empty()) return problem;
+#ifdef V8_SECOND
+            if (!is_track) {
+                auto& info = car->info;
+                info.in_second = true;
+                info.base = info.second[BASE];
+                info.special = info.second[SPECIAL];
+                info.voice = info.second[VOICE_OF];
+            }
+#endif
         } catch (const std::exception& e) {
             return e.what();
         }
@@ -322,7 +359,11 @@ namespace v8::mods {
         g_own.clear();
         g_cache = folder / "cars_cache";
         const auto start = std::chrono::steady_clock::now();
+#ifdef V8_SECOND
+        for (const bool is_track : { false }) { // The tracks are only for the first game
+#else
         for (const bool is_track : { false, true }) {
+#endif
             std::error_code error;
             std::vector<std::pair<std::string, std::filesystem::path>> folders;
             for (std::filesystem::directory_iterator it(folder / (is_track ? "tracks" : "cars"), error), end; !error && it != end; it.increment(error)) {
@@ -347,7 +388,7 @@ namespace v8::mods {
                     fprintf(stderr, "[Mods] track %s: \"%s\", %d x %d cells, %zu kinds of ground, base %s\n", id.c_str(), track.name.c_str(), track.width, track.height, track.grounds.size(), track::kBases[track.base]);
                 } else {
                     const Loaded& car = *known.car;
-                    fprintf(stderr, "[Mods] %s: \"%s\", base %s, %d triangles, %zu textures, color %06X%s%s\n", id.c_str(), car.info.name.c_str(), kBases[car.info.base],
+                    fprintf(stderr, "[Mods] %s: \"%s\", base %s, %d triangles, %zu textures, color %06X%s%s\n", id.c_str(), car.info.name.c_str(), car.info.in_second ? kSecondBases[car.info.base] : kBases[car.info.base],
                             car.info.triangles, car.shape.tiles.size(), car.info.color, car.shape.wheels ? ", with places for the wheels" : "", car.info.script ? ", with its own special weapon" : "");
                 }
                 if (g_known.emplace(mark, std::move(known)).second) g_own.push_back(mark);
@@ -520,25 +561,64 @@ namespace v8::mods {
         if (std::all_of(std::begin(info.traits), std::end(info.traits), [](int trait) { return trait == 0; })) return uint32_t(data);
         const uint32_t start = kData + uint32_t(place) * 64;
         const gpr own = static_cast<gpr>(static_cast<int32_t>(start));
-        for (int i = 0; i < 36; i++) MEM_B(i, own) = MEM_B(i, data);
-        if (info.traits[SPEED] != 0 || info.traits[ACCELERATION] != 0 || info.traits[DRIVE] != 0) {
-            const int drive = trait_of(info, DRIVE), speed = 9000 + 215 * trait_of(info, SPEED);
-            const Engine engine = engine_of(info, v8::car::place(g_loaded[car]->shape, kMeasures[info.base]));
-            MEM_B(0xC, own) = int8_t(drive == FRONT_DRIVE ? 0x3 : drive == REAR_DRIVE ? 0xC : 0xF);
-            MEM_B(0xE, own) = int8_t(engine.each);
-            MEM_W(0x10, own) = int32_t(2100000000LL * engine.push / (int64_t(speed) * speed));
+        const bool engine_changes = info.traits[SPEED] != 0 || info.traits[ACCELERATION] != 0 || info.traits[DRIVE] != 0;
+        const int drive = trait_of(info, DRIVE), speed = 9000 + 215 * trait_of(info, SPEED), driven = drive == FRONT_DRIVE ? 0x3 : drive == REAR_DRIVE ? 0xC : 0xF;
+        const Engine engine = engine_of(info, v8::car::place(g_loaded[car]->shape, measures(info)));
+        const int32_t drag = int32_t(2100000000LL * engine.push / (int64_t(speed) * speed));
+        const int armor = info.traits[ARMOR], steering = info.traits[STEERING], weight = info.traits[WEIGHT], suspension = info.traits[SUSPENSION];
+#ifdef V8_SECOND
+        // Twelve more bytes: many things have two values, without the improvements of the garage and with all of them.
+        for (int i = 0; i < 48; i++) MEM_B(i, own) = MEM_B(i, data);
+        if (engine_changes) {
+            const int mask = MEM_BU(0xC, data) & 0xF, wheels = drive == ALL_DRIVE ? 4 : 2, had = std::max((mask & 3 ? 2 : 0) + (mask & 0xC ? 2 : 0), 2);
+            const int before = std::max<int>(MEM_BU(0x13, data), 1), improved = MEM_BU(0x14, data);
+            const auto same = [&](int address) { return int8_t(std::clamp(int(MEM_BU(address, data)) * engine.each * wheels / (before * had), 1, 255)); };
+            MEM_B(0xC, own) = int8_t((MEM_BU(0xC, data) & 0xF0) | driven);
+            for (int i = 0x10; i < 0x13; i++) MEM_B(i, own) = same(i); // Over the water, the snow and flying
+            MEM_B(0x13, own) = int8_t(engine.each);
+            MEM_B(0x14, own) = int8_t(std::clamp(engine.each * improved / before, 1, 255));
+            const int64_t first = MEM_W(0x1C, data), last = MEM_W(0x20, data);
+            MEM_W(0x1C, own) = drag;
+            MEM_W(0x20, own) = first > 0 ? int32_t(drag * last / first) : drag;
         }
-        if (const int armor = info.traits[ARMOR]; armor != 0) MEM_H(0x1C, own) = int16_t(235 + 33 * armor);
-        if (const int steering = info.traits[STEERING]; steering != 0) {
+        if (armor != 0) {
+            MEM_H(0x18, own) = int16_t(580 + 41 * armor);
+            MEM_H(0x1A, own) = int16_t(880 + 41 * armor);
+        }
+        if (steering != 0) {
+            MEM_B(0xE, own) = int8_t(steering * 6 / 5);
+            MEM_B(0xF, own) = int8_t(-(steering * 6 / 5 + 4) / 8);
+        }
+        if (weight != 0) MEM_H(0x2A, own) = int16_t(3072 + 808 * (weight - 1));
+        if (suspension != 0) for (int i = 0; i < 4; i += 2) {
+            const int hard = 28 + (suspension - 1) * 62 / 19;
+            MEM_H(0x4 + i, own) = int16_t(hard);
+            MEM_H(0x8 + i, own) = int16_t(hard * 11 / 5);
+        }
+#else
+        for (int i = 0; i < 36; i++) MEM_B(i, own) = MEM_B(i, data);
+        if (engine_changes) {
+            MEM_B(0xC, own) = int8_t(driven);
+            MEM_B(0xE, own) = int8_t(engine.each);
+            MEM_W(0x10, own) = drag;
+        }
+        if (armor != 0) MEM_H(0x1C, own) = int16_t(235 + 33 * armor);
+        if (steering != 0) {
             MEM_B(0x1E, own) = int8_t(steering * 2);
             MEM_B(0x1F, own) = int8_t(-steering * 3 / 5); // Less at high speed
         }
-        if (const int weight = info.traits[WEIGHT]; weight != 0) MEM_H(0x1A, own) = int16_t(3072 + 700 * (weight - 1));
-        if (const int suspension = info.traits[SUSPENSION]; suspension != 0) for (int i = 0; i < 4; i += 2) {
+        if (weight != 0) MEM_H(0x1A, own) = int16_t(3072 + 700 * (weight - 1));
+        if (suspension != 0) for (int i = 0; i < 4; i += 2) {
             MEM_H(0x4 + i, own) = int16_t(32 + (suspension - 1) * 68 / 19);
             MEM_H(0x8 + i, own) = 200;
         }
+#endif
         return start;
+    }
+
+    int place_of(uint32_t model) {
+        if (model < kRoom || model >= kRoom + 4 * kRoomSize) return -1;
+        return int((model - kRoom) / kRoomSize);
     }
 
     int shot_piece(int place) { return place >= 0 && place < 4 ? g_shot_piece[place] : -1; }
@@ -567,7 +647,8 @@ namespace v8::mods {
             const Wave& own = g_loaded[car]->sounds[i];
             MEM_H(i * 2, at(table)) = int16_t(i);
             set(bank + 0x18 + i * 8, orders + i * 0x20);
-            set(bank + 0x1C + i * 8, 100); // Priority
+            // Priority. The effects of the game have 100, and with the channels full a new one needs more than that to be heard.
+            set(bank + 0x1C + i * 8, i == VOICE ? 101 : 100);
             set(list + i * 4, wave + i * 0x18);
             if (own.samples.empty()) continue;
             // The orders play the note 48, and the game runs at 22050 Hz.
@@ -592,6 +673,9 @@ namespace v8::mods {
         }
     }
 
+    // The frame behind the pilots of 2nd Offense, in pixels of the photo
+    static constexpr int kFrameLeft = 30, kFrameRight = 194, kFrameTop = 30, kFrameBottom = 341, kFrameCorner = 22;
+
     void paint_photo(uint8_t* rdram, int car, uint64_t image) {
         if (car < 0 || car >= int(g_loaded.size()) || g_loaded[car]->photo.pixels.empty() || image == 0) return;
         const Photo& photo = g_loaded[car]->photo;
@@ -599,8 +683,30 @@ namespace v8::mods {
         const int width = MEM_HU(4, image), height = MEM_HU(6, image), across = (width + 15) / 16;
         if (width < 1 || height < 1 || width > 640 || height > 480) return;
         // It fills the space, and what is left over is cut.
-        const float scale = std::min(float(photo.width) / width, float(photo.height) / height);
-        const float left = (photo.width - width * scale) / 2, top = (photo.height - height * scale) / 2;
+        float scale = std::min(float(photo.width) / width, float(photo.height) / height);
+        float left = (photo.width - width * scale) / 2, top = (photo.height - height * scale) / 2;
+        // The ones of 2nd Offense are people cut out over a frame, with an opacity for each four pixels after the colors of each square.
+        const bool opacity = MEM_BU(1, image) == 3;
+        const int square = opacity ? 576 : 512;
+        if (opacity && photo.alpha.empty()) { // A whole photo goes inside of the frame, that has round corners
+            scale = std::min(photo.width / float(kFrameRight - kFrameLeft), photo.height / float(kFrameBottom - kFrameTop));
+            left = photo.width * 0.5f - (kFrameLeft + kFrameRight) * 0.5f * scale;
+            top = photo.height * 0.5f - (kFrameTop + kFrameBottom) * 0.5f * scale;
+        } else if (opacity) { // One without background is seen whole, standing in its place
+            scale = std::max(float(photo.width) / width, float(photo.height) / height);
+            left = (photo.width - width * scale) / 2;
+            top = photo.height - height * scale;
+        }
+        const auto seen = [&](int x, int y) {
+            if (!photo.alpha.empty()) {
+                const int px = int(std::floor(left + x * scale)), py = int(std::floor(top + y * scale));
+                return px < 0 || py < 0 || px >= photo.width || py >= photo.height ? 0 : int(photo.alpha[size_t(py) * photo.width + px]);
+            }
+            const int dx = std::max({ kFrameLeft + kFrameCorner - x, x - (kFrameRight - kFrameCorner), 0 }), dy = std::max({ kFrameTop + kFrameCorner - y, y - (kFrameBottom - kFrameCorner), 0 });
+            return dx * dx + dy * dy <= kFrameCorner * kFrameCorner ? 255 : 0;
+        };
+        if (opacity) for (int y = 0; y < (height + 15) / 16 * 16; y += 2) for (int x = 0; x < across * 16; x += 2)
+            MEM_B(8 + (y / 16 * across + x / 16) * square + 512 + (y % 16 / 2) * 8 + x % 16 / 2, image) = int8_t(uint8_t(seen(x + 1, y + 1)));
         // Two pixels share their color: U, light of the first one, V, light of the second one.
         const auto byte = [](float v) { return int8_t(uint8_t(std::clamp(v, 0.0f, 255.0f) + 0.5f)); };
         for (int y = 0; y < height; y++) for (int x = 0; x < width; x += 2) {
@@ -613,7 +719,7 @@ namespace v8::mods {
             }
             const Vec both = (color[0] + color[1]) * 0.5f;
             const float middle = (light[0] + light[1]) * 0.5f;
-            const int place = 8 + ((y / 16 * across + x / 16) * 256 + (y % 16) * 16 + x % 16) * 2;
+            const int place = 8 + (y / 16 * across + x / 16) * square + ((y % 16) * 16 + x % 16) * 2;
             MEM_B(place, image) = byte((both.z - middle) * 0.564f + 128.0f);
             MEM_B(place + 1, image) = byte(light[0]);
             MEM_B(place + 2, image) = byte((both.x - middle) * 0.713f + 128.0f);

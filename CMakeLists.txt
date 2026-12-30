@@ -75,6 +75,7 @@ set(V8_COMMON_SOURCES
     src/v8_steps.cpp
     src/v8_hud.cpp
     src/v8_script.cpp
+    src/v8_selector.cpp
     src/v8_special.cpp
     src/v8_model.cpp
     src/v8_objects.cpp
@@ -135,7 +136,7 @@ target_link_libraries(${V8_TARGET} PRIVATE
 set_source_files_properties(src/v8_script.cpp PROPERTIES INCLUDE_DIRECTORIES "${CMAKE_SOURCE_DIR}/lib/lua")
 # A car has to be the same in every device of a match, down to the last bit.
 if(NOT MSVC)
-    set_source_files_properties(src/v8_car.cpp src/v8_model.cpp src/v8_mods.cpp src/v8_objects.cpp src/v8_script.cpp src/v8_special.cpp src/v8_track.cpp PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
+    set_source_files_properties(src/v82_cars.cpp src/v8_car.cpp src/v8_model.cpp src/v8_mods.cpp src/v8_objects.cpp src/v8_script.cpp src/v8_special.cpp src/v8_track.cpp PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
 endif()
 
 if(ANDROID)
@@ -187,7 +188,16 @@ if((WIN32 OR ANDROID) AND RECOMP2_C_SOURCES)
         src/rt64_render_context.cpp
         src/register_overlays.cpp
         src/v82_hooks.cpp
+        src/v82_cars.cpp
         src/v82_texts.cpp
+        src/v8_car.cpp
+        src/v8_model.cpp
+        src/v8_mods.cpp
+        src/v8_objects.cpp
+        src/v8_script.cpp
+        src/v8_selector.cpp
+        src/v8_special.cpp
+        src/v8_track.cpp
         src/v8_save.cpp
         src/v8_steps.cpp
         src/v8_hud.cpp

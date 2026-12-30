@@ -62,7 +62,7 @@ namespace v8::car {
         float scale = 1.0f;
         Vec move, weapons, special;   // How far the user moves the body, the weapons and the special one, in lengths of the base
     };
-    struct Photo { int width = 0, height = 0; std::vector<uint8_t> pixels; }; // RGB
+    struct Photo { int width = 0, height = 0; std::vector<uint8_t> pixels, alpha; }; // RGB. The second one is empty if nothing is transparent.
     struct Wave { std::vector<int16_t> samples; int rate = 0; };
     // The game's own ones are 0.5 to 2 seconds at 8000 or 11025 Hz. All the ones of a car have to fit in its place.
     constexpr uint32_t kSoundsSize = 0x58000, kSoundsStart = 0x200;
@@ -70,13 +70,18 @@ namespace v8::car {
 
     constexpr const char* kBases[] = { "chassey", "clyde", "sheila", "torque", "dave", "convoy", "loki", "houston", "boogie", "beezwax", "molo", "sid" };
     constexpr int kBaseCount = 12;
+    // The drivers of 2nd Offense, by the number that the game gives them. Two can't be a base: a motorbike and a car with three wheels.
+    constexpr const char* kSecondBases[] = { "sheila", "torque", "trio", "houston", "convoy", "dave", "dallas", "nina", "molo", "clyde", "obake", "boogie", "bobo", "garbage", "chase", "chassey", "padre", "dusty" };
+    constexpr int kSecondCount = 18;
+    constexpr bool second_base(int driver) { return driver != 2 && driver != 10; }
+    constexpr int kSecondOf[kBaseCount] = { 15, 9, 0, 1, 5, 4, 7, 3, 11, 17, 8, 6 }; // For each base of the first game, if the car doesn't say another one
 
     // Of the traits (v8_mods.h): their names in car.json and the ones that each base has
     constexpr const char* kTraits[mods::TRAITS] = { "speed", "armor", "acceleration", "steering", "weight", "suspension", "drive" };
     constexpr const char* kDrives[] = { "", "front", "rear", "all" };
     constexpr int kMostTrait = 20;
-    extern const uint8_t kUsual[kBaseCount][mods::TRAITS];
-    inline int trait_of(const mods::Car& car, int trait) { return car.traits[trait] != 0 ? car.traits[trait] : kUsual[car.base][trait]; }
+    extern const uint8_t kUsual[kBaseCount][mods::TRAITS], kSecondUsual[kSecondCount][mods::TRAITS];
+    inline int trait_of(const mods::Car& car, int trait) { return car.traits[trait] != 0 ? car.traits[trait] : (car.in_second ? kSecondUsual : kUsual)[car.base][trait]; }
 
     std::string lower(std::string text);
     bool plain_name(const std::string& name); // Without anything that means something else for a system of files
@@ -126,7 +131,8 @@ namespace v8::car {
     // The car that gives everything else. Same axes as the game: x to the right, y down and z forward.
     enum { MOUNTS = 7 };              // Six for the weapons (8010 to 8015) and the one of the special (801F)
     struct Base { Vec low, high; Vec wheel[4]; Vec mount[MOUNTS]; float radius[2] = {}, width[2] = {}; };
-    extern const Base kMeasures[kBaseCount]; // Of the models of a match. Radius and half width of the front and back wheels.
+    extern const Base kMeasures[kBaseCount], kSecondMeasures[kSecondCount]; // Of the models of a match. Radius and half width of the front and back wheels.
+    inline const Base& measures(const mods::Car& car) { return (car.in_second ? kSecondMeasures : kMeasures)[car.base]; }
 
     struct Placement { float scale = 1.0f; Vec body; Vec wheel[4]; Vec mount[MOUNTS]; };
     Placement place(const Shape& shape, const Base& base);

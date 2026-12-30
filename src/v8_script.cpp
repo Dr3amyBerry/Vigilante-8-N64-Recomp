@@ -859,7 +859,7 @@ namespace v8::script {
         lua_pushinteger(L, id);
         if (!s->call(1, 0)) return false;
         const auto now = s->shots.find(id);
-        return now != s->shots.end() && now->second.life > 0.0 && std::fabs(now->second.at.x) < 5000 && std::fabs(now->second.at.y) < 5000 && std::fabs(now->second.at.z) < 5000;
+        return now != s->shots.end() && now->second.life > 0.0 && std::fabs(now->second.at.x) < 20000 && std::fabs(now->second.at.y) < 20000 && std::fabs(now->second.at.z) < 20000;
     }
 
     bool Script::hit(int id, int car) {

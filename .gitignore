@@ -32,6 +32,7 @@
 !/include/v8_i18n.h
 !/include/v8_launcher.h
 !/include/v8_mods.h
+!/include/v8_selector.h
 !/include/v8_net.h
 !/include/v8_notices.h
 !/include/v8_save.h
@@ -52,6 +53,7 @@
 !/src/v8_car.cpp
 !/src/v8_editor.cpp
 !/src/v82_hooks.cpp
+!/src/v82_cars.cpp
 !/src/v82_texts.cpp
 !/src/v8_hooks.cpp
 !/src/v8_texts.cpp
@@ -63,6 +65,7 @@
 !/src/v8_notices_win.cpp
 !/src/v8_save.cpp
 !/src/v8_script.cpp
+!/src/v8_selector.cpp
 !/src/v8_special.cpp
 !/src/v8_hud.cpp
 !/src/v8_room_win.cpp

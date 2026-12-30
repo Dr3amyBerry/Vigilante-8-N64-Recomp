@@ -37,7 +37,9 @@ Se juega en Windows y arranca en Android, con un launcher común a los dos juego
 4. ~~Traducción~~: hecha. Faltan por ver en pantalla los finales y varios avisos de la partida.
 5. En el TECNO: siete arenas, los demás modos y el sonido. Y repasar Vigilante 8 a pantalla partida, que cambió en RT64.
 6. **Red:** hecha en todos los modos, hasta cuatro copias en el PC, con una sala común a los dos juegos en el launcher. Falta probarla en el TECNO (la sala, la partida contra el PC y los avisos).
-7. HUD movible, combos, y coches y pistas propias.
+7. ~~Coches propios~~: hechos en Windows, también en red. Son los mismos del primero. Falta probarlos en el TECNO.
+8. Coches de Vigilante 8 en 2nd Offense, sacados de la ROM de cada jugador.
+9. Pistas propias, HUD movible y combos.
 
 ## Para después (sin prioridad)
 

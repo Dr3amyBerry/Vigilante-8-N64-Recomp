@@ -5,7 +5,6 @@
 #include "v8_autopilot.h"
 #include "v8_i18n.h"
 #include "v8_launcher.h"
-#include "v8_mods.h"
 #include "v8_net.h"
 #include "v8_notices.h"
 #include "v8_steps.h"
@@ -98,6 +97,7 @@ extern "C" gpr v8_hook_arena_path(uint8_t* rdram, gpr path) {
     const size_t slash = name.find('\\');
     const int mode = MEM_B(0, (gpr)(int32_t)0x8018F0D9);
     const bool quest = mode == 0 || mode == 7; // Its objectives only exist in the arena of each mission
+    if (!quest) v8_hook_own_cars(rdram);
     if (arena == nullptr || quest || slash == std::string::npos) return path;
     const size_t dot = name.find('.');
     name = name.substr(0, slash + 1) + arena + (dot == std::string::npos ? "" : name.substr(dot));
@@ -409,10 +409,6 @@ namespace v8 {
     bool chase_input(uint16_t&, float&) { return false; }
     void set_hud_position(int, float, float) {}
 
-    namespace mods {
-        void use(const std::vector<uint64_t>&) {}
-        void offer(const std::filesystem::path&) {}
-    }
 #ifdef _WIN32
     namespace launcher {
         // The real one is in the program of the first game, which opens this one. This is for when it isn't there.

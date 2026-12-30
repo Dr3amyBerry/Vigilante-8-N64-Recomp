@@ -39,7 +39,7 @@ void convert_to_n64_range(float x, float y, int8_t& stick_x, int8_t& stick_y);
 namespace v8::net {
 namespace {
     // Raise it when the packets or the game hooks change: two different versions wouldn't compute the same match.
-    constexpr uint32_t kVersion = 16;
+    constexpr uint32_t kVersion = 17;
 #ifdef V8_SECOND
     constexpr uint8_t kGame = 1;
 #else
